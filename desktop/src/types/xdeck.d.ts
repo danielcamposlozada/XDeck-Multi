@@ -37,6 +37,11 @@ declare namespace XDeckIpc {
         hideAds: boolean;
         /** Total width of the columns, in CSS pixels of the host page. */
         contentWidth: number;
+        /**
+         * The gap on the right of every column where the page shows through and its divider can be
+         * dragged (6), or 0 when fewer than two columns are on screen (no dividers).
+         */
+        gutter: number;
         isWindowFittingEnabled: boolean;
         zoomPercent: number;
         canZoomIn: boolean;
@@ -78,6 +83,12 @@ declare namespace XDeckIpc {
     /** Position and width in the scrollable row of columns; width 0 when hidden. */
     x: number;
     width: number;
+    /** The column's own width in points at 100% zoom, without the side header (the divider's value). */
+    points: number;
+    /** What Reset Width (or a double-click on the divider) gives it, in points at 100% zoom. */
+    defaultPoints: number;
+    /** settings.json gives the column a `width`, so Reset Width has something to reset. */
+    hasCustomWidth: boolean;
     /** The column moved on from the page it opened with (a search, a post, a profile…). */
     canGoBack: boolean;
     /** The main frame is loading (first load, refresh, Back to…, Try Again). */
@@ -156,6 +167,12 @@ declare namespace XDeckIpc {
     | { type: 'column-sign-in'; id: number }
     | { type: 'move-column'; id: number; delta: -1 | 1 }
     | { type: 'reorder-columns'; order: number[] }
+    /** A divider is being dragged: the column's width so far, in points at 100% zoom. Not saved. */
+    | { type: 'column-resize'; id: number; width: number }
+    /** The divider drag was cancelled: the columns go back to their saved widths. */
+    | { type: 'column-resize-cancel' }
+    /** Dropping a divider, a key on it or a double-click: saves the width (null is the default width). */
+    | { type: 'column-set-width'; id: number; width: number | null }
     | { type: 'columns-open' }
     | { type: 'shortcuts-open' }
     | { type: 'shortcuts-close' }

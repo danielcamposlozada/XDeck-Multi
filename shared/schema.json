@@ -28,9 +28,11 @@
                 "description": "Name shown on the column's title bar instead of the default one. Set it with Rename… in the title bar's menu."
               },
               "width": {
-                "type": "string",
-                "enum": ["narrow", "normal", "wide"],
-                "description": "How wide this column is next to the others: narrow (3/4), normal or wide (1.5×). Set it with Width in the title bar's menu."
+                "description": "This column's width in points at 100% zoom (240–900), set by dragging the edge between columns. Older settings may use narrow (3/4), normal or wide (1.5×). Leave it out for the default width.",
+                "oneOf": [
+                  { "type": "number", "minimum": 240, "maximum": 900 },
+                  { "type": "string", "enum": ["narrow", "normal", "wide"] }
+                ]
               }
             },
             "required": ["type"],
@@ -55,9 +57,11 @@
                 "description": "Name shown on the column's title bar instead of the default one. Set it with Rename… in the title bar's menu."
               },
               "width": {
-                "type": "string",
-                "enum": ["narrow", "normal", "wide"],
-                "description": "How wide this column is next to the others: narrow (3/4), normal or wide (1.5×). Set it with Width in the title bar's menu."
+                "description": "This column's width in points at 100% zoom (240–900), set by dragging the edge between columns. Older settings may use narrow (3/4), normal or wide (1.5×). Leave it out for the default width.",
+                "oneOf": [
+                  { "type": "number", "minimum": 240, "maximum": 900 },
+                  { "type": "string", "enum": ["narrow", "normal", "wide"] }
+                ]
               }
             },
             "required": ["type", "url"],

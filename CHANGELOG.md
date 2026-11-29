@@ -2,6 +2,13 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.9.0
+
+### Changed
+- **Resize a column by dragging the edge between columns.** The cursor turns into ↔ and the edge into a blue line; the column follows the pointer while a label shows its width. It snaps to the default width ("Default") when you get close, and a double-click on the edge resets it. Widths go from 240 to 900 and are saved as a number in `settings.json`. No page reloads.
+- The **Width** menu (title bar, and the Columns menu on macOS) is now Narrower, Wider and Reset Width (±40). On Windows and Linux the edge also takes the keyboard: ←/→, Home/End, Enter or Delete to reset.
+- Widths set with 1.8.0's Narrow and Wide still load; Reset Width clears them. Columns without a width of their own never get narrower than 240 because a wide column crowds them.
+
 ## 1.8.0
 
 ### Added

@@ -89,6 +89,7 @@ const columnsArea = byId('columns');
 const content = byId('content');
 const titles = byId('titles');
 const viewsArea = byId('views-area');
+const dividers = byId('dividers');
 const darkModeSwitch = buttonById('dark-mode');
 const hideAdsSwitch = buttonById('hide-ads');
 const versionSlot = byId('version');
@@ -258,8 +259,18 @@ function placeTitleBar(bar: HTMLElement, info: XDeckIpc.ColumnInfo): void {
   // While a column is dragged, the drag animation places the title bars.
   if (drag === null) {
     bar.style.left = `${info.x}px`;
-    bar.style.width = `${info.width}px`;
+    bar.style.width = `${columnWidthWithoutGutter(info.width)}px`;
   }
+}
+
+/** The gap on the right of each column, where its divider is (none with a single column). */
+function gutter(): number {
+  return deckState?.gutter ?? 0;
+}
+
+/** A column's title bar and card leave its gutter free, like its web view. */
+function columnWidthWithoutGutter(width: number): number {
+  return Math.max(0, width - gutter());
 }
 
 // MARK: Column cards
@@ -311,7 +322,7 @@ function renderErrorCards(columns: readonly XDeckIpc.ColumnInfo[]): void {
     card.hidden = info.width <= 0;
     if (drag === null) {
       card.style.left = `${info.x}px`;
-      card.style.width = `${info.width}px`;
+      card.style.width = `${columnWidthWithoutGutter(info.width)}px`;
     }
   }
 }
@@ -467,7 +478,7 @@ function animateDrag(): void {
     for (const element of [titleBars.get(id), errorCards.get(id)]) {
       if (element === undefined) continue;
       element.style.left = `${next}px`;
-      element.style.width = `${current.widths.get(id) ?? 0}px`;
+      element.style.width = `${columnWidthWithoutGutter(current.widths.get(id) ?? 0)}px`;
     }
   }
   const dropX = slots.get(current.id) ?? 0;
@@ -491,6 +502,7 @@ function scheduleAnimation(): void {
 
 function finishDrop(current: Drag): void {
   titleBars.get(current.id)?.classList.remove('dragging');
+  content.classList.remove('moving');
   current.slot.remove();
   drag = null;
   const original = deckState?.columns.map((column) => column.id) ?? [];
@@ -504,6 +516,7 @@ function finishDrop(current: Drag): void {
     if (deckState !== null) {
       renderTitleBars(deckState.columns);
       renderErrorCards(deckState.columns);
+      renderDividers(deckState.columns);
     }
   }
 }
@@ -522,7 +535,7 @@ function attachDrag(bar: HTMLElement, id: number): void {
     window.xdeckHost.send({ type: 'column-activate', id });
     pressX = event.clientX;
     moved = false;
-    if (drag !== null || deckState === null) return;
+    if (drag !== null || resize !== null || deckState === null) return;
     const visible = deckState.columns.filter((column) => column.width > 0);
     if (visible.length < 2 || deckState.columns.some((column) => column.width <= 0)) return;
     bar.setPointerCapture(event.pointerId);
@@ -551,6 +564,8 @@ function attachDrag(bar: HTMLElement, id: number): void {
       if (Math.abs(translation) < 4) return;
       current.started = true;
       bar.classList.add('dragging');
+      // The dividers hide while a column moves; they can't be dragged meanwhile.
+      content.classList.add('moving');
       titles.prepend(current.slot);
     }
     swapWhilePastMiddle(current, translation);
@@ -578,6 +593,175 @@ function attachDrag(bar: HTMLElement, id: number): void {
     event.preventDefault();
     window.xdeckHost.send({ type: 'move-column', id, delta: event.key === 'ArrowLeft' ? -1 : 1 });
   });
+}
+
+// MARK: Resizing a column
+
+/** The narrowest and widest a column can be, in points at 100% zoom (config.ts has the same). */
+const MIN_COLUMN_WIDTH = 240;
+const MAX_COLUMN_WIDTH = 900;
+/** ←/→ on a divider. */
+const COLUMN_WIDTH_STEP = 40;
+/** How close to the default width (in pixels on screen) a dragged divider snaps to it. */
+const SNAP_DISTANCE = 8;
+
+interface Resize {
+  id: number;
+  pointerId: number;
+  startX: number;
+  startPoints: number;
+  defaultPoints: number;
+  zoom: number;
+  /** The width shown so far, in points at 100% zoom; null before the pointer moves. */
+  points: number | null;
+  /** Close enough to the default width: dropping removes `width`. */
+  isDefault: boolean;
+  handle: HTMLElement;
+  label: HTMLElement;
+}
+
+let resize: Resize | null = null;
+const dividerHandles = new Map<number, HTMLElement>();
+
+function clampColumnWidth(points: number): number {
+  return Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, points));
+}
+
+/**
+ * A handle on the right edge of every column on screen: 8 px wide, centered on the gutter between
+ * its web view and the next column's, the full height of the column.
+ */
+function renderDividers(columns: readonly XDeckIpc.ColumnInfo[]): void {
+  const shown = gutter() > 0 ? columns.filter((info) => info.width > 0) : [];
+  const ids = new Set(shown.map((info) => info.id));
+  for (const [id, handle] of dividerHandles) {
+    if (!ids.has(id)) {
+      handle.remove();
+      dividerHandles.delete(id);
+    }
+  }
+  for (const info of shown) {
+    let handle = dividerHandles.get(info.id);
+    if (handle === undefined) {
+      handle = dividerHandle(info.id);
+      dividerHandles.set(info.id, handle);
+      dividers.append(handle);
+    }
+    handle.style.left = `${info.x + info.width - gutter() / 2 - 4}px`;
+    handle.setAttribute('aria-valuenow', String(info.points));
+    handle.setAttribute('aria-label', `Resize ${info.title}`);
+  }
+}
+
+function dividerHandle(id: number): HTMLElement {
+  const handle = document.createElement('div');
+  handle.className = 'column-divider';
+  handle.tabIndex = 0;
+  handle.title = 'Drag to resize. Double-click to reset.';
+  handle.setAttribute('role', 'separator');
+  handle.setAttribute('aria-orientation', 'vertical');
+  handle.setAttribute('aria-valuemin', String(MIN_COLUMN_WIDTH));
+  handle.setAttribute('aria-valuemax', String(MAX_COLUMN_WIDTH));
+  const label = document.createElement('span');
+  label.className = 'column-divider-label';
+  label.setAttribute('aria-hidden', 'true');
+  handle.append(label);
+
+  handle.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || drag !== null || resize !== null) return;
+    const info = deckState?.columns.find((column) => column.id === id);
+    if (info === undefined || deckState === null) return;
+    handle.setPointerCapture(event.pointerId);
+    resize = {
+      id,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startPoints: info.points,
+      defaultPoints: info.defaultPoints,
+      zoom: deckState.zoomPercent / 100,
+      points: null,
+      isDefault: false,
+      handle,
+      label,
+    };
+  });
+  handle.addEventListener('dblclick', () => {
+    window.xdeckHost.send({ type: 'column-set-width', id, width: null });
+  });
+  handle.addEventListener('keydown', (event) => {
+    if (resize !== null) {
+      if (event.key === 'Escape' && resize.handle === handle) {
+        event.preventDefault();
+        finishResize(resize, true);
+      }
+      return;
+    }
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const info = deckState?.columns.find((column) => column.id === id);
+    if (info === undefined) return;
+    let width: number | null;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      const step = event.key === 'ArrowLeft' ? -COLUMN_WIDTH_STEP : COLUMN_WIDTH_STEP;
+      width = clampColumnWidth(info.points + step);
+    } else if (event.key === 'Home') {
+      width = MIN_COLUMN_WIDTH;
+    } else if (event.key === 'End') {
+      width = MAX_COLUMN_WIDTH;
+    } else if (event.key === 'Enter' || event.key === 'Delete') {
+      width = null;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    window.xdeckHost.send({ type: 'column-set-width', id, width });
+  });
+  return handle;
+}
+
+/**
+ * The pointer is followed on the whole page, not only on the handle (it has the pointer captured,
+ * but the drag doesn't depend on it).
+ */
+window.addEventListener('pointermove', (event) => {
+  const current = resize;
+  if (current === null || current.pointerId !== event.pointerId) return;
+  const travel = event.clientX - current.startX;
+  if (current.points === null && travel === 0) return;
+  let points = Math.round(clampColumnWidth(current.startPoints + travel / current.zoom));
+  // Near the default width, it snaps to it: dropping there removes the column's own width.
+  current.isDefault = Math.abs(points - current.defaultPoints) * current.zoom <= SNAP_DISTANCE;
+  if (current.isDefault) points = current.defaultPoints;
+  if (points === current.points) return;
+  if (current.points === null) {
+    current.handle.classList.add('resizing');
+    document.documentElement.classList.add('col-resizing');
+  }
+  current.points = points;
+  current.label.textContent = current.isDefault ? 'Default' : String(points);
+  window.xdeckHost.send({ type: 'column-resize', id: current.id, width: points });
+});
+
+function endResize(event: PointerEvent, isCancelled: boolean): void {
+  const current = resize;
+  if (current === null || current.pointerId !== event.pointerId) return;
+  finishResize(current, isCancelled);
+}
+window.addEventListener('pointerup', (event) => {
+  endResize(event, false);
+});
+window.addEventListener('pointercancel', (event) => {
+  endResize(event, true);
+});
+
+/** The drop saves the width (or removes it at the default width); a cancel goes back to the saved one. */
+function finishResize(current: Resize, isCancelled: boolean): void {
+  resize = null;
+  current.handle.classList.remove('resizing');
+  document.documentElement.classList.remove('col-resizing');
+  if (current.handle.hasPointerCapture(current.pointerId)) current.handle.releasePointerCapture(current.pointerId);
+  if (current.points === null) return;
+  if (isCancelled) window.xdeckHost.send({ type: 'column-resize-cancel' });
+  else window.xdeckHost.send({ type: 'column-set-width', id: current.id, width: current.isDefault ? null : current.points });
 }
 
 /** Ctrl+1…9, Ctrl+Tab: scrolls the column into view and flashes its title bar. */
@@ -1001,8 +1185,10 @@ function render(state: XDeckIpc.HostState): void {
     case 'deck': {
       deckState = state;
       content.style.width = `${state.contentWidth}px`;
+      content.classList.toggle('has-dividers', state.gutter > 0);
       renderTitleBars(state.columns);
       renderErrorCards(state.columns);
+      renderDividers(state.columns);
       setSwitch(darkModeSwitch, state.isDarkMode);
       darkModeSwitch.disabled = state.isDarkModeUpdating;
       darkModeSwitch.title = state.isDarkMode ? 'Switch to light mode' : 'Switch to dark mode';

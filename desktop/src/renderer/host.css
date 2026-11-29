@@ -171,6 +171,7 @@ button:disabled {
 }
 
 #content {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -437,6 +438,95 @@ button:disabled {
   color: var(--text);
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+/* With dividers, the gutter on the right of each column is its border. */
+#content.has-dividers .title-bar,
+#content.has-dividers .load-error {
+  border-right: none;
+}
+
+/*
+ * The divider on the right of each column: an 8 px handle centered on the 6 px gutter between two
+ * web views (the host page shows through there), the full height of the column.
+ */
+#dividers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.column-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  pointer-events: auto;
+  touch-action: none;
+  outline: none;
+}
+
+/* The gutter, in the border color. */
+.column-divider::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 1px;
+  width: 6px;
+  background: var(--border);
+}
+
+/* Hovered, dragged or focused: an accent line, 2 px, along the middle of the gutter. */
+.column-divider::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: var(--accent);
+  opacity: 0;
+}
+
+.column-divider:hover::after,
+.column-divider:focus-visible::after,
+.column-divider.resizing::after {
+  opacity: 1;
+}
+
+#content.moving #dividers {
+  display: none;
+}
+
+/* While a divider is dragged, the cursor stays the same wherever the pointer goes. */
+:root.col-resizing,
+:root.col-resizing * {
+  cursor: col-resize !important;
+}
+
+/* The width while dragging, at 100% zoom ("420"), or "Default" where it snaps. */
+.column-divider-label {
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  z-index: 1;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--background);
+  color: var(--text-strong);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.column-divider.resizing .column-divider-label {
+  visibility: visible;
 }
 
 /* The slot the dragged column will land in. */

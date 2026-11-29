@@ -24,26 +24,47 @@ struct AppConfig: Decodable {
             case custom
         }
 
-        /// How wide a column is next to the others (`width` in settings.json).
-        enum Width: String, CaseIterable, Identifiable {
-            case narrow, normal, wide
+        /// How wide a column is (`width` in settings.json): a width of its own, set by dragging the edge
+        /// between columns, or one of the older narrow/normal/wide shares. Normal is no `width` at all.
+        enum Width: Equatable {
+            case normal, narrow, wide
+            /// Points at 100% zoom, without the side header; always within `range`.
+            case points(CGFloat)
 
-            var id: Self { self }
+            /// The widths a column can be given by dragging, at 100% zoom.
+            static let range: ClosedRange<CGFloat> = 240...900
 
-            /// Its share of the width: a fixed columnWidth times this, or this many parts of the window.
+            static func clamped(_ points: CGFloat) -> CGFloat {
+                min(max(points, range.lowerBound), range.upperBound)
+            }
+
+            /// A width of its own, kept within `range`.
+            static func fixed(_ points: CGFloat) -> Width { .points(clamped(points)) }
+
+            /// Its share of the width: a fixed columnWidth times this, or this many parts of what the
+            /// window has left. A column with a width of its own takes no share.
             var weight: CGFloat {
                 switch self {
                 case .narrow: return 0.75
                 case .normal: return 1
                 case .wide: return 1.5
+                case .points: return 0
                 }
             }
 
-            var displayName: String {
-                switch self {
-                case .narrow: return "Narrow"
-                case .normal: return "Normal"
-                case .wide: return "Wide"
+            /// The column's own width, if it has one.
+            var points: CGFloat? {
+                if case .points(let points) = self { return points }
+                return nil
+            }
+
+            /// The older names, still read from settings.json.
+            init?(name: String) {
+                switch name {
+                case "narrow": self = .narrow
+                case "normal": self = .normal
+                case "wide": self = .wide
+                default: return nil
                 }
             }
         }
@@ -61,7 +82,7 @@ struct AppConfig: Decodable {
         var title: String? {
             didSet { title = Self.normalizedTitle(title) }
         }
-        /// Narrow, normal or wide (Width in the title bar's menu). Normal isn't saved.
+        /// The column's width (dragging its right edge, or Width in the title bar's menu). Normal isn't saved.
         var width: Width = .normal
 
         private enum CodingKeys: String, CodingKey {
@@ -86,9 +107,14 @@ struct AppConfig: Decodable {
             account = try container.decodeIfPresent(String.self, forKey: .account)
             // Older settings.json files have no title; a title of another type is ignored too.
             title = Self.normalizedTitle(try? container.decodeIfPresent(String.self, forKey: .title))
-            // Older files have no width; an unknown value counts as normal.
-            width = (try? container.decodeIfPresent(String.self, forKey: .width))
-                .flatMap(Width.init(rawValue:)) ?? .normal
+            // A number is a width of its own (kept within range); older files have narrow, normal or
+            // wide, or no width at all. Anything else counts as normal.
+            if let points = try? container.decodeIfPresent(Double.self, forKey: .width), points.isFinite {
+                width = .fixed(CGFloat(points))
+            } else {
+                width = (try? container.decodeIfPresent(String.self, forKey: .width))
+                    .flatMap(Width.init(name:)) ?? .normal
+            }
         }
 
         func encode(to encoder: Encoder) throws {
@@ -97,8 +123,17 @@ struct AppConfig: Decodable {
             try container.encodeIfPresent(url, forKey: .url)
             try container.encodeIfPresent(account, forKey: .account)
             try container.encodeIfPresent(Self.normalizedTitle(title), forKey: .title)
-            if width != .normal {
-                try container.encode(width.rawValue, forKey: .width)
+            switch width {
+            case .normal: break
+            case .narrow: try container.encode("narrow", forKey: .width)
+            case .wide: try container.encode("wide", forKey: .width)
+            case .points(let points):
+                // Whole points are written as integers (dragging always gives whole points).
+                if points == points.rounded() {
+                    try container.encode(Int(points), forKey: .width)
+                } else {
+                    try container.encode(Double(points), forKey: .width)
+                }
             }
         }
 
@@ -129,18 +164,41 @@ struct AppConfig: Decodable {
     }
 
     /// Each column's width before zoom, without the side header 𝕏's navigation adds to some.
-    /// With a fixed `columnWidth` it's that times the column's weight; without one, the columns
-    /// share `availableWidth` (the window's width less the side headers) in proportion to their weights.
+    /// A column with a width of its own gets it. The others get the base width: with a fixed
+    /// `columnWidth` it's that times the column's weight; without one, they share what's left of
+    /// `availableWidth` (the window's width less the side headers) after the columns with a width of
+    /// their own, in proportion to their weights, but no less than 240 each when wide columns crowd them. A single column without a fixed `columnWidth` fills
+    /// the window whatever its width.
     static func baseColumnWidths(
         for columns: [Column], columnWidth: CGFloat?, availableWidth: CGFloat
     ) -> [CGFloat] {
         if let columnWidth {
-            return columns.map { columnWidth * $0.width.weight }
+            return columns.map { $0.width.points ?? columnWidth * $0.width.weight }
         }
+        if columns.count == 1 {
+            return [availableWidth]
+        }
+        let ownWidths = columns.reduce(CGFloat(0)) { $0 + ($1.width.points ?? 0) }
         let totalWeight = columns.reduce(CGFloat(0)) { $0 + $1.width.weight }
-        guard totalWeight > 0 else { return columns.map { _ in 0 } }
-        let unit = availableWidth / totalWeight
-        return columns.map { unit * $0.width.weight }
+        guard totalWeight > 0 else { return columns.map { $0.width.points ?? 0 } }
+        let shared = (availableWidth - ownWidths) / totalWeight
+        // What each would get if every column shared the window (a column with its own width
+        // counting as 1). The shared columns never drop below 240 because of wide columns, unless
+        // even an equal share is narrower than that. Same rule as the Windows and Linux layout.
+        let allShared = availableWidth / columns.reduce(CGFloat(0)) { $0 + ($1.width.points == nil ? $1.width.weight : 1) }
+        let unit = max(shared, min(Column.Width.range.lowerBound, allShared))
+        return columns.map { $0.width.points ?? unit * $0.width.weight }
+    }
+
+    /// The width the column at `index` would get without a `width` of its own (Reset Width), the
+    /// other columns staying as they are.
+    static func defaultColumnWidth(
+        at index: Int, in columns: [Column], columnWidth: CGFloat?, availableWidth: CGFloat
+    ) -> CGFloat {
+        guard columns.indices.contains(index) else { return 0 }
+        var columns = columns
+        columns[index].width = .normal
+        return baseColumnWidths(for: columns, columnWidth: columnWidth, availableWidth: availableWidth)[index]
     }
 
     /// The login sessions the 𝕏 columns need, in order of first appearance.

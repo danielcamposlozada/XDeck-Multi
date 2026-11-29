@@ -26,8 +26,12 @@ import {
   columnIcon,
   columnTitle,
   columnUrl,
+  COLUMN_WIDTH_STEP,
+  MAX_COLUMN_WIDTH,
+  MIN_COLUMN_WIDTH,
+  clampColumnWidth,
+  columnPoints,
   columnWeight,
-  columnWidthOf,
   defaultColumnTitle,
   isXColumn,
   normalizeCustomUrl,
@@ -40,10 +44,17 @@ import {
   withColumns,
   type AppConfig,
   type Column,
-  type ColumnWidth,
 } from './config';
 import { combinedFraction, parseVideoRequest, progressText, uniqueVideoPath } from './download';
-import { computeLayout, hasSlot, needsSignIn } from './layout';
+import {
+  COLUMN_GUTTER,
+  computeLayout,
+  defaultColumnWidth,
+  hasDividers,
+  hasSlot,
+  needsSignIn,
+  type LayoutInput,
+} from './layout';
 import { isLoadFailure, loadErrorText } from './loading';
 import { decideNavigation, isWebUrl } from './navigation';
 import {
@@ -73,12 +84,6 @@ import {
 } from './version';
 
 const LOGIN_URL = 'https://x.com/login';
-/** The Width submenu of a title bar, in order. */
-const WIDTH_CHOICES: readonly (readonly [ColumnWidth, string])[] = [
-  ['narrow', 'Narrow'],
-  ['normal', 'Normal'],
-  ['wide', 'Wide'],
-];
 /** How long Undo stays after Remove Column. */
 const UNDO_REMOVE_MS = 8000;
 /** Covers the reload plus the theme-color debounce; a fallback if the page never confirms. */
@@ -183,6 +188,11 @@ export class Deck {
   private expandedColumnId: number | null = null;
   /** Where the host page has the columns while one is being dragged. */
   private dragFrame: XDeckIpc.DragFrame | null = null;
+  /**
+   * While a divider is dragged: the column's width so far (points at 100% zoom), and the widths
+   * the other columns had when it started, which they keep until the drop.
+   */
+  private resizePreview: { id: number; width: number; frozen: Map<number, number> } | null = null;
   private columnsDraft: { rows: DraftColumn[]; error: string | null } | null = null;
   /** The column whose Rename sheet is open. */
   private renamingColumnId: number | null = null;
@@ -733,6 +743,7 @@ export class Deck {
     const isDialogOpen = this.isSheetOpen;
     const layout = this.computeColumnsLayout(area.width);
     const dragged = new Map((this.dragFrame?.positions ?? []).map(({ id, x }) => [id, x]));
+    const gutter = hasDividers(layout) ? COLUMN_GUTTER : 0;
     layout.slots.forEach((slot, index) => {
       const entry = this.entries[index];
       if (entry === undefined || entry.view === null) return;
@@ -741,7 +752,9 @@ export class Deck {
       const isOnScreen = x + slot.width > area.x && x < area.x + area.width;
       entry.view.setVisible(!isDialogOpen && slot.visible && isOnScreen && entry.loadError === null);
       if (slot.visible) {
-        entry.view.setBounds(roundRect({ x, y: area.y, width: slot.width, height: area.height }));
+        // The gutter on the right of each column shows the host page's divider.
+        const width = Math.max(0, slot.width - gutter);
+        entry.view.setBounds(roundRect({ x, y: area.y, width, height: area.height }));
       }
     });
 
@@ -752,15 +765,26 @@ export class Deck {
   }
 
   private computeColumnsLayout(areaWidth: number): ReturnType<typeof computeLayout> {
+    return computeLayout(this.columnsLayoutInput(areaWidth, true));
+  }
+
+  /** What computeLayout needs; with the preview, a divider being dragged and the frozen widths count. */
+  private columnsLayoutInput(areaWidth: number, withPreview: boolean): LayoutInput {
     const config = this.config;
     const expandedIndex =
       this.expandedColumnId === null
         ? -1
         : this.entries.findIndex((entry) => entry.id === this.expandedColumnId);
-    return computeLayout({
+    const preview = withPreview ? this.resizePreview : null;
+    return {
       columnCount: config?.columns.length ?? 0,
       columnWidth: config?.columnWidth,
       weights: this.entries.map((entry) => columnWeight(entry.column)),
+      points: this.entries.map((entry) =>
+        preview?.id === entry.id
+          ? preview.width
+          : (preview?.frozen.get(entry.id) ?? columnPoints(entry.column)),
+      ),
       areaWidth,
       zoom: this.options.prefs.pageZoom,
       sideHeaderIndices: config === null ? new Set() : sideHeaderColumnIndices(config),
@@ -768,7 +792,18 @@ export class Deck {
       isPresent: this.entries.map((entry) =>
         hasSlot(entry.column, entry.view !== null, this.profileUrls.has(accountKey(entry.column))),
       ),
-    });
+    };
+  }
+
+  /** A column's width now, in points at 100% zoom (without the side header), and its default width. */
+  private columnWidths(id: number): { width: number; defaultWidth: number } | null {
+    const index = this.entries.findIndex((entry) => entry.id === id);
+    if (index === -1) return null;
+    const input = this.columnsLayoutInput(this.hostLayout?.area.width ?? 0, false);
+    return {
+      width: computeLayout(input).columnPoints[index] ?? 0,
+      defaultWidth: defaultColumnWidth(input, index),
+    };
   }
 
   // MARK: Host page
@@ -843,7 +878,9 @@ export class Deck {
         };
       }
       case 'deck': {
-        const layout = this.computeColumnsLayout(this.hostLayout?.area.width ?? 0);
+        const areaWidth = this.hostLayout?.area.width ?? 0;
+        const layout = this.computeColumnsLayout(areaWidth);
+        const savedInput = this.columnsLayoutInput(areaWidth, false);
         const colors = accountColors(this.entries.map((entry) => entry.column));
         const renaming = this.renamingColumnId === null ? undefined : this.entryById(this.renamingColumnId);
         return {
@@ -853,6 +890,7 @@ export class Deck {
           isDarkModeUpdating: this.isDarkModeUpdating,
           hideAds: prefs.hideAds,
           contentWidth: layout.contentWidth,
+          gutter: hasDividers(layout) ? COLUMN_GUTTER : 0,
           isWindowFittingEnabled: this.config?.columnWidth !== undefined,
           zoomPercent: Math.round(prefs.pageZoom * 100),
           canZoomIn: prefs.pageZoom < MAX_ZOOM,
@@ -864,6 +902,9 @@ export class Deck {
             handle: this.handleFor(entry.column),
             x: layout.slots[index]?.x ?? 0,
             width: layout.slots[index]?.width ?? 0,
+            points: Math.round(layout.columnPoints[index] ?? 0),
+            defaultPoints: Math.round(defaultColumnWidth(savedInput, index)),
+            hasCustomWidth: entry.column.width !== undefined,
             canGoBack: entry.view?.webContents.navigationHistory.canGoBack() ?? false,
             isLoading: entry.isLoading,
             loadError: entry.loadError,
@@ -977,6 +1018,18 @@ export class Deck {
       case 'move-column':
         this.moveColumn(action.id, action.delta);
         break;
+      case 'column-resize':
+        this.previewColumnWidth(action.id, action.width);
+        break;
+      case 'column-resize-cancel':
+        this.cancelColumnResize();
+        break;
+      case 'column-set-width':
+        this.setColumnWidth(
+          action.id,
+          typeof action.width === 'number' && Number.isFinite(action.width) ? action.width : null,
+        );
+        break;
       case 'reorder-columns':
         if (Array.isArray(action.order)) this.reorderColumns(action.order);
         break;
@@ -1059,6 +1112,7 @@ export class Deck {
     const index = this.entries.findIndex((entry) => entry.id === id);
     if (index === -1 || this.mode !== 'deck') return;
     const entry = this.entries[index];
+    const width = this.columnWidths(id)?.width ?? null;
     const signIn: Electron.MenuItemConstructorOptions[] =
       entry !== undefined && this.isSignedOut(entry)
         ? [
@@ -1102,14 +1156,30 @@ export class Deck {
       },
       {
         label: 'Width',
-        submenu: WIDTH_CHOICES.map(([width, label]) => ({
-          label,
-          type: 'radio' as const,
-          checked: entry !== undefined && columnWidthOf(entry.column) === width,
-          click: () => {
-            this.setColumnWidth(id, width);
+        submenu: [
+          {
+            label: 'Narrower',
+            enabled: width !== null && Math.round(width) > MIN_COLUMN_WIDTH,
+            click: () => {
+              this.stepColumnWidth(id, -1);
+            },
           },
-        })),
+          {
+            label: 'Wider',
+            enabled: width !== null && Math.round(width) < MAX_COLUMN_WIDTH,
+            click: () => {
+              this.stepColumnWidth(id, 1);
+            },
+          },
+          { type: 'separator' },
+          {
+            label: 'Reset Width',
+            enabled: entry?.column.width !== undefined,
+            click: () => {
+              this.setColumnWidth(id, null);
+            },
+          },
+        ],
       },
       { type: 'separator' },
       {
@@ -1320,12 +1390,63 @@ export class Deck {
     this.layoutViews();
   }
 
-  /** Width in the title bar's menu: saves and moves the columns; no page reloads. */
-  private setColumnWidth(id: number, width: ColumnWidth): void {
+  // MARK: Column widths
+
+  /**
+   * Dropping a divider, a key on it, Width in the title bar's menu: saves the width in points (null
+   * is the default width) and moves the columns; no page reloads.
+   */
+  private setColumnWidth(id: number, points: number | null): void {
     const entry = this.entryById(id);
-    if (this.mode !== 'deck' || entry === undefined || columnWidthOf(entry.column) === width) return;
-    entry.column = withColumnWidth(entry.column, width);
-    this.saveColumns();
+    const hadPreview = this.resizePreview !== null;
+    this.resizePreview = null;
+    if (this.mode !== 'deck' || entry === undefined) {
+      if (hadPreview) this.updateColumns();
+      return;
+    }
+    const column = withColumnWidth(entry.column, points);
+    if (column.width !== entry.column.width) {
+      entry.column = column;
+      this.saveColumns();
+    } else if (!hadPreview) {
+      return;
+    }
+    this.updateColumns();
+  }
+
+  /** Narrower and Wider: the width it has now, 40 points less or more. */
+  private stepColumnWidth(id: number, direction: -1 | 1): void {
+    const widths = this.columnWidths(id);
+    if (widths === null) return;
+    this.setColumnWidth(id, clampColumnWidth(Math.round(widths.width) + direction * COLUMN_WIDTH_STEP));
+  }
+
+  /**
+   * A divider being dragged: only that column's width changes, and the columns to its right move.
+   * The others keep the width they had when the drag started, even those sharing the window.
+   */
+  private previewColumnWidth(id: number, points: unknown): void {
+    if (this.mode !== 'deck' || typeof points !== 'number' || !Number.isFinite(points)) return;
+    if (this.entryById(id) === undefined || this.isSheetOpen) return;
+    let frozen = this.resizePreview?.id === id ? this.resizePreview.frozen : null;
+    if (frozen === null) {
+      const { columnPoints: widths } = computeLayout(
+        this.columnsLayoutInput(this.hostLayout?.area.width ?? 0, false),
+      );
+      frozen = new Map(this.entries.map((entry, index) => [entry.id, widths[index] ?? 0]));
+      frozen.delete(id);
+    }
+    this.resizePreview = { id, width: clampColumnWidth(points), frozen };
+    this.updateColumns();
+  }
+
+  private cancelColumnResize(): void {
+    if (this.resizePreview === null) return;
+    this.resizePreview = null;
+    this.updateColumns();
+  }
+
+  private updateColumns(): void {
     this.sendState();
     this.layoutViews();
   }
