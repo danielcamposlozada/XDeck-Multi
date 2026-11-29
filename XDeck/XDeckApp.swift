@@ -2,10 +2,11 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     // SwiftUI's WindowGroup persists the window frame to UserDefaults under an
-    // auto-generated "NSWindow Frame ..." key and restores it on every launch, which
-    // overrides `.defaultSize` and makes the configured columnWidth-based initial size
-    // unreliable. Clearing it before the window is created keeps the initial size
-    // deterministic and driven by the current config on every launch.
+    // auto-generated "NSWindow Frame ..." key and restores it on every launch, without checking
+    // that the screen it was on is still there, and in a way that races with ContentView's
+    // first fit to the columns. Clearing it before the window is created leaves the frame to
+    // `WindowFrameKeeper` (ContentView), which saves it under its own key and restores it only
+    // when it's still on a screen; otherwise the window gets `.defaultSize` and fits the columns.
     func applicationWillFinishLaunching(_ notification: Notification) {
         // The deck is one window; macOS's tab bar would only take space above the columns.
         NSWindow.allowsAutomaticWindowTabbing = false
@@ -15,8 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    // Without this, macOS restores the window frame from the previous launch, which
-    // overrides `.defaultSize` and makes the configured columnWidth-based initial size unreliable.
+    // Without this, macOS also restores the window from the previous launch, on top of
+    // `WindowFrameKeeper` restoring the frame.
     func applicationShouldRestoreApplicationState(_ app: NSApplication) -> Bool { false }
     func applicationShouldSaveApplicationState(_ app: NSApplication) -> Bool { false }
 }
@@ -38,8 +39,8 @@ struct XDeckApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         // A rough starting size shown before login and before the actual column content has
-        // rendered. ContentView resizes the window to fit the real rendered content width once
-        // it's known, since the exact fit can't be computed in advance (WebView/scrollbar
+        // rendered. On the first launch (no saved frame) ContentView resizes the window to fit the
+        // real rendered content width once it's known, since the exact fit can't be computed in advance (WebView/scrollbar
         // rendering introduces small, hard-to-predict width differences).
         .defaultSize(width: AppConfig.defaultWindowWidth, height: AppConfig.defaultWindowHeight)
         .commands {
@@ -57,7 +58,7 @@ final class DeckCommands: ObservableObject {
         case back, reloadColumn, renameColumn, narrowerColumn, widerColumn, resetWidth, scrollToTop
         case moveLeft, moveRight
         case removeColumn
-        case newSearchColumn, editColumns, showShortcuts
+        case goToColumnOrSearch, editColumns, showShortcuts
     }
 
     struct State: Equatable {
@@ -130,15 +131,9 @@ struct DeckMenuCommands: Commands {
         }
 
         CommandMenu("Columns") {
-            ForEach(Array(state.columnTitles.prefix(9).enumerated()), id: \.offset) { index, title in
-                Toggle(isOn: Binding(
-                    get: { state.activeIndex == index },
-                    set: { _ in deck.send(.goToColumn(index + 1)) }
-                )) {
-                    Text("\(index + 1)  \(title)")
-                }
-                .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
-                .disabled(!state.isDeckShown)
+            // Every column; only the first nine have ⌘1…⌘9.
+            ForEach(Array(state.columnTitles.enumerated()), id: \.offset) { index, title in
+                columnItem(index: index, title: title)
             }
             Divider()
             Button("Next Column") { deck.send(.nextColumn) }
@@ -175,7 +170,7 @@ struct DeckMenuCommands: Commands {
             Button("Remove Column") { deck.send(.removeColumn) }
                 .disabled(!hasActive || columnCount <= 1)
             Divider()
-            Button("New Search Column…") { deck.send(.newSearchColumn) }
+            Button("Go to Column or Search…") { deck.send(.goToColumnOrSearch) }
                 .keyboardShortcut("k")
                 .disabled(!state.isDeckShown)
             Button("Edit Columns…") { deck.send(.editColumns) }
@@ -190,6 +185,33 @@ struct DeckMenuCommands: Commands {
             Button("XDeck Multi on GitHub") {
                 NSWorkspace.shared.open(Self.gitHubUrl)
             }
+        }
+    }
+}
+
+extension DeckMenuCommands {
+    private func columnItem(index: Int, title: String) -> some View {
+        let state = deck.state
+        return Toggle(isOn: Binding(
+            get: { state.activeIndex == index },
+            set: { _ in deck.send(.goToColumn(index + 1)) }
+        )) {
+            Text("\(index + 1)  \(title)")
+        }
+        .modifier(ColumnNumberShortcut(number: index + 1))
+        .disabled(!state.isDeckShown)
+    }
+}
+
+/// ⌘1…⌘9 on the first nine columns of the Columns menu; none on the others.
+private struct ColumnNumberShortcut: ViewModifier {
+    let number: Int
+
+    func body(content: Content) -> some View {
+        if (1...9).contains(number) {
+            content.keyboardShortcut(KeyEquivalent(Character(String(number))))
+        } else {
+            content
         }
     }
 }

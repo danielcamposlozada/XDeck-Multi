@@ -1,13 +1,85 @@
 import SwiftUI
 
-struct UpdateButton: View {
-    @State private var updateAvailable: Bool = false
-    @State private var latestVersion: String? = nil
-    @Environment(\.openURL) private var openURL
+/// Checks GitHub for a newer release at launch, then every 24 hours while the app runs, and when
+/// the app becomes active if the last check was longer ago than that. Never two checks at once.
+final class UpdateChecker: ObservableObject {
+    static let shared = UpdateChecker()
 
-    private static var currentVersion: String? {
-        return Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+    private static let checkInterval: TimeInterval = 24 * 60 * 60
+    private static let latestReleaseUrl = URL(string: "https://github.com/danielcamposlozada/XDeck-Multi/releases/latest")!
+
+    /// The newer version, once one has been found.
+    @Published private(set) var latestVersion: String? = nil
+
+    private var isChecking = false
+    private var lastCheck: Date? = nil
+    private var timer: Timer?
+    private var activeObserver: NSObjectProtocol?
+
+    static var currentVersion: String? {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
     }
+
+    static func releaseUrl(for version: String) -> URL? {
+        URL(string: "https://github.com/danielcamposlozada/XDeck-Multi/releases/tag/\(version)")
+    }
+
+    /// Starts checking; calling it again does nothing.
+    func start() {
+        guard timer == nil else { return }
+        check()
+        timer = Timer.scheduledTimer(withTimeInterval: Self.checkInterval, repeats: true) { [weak self] _ in
+            self?.check()
+        }
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.checkIfDue()
+        }
+    }
+
+    private func checkIfDue() {
+        guard let lastCheck else { return check() }
+        if Date().timeIntervalSince(lastCheck) >= Self.checkInterval { check() }
+    }
+
+    private func check() {
+        guard !isChecking else { return }
+        isChecking = true
+        lastCheck = Date()
+        Task {
+            let version = await Self.fetchLatestVersion()
+            await MainActor.run {
+                isChecking = false
+                guard let version, let current = Self.currentVersion,
+                      current.compare(version, options: .numeric) == .orderedAscending else { return }
+                latestVersion = version
+            }
+        }
+    }
+
+    /// The version `releases/latest` redirects to, or nil when it can't be found (offline…).
+    private static func fetchLatestVersion() async -> String? {
+        var request = URLRequest(url: latestReleaseUrl)
+        request.httpMethod = "HEAD"
+        guard let (_, response) = try? await URLSession.shared.data(for: request),
+              let latestReleaseUrlString = response.url?.absoluteString else { return nil }
+        return extractVersion(from: latestReleaseUrlString)
+    }
+
+    static func extractVersion(from url: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: "/tag/([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)"),
+              let match = regex.firstMatch(in: url, range: NSRange(location: 0, length: url.utf16.count)),
+              let range = Range(match.range(at: 1), in: url) else {
+            return nil
+        }
+        return String(url[range])
+    }
+}
+
+struct UpdateButton: View {
+    @ObservedObject private var checker = UpdateChecker.shared
+    @Environment(\.openURL) private var openURL
 
     private static var isDebug: Bool {
         #if DEBUG
@@ -18,19 +90,21 @@ struct UpdateButton: View {
     }
 
     var body: some View {
-        if let currentVersion = Self.currentVersion {
+        if let currentVersion = UpdateChecker.currentVersion {
             HStack {
-                if updateAvailable, let latestVersion = latestVersion {
+                if let latestVersion = checker.latestVersion {
                     HStack {
                         Text("v\(currentVersion) (v\(latestVersion) is available)")
+                        // The release page of the new version, with what changed in it.
                         Button("Update", action: {
-                            openURL(URL(string: "https://github.com/danielcamposlozada/XDeck-Multi/releases/latest")!)
+                            if let url = UpdateChecker.releaseUrl(for: latestVersion) { openURL(url) }
                         })
                         .buttonStyle(.bordered)
                     }
+                    .help("XDeck Multi \(latestVersion) is available — see what's new")
                 } else {
                     Button("v\(currentVersion)" + (Self.isDebug ? " (dev)" : ""), action: {
-                        openURL(URL(string: "https://github.com/danielcamposlozada/XDeck-Multi/releases/tag/\(currentVersion)")!)
+                        if let url = UpdateChecker.releaseUrl(for: currentVersion) { openURL(url) }
                     }).buttonStyle(.plain)
                 }
             }
@@ -42,46 +116,11 @@ struct UpdateButton: View {
                 }
             }
             .onAppear {
-                Task {
-                    await checkForUpdate()
-                }
+                checker.start()
             }
         } else {
             EmptyView()
         }
-    }
-
-    func checkForUpdate() async {
-        guard let url = URL(string: "https://github.com/danielcamposlozada/XDeck-Multi/releases/latest") else { return }
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "HEAD"
-
-        do {
-            let (_, response) = try await URLSession.shared.data(for: request)
-            if let latestReleaseUrlString = response.url?.absoluteString {
-                let latestVersion = extractVersion(from: latestReleaseUrlString)
-                let currentVersion = Self.currentVersion ?? "0.0"
-                if currentVersion.compare(latestVersion, options: .numeric) == .orderedAscending {
-                    DispatchQueue.main.async {
-                        self.latestVersion = latestVersion
-                        self.updateAvailable = true
-                    }
-                }
-            }
-        } catch {
-            self.latestVersion = nil
-            self.updateAvailable = false
-        }
-    }
-
-    func extractVersion(from url: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: "/tag/([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)"),
-              let match = regex.firstMatch(in: url, range: NSRange(location: 0, length: url.utf16.count)),
-              let range = Range(match.range(at: 1), in: url) else {
-            return "0.0"
-        }
-        return String(url[range])
     }
 }
 

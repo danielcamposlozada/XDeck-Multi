@@ -2,6 +2,18 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.10.0
+
+### Added
+- **Columns recover on their own.** If a column's page closes unexpectedly (the system often does this to free memory), it reloads by itself. If it happens again within a minute, the column shows **This column stopped** with a **Reload** button instead of staying blank. Windows and Linux also show **This column isn't responding** while a page is stuck.
+- **XDeck Multi reopens where you left it:** the window's size, position and screen (if that screen is still there), and the active column. The window only fits itself to the columns on the first launch or when you press ⌘F.
+- **⌘K jumps to columns too.** It's now **Go to Column or Search**: type part of a column's name, handle or account to filter the list, pick one with ↑/↓ and Enter, or choose **Search 𝕏 for “…”** to add a search column as before.
+- On macOS the Columns menu lists every column, not only the first nine.
+
+### Changed
+- XDeck Multi checks for updates every day while it runs, not only at launch, and the update button opens the notes of the new version.
+- macOS: editing columns or their width no longer resizes the window by itself; press ⌘F to fit it.
+
 ## 1.9.0
 
 ### Changed

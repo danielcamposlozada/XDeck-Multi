@@ -52,7 +52,7 @@ declare namespace XDeckIpc {
         dialog: ColumnsDialog | null;
         /** The Rename Column sheet, while it is open: the column and its current name. */
         rename: { id: number; title: string } | null;
-        /** The New Search Column sheet (Ctrl+K), while it is open. */
+        /** The Go to Column or Search sheet (Ctrl+K), while it is open. */
         quickSearch: QuickSearch | null;
         /** The Undo toast after Remove Column: the removed column's name. */
         undo: { title: string; serial: number } | null;
@@ -80,6 +80,8 @@ declare namespace XDeckIpc {
     icon: ColumnIcon;
     /** The account's @handle, or its name until it signs in. */
     handle: string | null;
+    /** The column's `account` as settings.json has it; null for the default account. */
+    accountName: string | null;
     /** Position and width in the scrollable row of columns; width 0 when hidden. */
     x: number;
     width: number;
@@ -93,8 +95,11 @@ declare namespace XDeckIpc {
     canGoBack: boolean;
     /** The main frame is loading (first load, refresh, Back to…, Try Again). */
     isLoading: boolean;
-    /** Why the page couldn't load; the column shows an error card instead of the page. */
-    loadError: string | null;
+    /**
+     * Why the page isn't showing: it couldn't load, its page process died or it stopped
+     * responding. The column shows an error card instead of the page.
+     */
+    loadError: ColumnError | null;
     /** The column the keyboard shortcuts act on: its page or title bar was last used. */
     isActive: boolean;
     /** A profile column whose account isn't signed in: it shows a Sign In card instead of a page. */
@@ -108,8 +113,21 @@ declare namespace XDeckIpc {
     accountColor: string | null;
   }
 
+  /** What a column's error card says, and its button. */
+  interface ColumnError {
+    /** "Couldn't load this column", "This column stopped", "This column isn't responding". */
+    title: string;
+    detail: string;
+    /** "Try Again" or "Reload". */
+    action: string;
+  }
+
+  /** Go to Column or Search (Ctrl+K). The host page lists the columns that match what's typed. */
   interface QuickSearch {
-    /** The deck's accounts by key ("" is the default one), named as in the Columns window; empty with one account. */
+    /**
+     * The deck's accounts by key ("" is the default one), named as in the Columns window, for the
+     * search row ("Search with"); empty with one account.
+     */
     accounts: { key: string; name: string }[];
     /** The account picked when it opens: the active column's. */
     account: string;
@@ -182,6 +200,8 @@ declare namespace XDeckIpc {
     | { type: 'rename-save'; title: string }
     | { type: 'columns-save' }
     | { type: 'quick-search-cancel' }
+    /** A column's row in Go to Column or Search: close it and go to that column. */
+    | { type: 'quick-open-column'; id: number }
     /** A search column right after the active one; `account` is an account key. */
     | { type: 'quick-search-add'; text: string; account: string }
     | { type: 'undo-remove' }
@@ -199,7 +219,8 @@ declare namespace XDeckIpc {
     | { type: 'columns-move'; index: number; delta: -1 | 1 }
     | { type: 'show-downloaded-file' }
     | { type: 'dismiss-notice' }
-    | { type: 'open-link'; link: 'github' | 'release' | 'latest-release' };
+    /** `update` is the release page of the newer version the update check found. */
+    | { type: 'open-link'; link: 'github' | 'release' | 'update' };
 
   /** Where the dragged column and the ones around it are right now, in content coordinates. */
   interface DragFrame {
@@ -217,8 +238,11 @@ declare namespace XDeckIpc {
 interface XDeckHostApi {
   onState(callback: (state: XDeckIpc.HostState) => void): void;
   onScrollBy(callback: (deltaX: number) => void): void;
-  /** Ctrl+1…9, Ctrl+Tab: scroll the column into view and flash its title bar. */
-  onFocusColumn(callback: (id: number) => void): void;
+  /**
+   * Ctrl+1…9, Ctrl+Tab: scroll the column into view and flash its title bar. At launch, the
+   * column that was active last time only scrolls into view (`flash` false).
+   */
+  onFocusColumn(callback: (id: number, flash: boolean) => void): void;
   send(action: XDeckIpc.HostAction): void;
   reportLayout(layout: XDeckIpc.HostLayout): void;
   /** null when the drag is over. */

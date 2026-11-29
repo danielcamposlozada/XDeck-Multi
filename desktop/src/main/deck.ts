@@ -55,7 +55,7 @@ import {
   needsSignIn,
   type LayoutInput,
 } from './layout';
-import { isLoadFailure, loadErrorText } from './loading';
+import { isLoadFailure, loadErrorText, shouldAutoRecover } from './loading';
 import { decideNavigation, isWebUrl } from './navigation';
 import {
   MAX_ZOOM,
@@ -64,7 +64,9 @@ import {
   clampZoom,
   defaultBackground,
   isDarkThemeColor,
+  isWindowVisible,
   normalizeThemeColor,
+  restoredColumnIndex,
   type Prefs,
 } from './prefs';
 import {
@@ -80,6 +82,7 @@ import {
   REPOSITORY_URL,
   extractVersion,
   isNewerVersion,
+  isUpdateCheckDue,
   releaseUrl,
 } from './version';
 
@@ -88,6 +91,10 @@ const LOGIN_URL = 'https://x.com/login';
 const UNDO_REMOVE_MS = 8000;
 /** Covers the reload plus the theme-color debounce; a fallback if the page never confirms. */
 const DARK_MODE_UPDATE_TIMEOUT_MS = 5000;
+/** Moving or resizing the window saves where it is once it stays put this long. */
+const SAVE_WINDOW_DELAY_MS = 500;
+/** How often a running app looks at whether a day has passed since the last update check. */
+const UPDATE_CHECK_POLL_MS = 60 * 60 * 1000;
 
 export interface DeckOptions {
   /** settings.json, or the reason it couldn't be loaded. */
@@ -120,6 +127,19 @@ interface ColumnEntry {
   isLoading: boolean;
   /** Why the last load failed, until a load succeeds. */
   loadError: string | null;
+  /**
+   * The page process died and the column didn't reload it on its own ('stopped'), or the page
+   * stopped responding ('unresponsive'). Shows a card with Reload until the column reloads (or,
+   * when unresponsive, until the page responds again).
+   */
+  failure: 'stopped' | 'unresponsive' | null;
+  /** When the column last reloaded on its own after its page process died. */
+  lastRecoveryAt: number | null;
+  /**
+   * Reload on a page that isn't responding ends its process first, and loads the page once it's
+   * gone; that end isn't a crash.
+   */
+  isReplacingProcess: boolean;
 }
 
 interface VideoDownload {
@@ -198,7 +218,7 @@ export class Deck {
   private renamingColumnId: number | null = null;
   private isShortcutsOpen = false;
   /**
-   * The New Search Column sheet (Ctrl+K), while it is open, and the page that had the keyboard
+   * The Go to Column or Search sheet (Ctrl+K), while it is open, and the page that had the keyboard
    * before (null when it was the host page), which gets it back on Cancel.
    */
   private quickSearch: { returnFocus: WebContents | null } | null = null;
@@ -215,14 +235,30 @@ export class Deck {
   private isDarkModeUpdating = false;
   private darkModeTimer: NodeJS.Timeout | null = null;
   private latestVersion: string | null = null;
-  private hasFitWindow = false;
+  private lastUpdateCheckAt: number | null = null;
+  private isCheckingForUpdate = false;
+  private updateTimer: NodeJS.Timeout | null = null;
+  /** The window fits the columns by itself only on the first launch, before any window was saved. */
+  private hasFitWindow: boolean;
   private isFinishingSmokeTest = false;
+  private savePrefsTimer: NodeJS.Timeout | null = null;
+  /** The saved active column is made active once, when the columns first show. */
+  private hasRestoredActiveColumn = false;
+  /** That column, to bring into view once the host page has placed the columns. */
+  private revealColumnId: number | null = null;
 
   constructor(private readonly options: DeckOptions) {
     this.background = defaultBackground(options.prefs.isDarkMode);
+    // Where the window was last time, if enough of it is on a screen there is now; else the
+    // default size, centered.
+    const saved = options.prefs.window;
+    const workAreas = screen.getAllDisplays().map((display) => display.workArea);
+    const restored = saved !== undefined && isWindowVisible(saved, workAreas) ? saved : null;
+    this.hasFitWindow = saved !== undefined;
     this.window = new BaseWindow({
-      width: DEFAULT_WINDOW_WIDTH,
-      height: DEFAULT_WINDOW_HEIGHT,
+      ...(restored === null
+        ? { width: DEFAULT_WINDOW_WIDTH, height: DEFAULT_WINDOW_HEIGHT }
+        : { x: restored.x, y: restored.y, width: restored.width, height: restored.height }),
       minWidth: 400,
       minHeight: 300,
       title: 'XDeck Multi',
@@ -251,6 +287,23 @@ export class Deck {
 
     this.window.on('resize', () => {
       this.fitHostToWindow();
+      this.scheduleSaveWindow();
+    });
+    const saveWindow = (): void => {
+      this.scheduleSaveWindow();
+    };
+    this.window.on('move', saveWindow);
+    this.window.on('maximize', saveWindow);
+    this.window.on('unmaximize', saveWindow);
+    this.window.on('enter-full-screen', saveWindow);
+    this.window.on('leave-full-screen', saveWindow);
+    // Back to the app after a day or more (a laptop that slept, say): look for a new version.
+    this.window.on('focus', () => {
+      this.checkForUpdateIfDue();
+    });
+    this.window.on('close', () => {
+      this.rememberWindow();
+      this.savePrefs();
     });
     this.window.on('closed', () => {
       this.dispose();
@@ -265,6 +318,8 @@ export class Deck {
     this.registerIpc();
     this.host.webContents.once('did-finish-load', () => {
       this.window.show();
+      if (restored?.isMaximized === true) this.window.maximize();
+      if (restored?.isFullScreen === true) this.window.setFullScreen(true);
       this.start();
     });
     void this.host.webContents.loadFile(join(options.distDirectory, 'renderer', 'host.html'));
@@ -300,6 +355,9 @@ export class Deck {
       isCompact: false,
       isLoading: false,
       loadError: null,
+      failure: null,
+      lastRecoveryAt: null,
+      isReplacingProcess: false,
     };
   }
 
@@ -310,7 +368,10 @@ export class Deck {
       this.sendState();
       return;
     }
-    void this.checkForUpdate();
+    this.checkForUpdateIfDue();
+    this.updateTimer = setInterval(() => {
+      this.checkForUpdateIfDue();
+    }, UPDATE_CHECK_POLL_MS);
     if (this.options.skipLogins) {
       for (const key of accountKeys(config)) this.skippedAccountKeys.add(key);
     }
@@ -371,6 +432,17 @@ export class Deck {
       this.closeColumnView(entry);
       if (url !== null) this.openColumnView(entry, key, url);
     }
+    if (!this.hasRestoredActiveColumn) {
+      // The column that was active when the app quit, brought into view quietly: no flash, and the
+      // keyboard stays where it is.
+      this.hasRestoredActiveColumn = true;
+      const index = restoredColumnIndex(this.options.prefs.activeColumnIndex, this.entries.length);
+      const entry = index === null ? undefined : this.entries[index];
+      if (entry !== undefined) {
+        this.activeColumnId = entry.id;
+        if (index !== 0) this.revealColumnId = entry.id;
+      }
+    }
     if (this.activeColumnId === null || this.entryById(this.activeColumnId) === undefined) {
       this.activeColumnId = this.entries[0]?.id ?? null;
     }
@@ -389,6 +461,7 @@ export class Deck {
     view.setVisible(false);
     this.watchHistory(entry, view);
     this.watchLoading(entry, view);
+    this.watchProcess(entry, view);
     view.webContents.on('focus', () => {
       if (entry.view === view) this.setActiveColumn(entry.id);
     });
@@ -396,7 +469,7 @@ export class Deck {
   }
 
   /**
-   * New Search Column and Undo: puts a column at `index`, saves, makes it active and goes to it.
+   * The search row of Go to Column or Search, and Undo: puts a column at `index`, saves, makes it active and goes to it.
    * Only the new column loads a page; the others keep theirs.
    */
   private insertColumn(column: Column, index: number): void {
@@ -458,16 +531,101 @@ export class Deck {
     });
   }
 
+  /**
+   * A column's page process can end (a crash, or the system freeing memory) or stop responding.
+   * The first time in a minute it ends, the column reloads by itself, showing only its loading
+   * bar; after that, and while it doesn't respond, a card with Reload shows in its place.
+   */
+  private watchProcess(entry: ColumnEntry, view: WebContentsView): void {
+    view.webContents.on('render-process-gone', (_event, details) => {
+      if (entry.view !== view || details.reason === 'clean-exit') return;
+      entry.isLoading = false;
+      if (entry.isReplacingProcess) {
+        entry.isReplacingProcess = false;
+        this.loadColumnStart(entry);
+        return;
+      }
+      const now = Date.now();
+      if (shouldAutoRecover(entry.lastRecoveryAt, now)) {
+        entry.lastRecoveryAt = now;
+        this.setColumnFailure(entry, null);
+        this.loadColumnStart(entry);
+      } else {
+        this.setColumnFailure(entry, 'stopped');
+      }
+    });
+    view.webContents.on('unresponsive', () => {
+      if (entry.view === view && entry.failure === null) this.setColumnFailure(entry, 'unresponsive');
+    });
+    view.webContents.on('responsive', () => {
+      if (entry.view === view && entry.failure === 'unresponsive') this.setColumnFailure(entry, null);
+    });
+  }
+
+  private setColumnFailure(entry: ColumnEntry, failure: ColumnEntry['failure']): void {
+    if (entry.failure === failure) return;
+    entry.failure = failure;
+    if (this.mode !== 'deck') return;
+    this.sendState();
+    // The page's view is hidden while the card shows in its place.
+    this.layoutViews();
+  }
+
+  /** What the column's error card says, or null when its page shows. */
+  private columnError(entry: ColumnEntry): XDeckIpc.ColumnError | null {
+    switch (entry.failure) {
+      case 'stopped':
+        return {
+          title: 'This column stopped',
+          detail: 'Its page closed unexpectedly, often to free memory.',
+          action: 'Reload',
+        };
+      case 'unresponsive':
+        return { title: "This column isn't responding", detail: 'It may recover on its own.', action: 'Reload' };
+      case null:
+        return entry.loadError === null
+          ? null
+          : { title: "Couldn't load this column", detail: entry.loadError, action: 'Try Again' };
+    }
+  }
+
+  /**
+   * Reload Column, Back to…, Try Again and Reload on its card, Ctrl+Shift+R, Refresh: the column's
+   * own page from the start. The card of a page that stopped goes away right away.
+   */
+  private reloadColumn(entry: ColumnEntry): void {
+    const view = entry.view;
+    if (view === null) return;
+    const isHung = entry.failure === 'unresponsive' && !view.webContents.isCrashed();
+    this.setColumnFailure(entry, null);
+    if (!isHung) {
+      this.loadColumnStart(entry);
+      return;
+    }
+    // A page that doesn't respond can't take a navigation; a new process can. The page loads
+    // when the old process is gone (render-process-gone), or after a while if that never comes.
+    if (entry.isReplacingProcess) return;
+    entry.isReplacingProcess = true;
+    view.webContents.forcefullyCrashRenderer();
+    setTimeout(() => {
+      if (!entry.isReplacingProcess || entry.view !== view) return;
+      entry.isReplacingProcess = false;
+      this.loadColumnStart(entry);
+    }, 3000);
+  }
+
   /** Opens the column's own page again, with no history to go back through. */
   private loadColumnStart(entry: ColumnEntry): void {
     const { view, url } = entry;
     if (view === null || url === null) return;
-    void view.webContents
+    const contents = view.webContents;
+    void contents
       .loadURL(url)
       .catch(() => undefined)
       .finally(() => {
-        if (entry.view !== view) return;
-        view.webContents.navigationHistory.clear();
+        // The column may be gone by then, or the app quitting.
+        if (entry.view !== view || contents.isDestroyed()) return;
+        contents.navigationHistory.clear();
         if (this.mode === 'deck') this.sendState();
       });
   }
@@ -486,7 +644,7 @@ export class Deck {
     this.host.webContents.send('xdeck:host-focus-column', entry.id);
     // A failed column's page is hidden, and a signed-out profile has none, so the host page
     // focuses the button of the card in its place instead.
-    if (entry.view !== null && entry.loadError === null) entry.view.webContents.focus();
+    if (entry.view !== null && this.columnError(entry) === null) entry.view.webContents.focus();
     else this.host.webContents.focus();
     return true;
   }
@@ -542,8 +700,8 @@ export class Deck {
   }
 
   /**
-   * A Sheet that covers the deck is open: the Columns window, the shortcuts, Rename Column or New
-   * Search Column.
+   * A Sheet that covers the deck is open: the Columns window, the shortcuts, Rename Column or Go to
+   * Column or Search.
    */
   private get isSheetOpen(): boolean {
     return (
@@ -584,7 +742,7 @@ export class Deck {
   /** Ctrl+Shift+R: the active column's Reload Column. */
   private reloadActiveColumn(): void {
     const entry = this.activeEntry;
-    if (this.mode === 'deck' && entry !== undefined) this.loadColumnStart(entry);
+    if (this.mode === 'deck' && entry !== undefined) this.reloadColumn(entry);
   }
 
   private closeColumnView(entry: ColumnEntry): void {
@@ -596,6 +754,7 @@ export class Deck {
     entry.url = null;
     entry.isLoading = false;
     entry.loadError = null;
+    entry.failure = null;
   }
 
   /**
@@ -750,7 +909,7 @@ export class Deck {
       const contentX = dragged.get(entry.id) ?? slot.x;
       const x = area.x + contentX - hostLayout.scrollLeft;
       const isOnScreen = x + slot.width > area.x && x < area.x + area.width;
-      entry.view.setVisible(!isDialogOpen && slot.visible && isOnScreen && entry.loadError === null);
+      entry.view.setVisible(!isDialogOpen && slot.visible && isOnScreen && this.columnError(entry) === null);
       if (slot.visible) {
         // The gutter on the right of each column shows the host page's divider.
         const width = Math.max(0, slot.width - gutter);
@@ -810,6 +969,16 @@ export class Deck {
 
   private sendState(): void {
     this.host.webContents.send('xdeck:host-state', this.hostState());
+    this.rememberActiveColumn();
+  }
+
+  /** The active column's place is saved whenever it changes, for the next launch. */
+  private rememberActiveColumn(): void {
+    if (this.mode !== 'deck' || !this.hasRestoredActiveColumn) return;
+    const index = this.entries.findIndex((entry) => entry.id === this.activeColumnId);
+    if (index === -1 || index === this.options.prefs.activeColumnIndex) return;
+    this.options.prefs.activeColumnIndex = index;
+    this.scheduleSavePrefs();
   }
 
   /** The @handle of a signed-in account, or the account's name until then. */
@@ -900,6 +1069,7 @@ export class Deck {
             title: columnTitle(entry.column),
             icon: columnIcon(entry.column),
             handle: this.handleFor(entry.column),
+            accountName: accountKey(entry.column) === '' ? null : (entry.column.account ?? '').trim(),
             x: layout.slots[index]?.x ?? 0,
             width: layout.slots[index]?.width ?? 0,
             points: Math.round(layout.columnPoints[index] ?? 0),
@@ -907,7 +1077,7 @@ export class Deck {
             hasCustomWidth: entry.column.width !== undefined,
             canGoBack: entry.view?.webContents.navigationHistory.canGoBack() ?? false,
             isLoading: entry.isLoading,
-            loadError: entry.loadError,
+            loadError: this.columnError(entry),
             isActive: entry.id === this.activeColumnId,
             needsSignIn: this.needsSignIn(entry),
             isSignedOut: this.isSignedOut(entry),
@@ -940,6 +1110,10 @@ export class Deck {
     this.finishSmokeTest();
     // The automatic column width depends on the area's width, and so does the scroll width.
     if (this.mode === 'deck' && previousWidth !== layout.area.width) this.sendState();
+    if (this.mode === 'deck' && this.revealColumnId !== null && layout.area.width > 0) {
+      this.host.webContents.send('xdeck:host-focus-column', this.revealColumnId, false);
+      this.revealColumnId = null;
+    }
   };
 
   private readonly onHostDragFrame = (event: IpcMainEvent, frame: unknown): void => {
@@ -1009,7 +1183,7 @@ export class Deck {
         break;
       case 'column-retry': {
         const entry = this.entryById(action.id);
-        if (entry !== undefined) this.loadColumnStart(entry);
+        if (entry !== undefined) this.reloadColumn(entry);
         break;
       }
       case 'column-menu':
@@ -1062,6 +1236,9 @@ export class Deck {
       case 'quick-search-add':
         this.addQuickSearch(action.text, action.account);
         break;
+      case 'quick-open-column':
+        this.goToColumnFromQuickSearch(action.id);
+        break;
       case 'undo-remove':
         this.undoRemove();
         break;
@@ -1097,7 +1274,8 @@ export class Deck {
         const urls = {
           github: REPOSITORY_URL,
           release: releaseUrl(version),
-          'latest-release': LATEST_RELEASE_URL,
+          // What's new in the version the update check found.
+          update: this.latestVersion === null ? LATEST_RELEASE_URL : releaseUrl(this.latestVersion),
         };
         const url = urls[action.link];
         if (typeof url === 'string') void shell.openExternal(url);
@@ -1138,14 +1316,14 @@ export class Deck {
         label: `Back to ${entry === undefined ? 'Start' : columnTitle(entry.column)}`,
         enabled: entry?.view != null,
         click: () => {
-          if (entry !== undefined) this.loadColumnStart(entry);
+          if (entry !== undefined) this.reloadColumn(entry);
         },
       },
       {
         label: 'Reload Column',
         enabled: entry?.view != null,
         click: () => {
-          if (entry !== undefined) this.loadColumnStart(entry);
+          if (entry !== undefined) this.reloadColumn(entry);
         },
       },
       {
@@ -1303,7 +1481,7 @@ export class Deck {
     this.insertColumn(removed.column, removed.index);
   }
 
-  // MARK: New Search Column
+  // MARK: Go to Column or Search
 
   /** The deck's accounts, in order of first appearance, named as in the Columns window. */
   private deckAccounts(): { key: string; name: string; account: string | undefined }[] {
@@ -1349,7 +1527,7 @@ export class Deck {
     if (page !== null && !page.isDestroyed() && this.pages.has(page.id)) page.focus();
   }
 
-  /** Add Column: a search column right after the active one, which becomes active. */
+  /** The search row: a search column right after the active one, which becomes active. */
   private addQuickSearch(text: unknown, key: unknown): void {
     if (this.quickSearch === null || this.mode !== 'deck') return;
     const query = typeof text === 'string' ? text.trim() : '';
@@ -1365,6 +1543,23 @@ export class Deck {
       searchColumn(query, chosen?.account),
       activeIndex === -1 ? this.entries.length : activeIndex + 1,
     );
+  }
+
+  /**
+   * A column's row: closes the sheet and goes to the column like Ctrl+1…9 (into view, the keyboard,
+   * the flash). If it can't be shown, the keyboard goes back where it was.
+   */
+  private goToColumnFromQuickSearch(id: unknown): void {
+    const sheet = this.quickSearch;
+    if (sheet === null || this.mode !== 'deck') return;
+    const index = this.entries.findIndex((entry) => entry.id === id);
+    if (index === -1) return;
+    this.quickSearch = null;
+    this.sendState();
+    this.layoutViews();
+    if (this.focusColumn(index)) return;
+    const page = sheet.returnFocus;
+    if (page !== null && !page.isDestroyed() && this.pages.has(page.id)) page.focus();
   }
 
   /** Puts the columns in the order the host page sent and saves it. No page reloads. */
@@ -1805,6 +2000,8 @@ export class Deck {
     ipcMain.off('xdeck:scroll-by', this.onScrollBy);
     if (this.darkModeTimer !== null) clearTimeout(this.darkModeTimer);
     if (this.noticeTimer !== null) clearTimeout(this.noticeTimer);
+    if (this.savePrefsTimer !== null) clearTimeout(this.savePrefsTimer);
+    if (this.updateTimer !== null) clearInterval(this.updateTimer);
     this.clearUndo();
   }
 
@@ -1876,7 +2073,7 @@ export class Deck {
       this.loginView?.webContents.reload();
       return;
     }
-    for (const entry of this.entries) this.loadColumnStart(entry);
+    for (const entry of this.entries) this.reloadColumn(entry);
   }
 
   /** Resizes the window to the columns' width (only with a fixed columnWidth, like on macOS). */
@@ -1899,7 +2096,36 @@ export class Deck {
     void shell.openPath(this.options.configDirectory);
   }
 
+  /** Where the window is: its normal bounds, even while maximized or full screen. */
+  private rememberWindow(): void {
+    if (this.window.isDestroyed()) return;
+    this.options.prefs.window = {
+      ...this.window.getNormalBounds(),
+      isMaximized: this.window.isMaximized(),
+      isFullScreen: this.window.isFullScreen(),
+    };
+  }
+
+  private scheduleSaveWindow(): void {
+    if (!this.window.isVisible()) return;
+    this.scheduleSavePrefs();
+  }
+
+  /** Saves the preferences, with the window where it is, once things stay put for a moment. */
+  private scheduleSavePrefs(): void {
+    if (this.savePrefsTimer !== null) clearTimeout(this.savePrefsTimer);
+    this.savePrefsTimer = setTimeout(() => {
+      this.savePrefsTimer = null;
+      this.savePrefs();
+    }, SAVE_WINDOW_DELAY_MS);
+  }
+
   private savePrefs(): void {
+    if (this.savePrefsTimer !== null) clearTimeout(this.savePrefsTimer);
+    this.savePrefsTimer = null;
+    // Saved with every write, so the file always has the window as it is now (but not on the
+    // first launch before the window shows, which would save the default size).
+    if (!this.window.isDestroyed() && this.window.isVisible()) this.rememberWindow();
     try {
       writeFileSync(this.options.prefsPath, JSON.stringify(this.options.prefs, null, 2));
     } catch (error) {
@@ -1907,8 +2133,16 @@ export class Deck {
     }
   }
 
+  /** At launch, then once a day while the app runs; never two checks at once. */
+  private checkForUpdateIfDue(): void {
+    if (this.isCheckingForUpdate || !isUpdateCheckDue(this.lastUpdateCheckAt, Date.now())) return;
+    void this.checkForUpdate();
+  }
+
   private async checkForUpdate(): Promise<void> {
-    if (this.options.smokeTest) return;
+    if (this.options.smokeTest || this.isCheckingForUpdate) return;
+    this.isCheckingForUpdate = true;
+    this.lastUpdateCheckAt = Date.now();
     try {
       const response = await net.fetch(LATEST_RELEASE_URL, { method: 'HEAD', redirect: 'follow' });
       const latest = extractVersion(response.url);
@@ -1918,6 +2152,8 @@ export class Deck {
       }
     } catch {
       // Offline or no releases yet: keep showing the current version.
+    } finally {
+      this.isCheckingForUpdate = false;
     }
   }
 

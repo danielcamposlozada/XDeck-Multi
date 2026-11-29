@@ -190,23 +190,26 @@
     </section>
 
     <section id="search-dialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="search-title" hidden>
-      <form id="search-form" class="sheet small">
-        <h1 id="search-title">New Search Column</h1>
+      <form id="search-form" class="sheet small quick-open">
+        <h1 id="search-title">Go to Column or Search</h1>
         <input
           id="search-input"
           type="text"
-          placeholder="from:NASA, #design, a topic…"
+          placeholder="Column name, or a search like from:NASA…"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded="true"
+          aria-controls="search-results"
           aria-labelledby="search-title"
-          aria-describedby="search-hint"
         />
-        <p id="search-hint" class="hint">Shows the latest posts.</p>
+        <!-- The columns whose name, handle or account has the text, then "Search 𝕏 for …". -->
+        <ul id="search-results" role="listbox" aria-label="Columns and search"></ul>
         <div id="search-account-row" class="form" hidden>
-          <label for="search-account">Account</label>
+          <label for="search-account">Search with</label>
           <select id="search-account"></select>
         </div>
         <div class="actions">
           <button id="search-cancel" type="button" class="bordered">Cancel</button>
-          <button id="search-add" type="submit" class="primary">Add Column</button>
         </div>
       </form>
     </section>
@@ -225,7 +228,7 @@
           <div><dt>Refresh all columns</dt><dd><kbd>Ctrl+R</kbd> or <kbd>F5</kbd></dd></div>
           <div id="shortcut-fit"><dt>Fit window to columns</dt><dd><kbd>Ctrl+F</kbd></dd></div>
           <div><dt>Edit columns</dt><dd><kbd>Ctrl+E</kbd></dd></div>
-          <div><dt>New search column</dt><dd><kbd>Ctrl+K</kbd></dd></div>
+          <div><dt>Go to column or search</dt><dd><kbd>Ctrl+K</kbd></dd></div>
           <div><dt>Open settings folder</dt><dd><kbd>Ctrl+,</kbd></dd></div>
           <div><dt>Keyboard shortcuts</dt><dd><kbd>Ctrl+/</kbd></dd></div>
         </dl>

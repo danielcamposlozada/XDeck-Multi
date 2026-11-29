@@ -28,3 +28,15 @@ const DESCRIPTIONS: Readonly<Record<number, string>> = {
 export function loadErrorText(errorCode: number, description: string): string {
   return DESCRIPTIONS[errorCode] ?? (description.trim() === '' ? `Error ${errorCode}` : description.trim());
 }
+
+/** A column whose page process died reloads on its own at most once in this long. */
+export const AUTO_RECOVERY_WINDOW_MS = 60_000;
+
+/**
+ * Whether a column whose page process died (or was killed to free memory) reloads by itself, or
+ * shows the "This column stopped" card: only if it hasn't already recovered on its own in the
+ * last minute, so a page that keeps crashing doesn't reload forever.
+ */
+export function shouldAutoRecover(lastRecoveryAt: number | null, now: number): boolean {
+  return lastRecoveryAt === null || now - lastRecoveryAt >= AUTO_RECOVERY_WINDOW_MS;
+}

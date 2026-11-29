@@ -142,8 +142,11 @@ function renderVersion(version: XDeckIpc.VersionInfo): void {
     update.type = 'button';
     update.className = 'bordered';
     update.textContent = 'Update';
+    // Opens the release page of that version, with what's new in it.
+    update.title = `XDeck Multi ${version.latest} is available — see what's new`;
+    text.title = update.title;
     update.addEventListener('click', () => {
-      window.xdeckHost.send({ type: 'open-link', link: 'latest-release' });
+      window.xdeckHost.send({ type: 'open-link', link: 'update' });
     });
     versionSlot.classList.add('group');
     versionSlot.append(text, update);
@@ -313,12 +316,7 @@ function renderErrorCards(columns: readonly XDeckIpc.ColumnInfo[]): void {
       errorCards.set(info.id, card);
       viewsArea.append(card);
     }
-    if (kind === 'error') {
-      const detail = card.querySelector('.load-error-detail');
-      if (detail !== null && detail.textContent !== info.loadError) detail.textContent = info.loadError;
-      const retry = card.querySelector('button');
-      if (retry !== null) retry.disabled = info.isLoading;
-    }
+    if (kind === 'error' && info.loadError !== null) updateErrorCard(card, info, info.loadError);
     card.hidden = info.width <= 0;
     if (drag === null) {
       card.style.left = `${info.x}px`;
@@ -327,24 +325,40 @@ function renderErrorCards(columns: readonly XDeckIpc.ColumnInfo[]): void {
   }
 }
 
+/**
+ * A column whose page couldn't load ("Try Again"), whose page process died or that doesn't respond
+ * ("Reload"). Both buttons load the column's own page again.
+ */
 function errorCard(info: XDeckIpc.ColumnInfo): HTMLElement {
   const card = document.createElement('div');
   card.className = 'load-error';
   card.setAttribute('role', 'alert');
   const title = document.createElement('h2');
-  title.textContent = "Couldn't load this column";
+  title.className = 'load-error-title';
   const detail = document.createElement('p');
   detail.className = 'load-error-detail';
   const retry = document.createElement('button');
   retry.type = 'button';
   retry.className = 'bordered';
-  retry.textContent = 'Try Again';
-  retry.setAttribute('aria-label', `Try Again, in ${info.title}`);
   retry.addEventListener('click', () => {
     window.xdeckHost.send({ type: 'column-retry', id: info.id });
   });
   card.append(iconElement('warning', 'load-error-icon'), title, detail, retry);
   return card;
+}
+
+/** The same card can go from one reason to another (a reload that then fails), so its text follows the state. */
+function updateErrorCard(card: HTMLElement, info: XDeckIpc.ColumnInfo, error: XDeckIpc.ColumnError): void {
+  const setText = (element: Element | null, text: string): void => {
+    if (element !== null && element.textContent !== text) element.textContent = text;
+  };
+  setText(card.querySelector('.load-error-title'), error.title);
+  setText(card.querySelector('.load-error-detail'), error.detail);
+  const retry = card.querySelector('button');
+  if (retry === null) return;
+  setText(retry, error.action);
+  retry.setAttribute('aria-label', `${error.action}, in ${info.title}`);
+  retry.disabled = info.isLoading;
 }
 
 /** A profile column of an account that isn't signed in: the Sign In button opens that account's login. */
@@ -764,8 +778,11 @@ function finishResize(current: Resize, isCancelled: boolean): void {
   else window.xdeckHost.send({ type: 'column-set-width', id: current.id, width: current.isDefault ? null : current.points });
 }
 
-/** Ctrl+1…9, Ctrl+Tab: scrolls the column into view and flashes its title bar. */
-function focusColumn(id: number): void {
+/**
+ * Ctrl+1…9, Ctrl+Tab: scrolls the column into view and flashes its title bar. At launch, the
+ * column that was active last time just scrolls into view, without the flash or the focus.
+ */
+function focusColumn(id: number, flash: boolean): void {
   const info = deckState?.columns.find((column) => column.id === id);
   const bar = titleBars.get(id);
   if (info === undefined || bar === undefined || info.width <= 0) return;
@@ -773,7 +790,10 @@ function focusColumn(id: number): void {
   let left = scrollLeft;
   if (info.x < scrollLeft || info.width > clientWidth) left = info.x;
   else if (info.x + info.width > scrollLeft + clientWidth) left = info.x + info.width - clientWidth;
-  if (left !== scrollLeft) columnsArea.scrollTo({ left, behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+  if (left !== scrollLeft) {
+    columnsArea.scrollTo({ left, behavior: reduceMotion.matches || !flash ? 'auto' : 'smooth' });
+  }
+  if (!flash) return;
   bar.classList.remove('flash');
   bar.getBoundingClientRect(); // a reflow restarts the animation when pressed again
   bar.classList.add('flash');
@@ -1021,19 +1041,128 @@ byId('rename-form').addEventListener('submit', (event) => {
   window.xdeckHost.send({ type: 'rename-save', title: renameInput.value });
 });
 
-// MARK: New Search Column
+// MARK: Go to Column or Search
 
 const searchInput = inputById('search-input');
+const searchResults = byId('search-results');
 const searchAccount = selectById('search-account');
-const searchAdd = buttonById('search-add');
 let isSearchOpen = false;
 /** What had the focus in this page when the sheet opened; null when it came from a column's page. */
 let searchReturnFocus: HTMLElement | null = null;
-/** Add Column closes the sheet and goes to the new column, so the focus doesn't go back. */
-let isSearchAdding = false;
+/** A row closes the sheet and goes to a column (or the new search column), so the focus doesn't go back. */
+let isSearchActing = false;
 
-function updateSearchAdd(): void {
-  searchAdd.disabled = searchInput.value.trim() === '';
+type QuickRow =
+  | { kind: 'column'; info: XDeckIpc.ColumnInfo; index: number }
+  | { kind: 'search'; text: string };
+
+/** The rows on screen and the one Enter acts on. */
+let quickRows: QuickRow[] = [];
+let quickSelection = 0;
+
+/**
+ * The columns whose name, handle or account has the text (any case), in order; all of them when
+ * it's empty. Then, if something is typed, a row to search 𝕏 for it.
+ */
+function quickOpenRows(text: string): QuickRow[] {
+  const needle = text.trim().toLocaleLowerCase();
+  const rows: QuickRow[] = (deckState?.columns ?? []).flatMap((info, index) => {
+    const fields = [info.title, info.handle, info.accountName];
+    const matches = needle === '' || fields.some((field) => field?.toLocaleLowerCase().includes(needle) === true);
+    return matches ? [{ kind: 'column' as const, info, index }] : [];
+  });
+  if (needle !== '') rows.push({ kind: 'search', text: text.trim() });
+  return rows;
+}
+
+function quickRowElement(row: QuickRow, position: number): HTMLLIElement {
+  const item = document.createElement('li');
+  item.id = `quick-row-${position}`;
+  item.className = 'quick-row';
+  item.setAttribute('role', 'option');
+  const title = document.createElement('span');
+  title.className = 'quick-title';
+  if (row.kind === 'column') {
+    title.textContent = row.info.title;
+    item.append(iconElement(row.info.icon, 'type-icon'), title);
+    if (row.info.accountColor !== null) {
+      const dot = document.createElement('span');
+      dot.className = 'account-dot';
+      dot.style.background = row.info.accountColor;
+      dot.setAttribute('aria-hidden', 'true');
+      item.append(dot);
+    }
+    item.setAttribute(
+      'aria-label',
+      `Go to ${row.info.title}${row.info.handle === null ? '' : `, ${row.info.handle}`}`,
+    );
+    // Ctrl+1…9 go to the first nine columns.
+    if (row.index < 9) {
+      const shortcut = document.createElement('kbd');
+      shortcut.className = 'quick-shortcut';
+      shortcut.textContent = `Ctrl+${row.index + 1}`;
+      item.append(shortcut);
+    }
+  } else {
+    title.textContent = `Search 𝕏 for “${row.text}”`;
+    item.append(iconElement('search', 'type-icon'), title);
+  }
+  // A press keeps the keyboard in the field; the click acts on the row.
+  item.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+  });
+  item.addEventListener('click', () => {
+    actOnQuickRow(position);
+  });
+  return item;
+}
+
+/** What the rows show, so a state update that changes none of it leaves them (and a click in progress) alone. */
+let quickRowsSignature = '';
+
+function renderQuickRows(): void {
+  quickRows = quickOpenRows(searchInput.value);
+  quickSelection = quickRows.length === 0 ? 0 : Math.min(quickSelection, quickRows.length - 1);
+  const signature = JSON.stringify(
+    quickRows.map((row) =>
+      row.kind === 'search'
+        ? row.text
+        : [row.info.id, row.index, row.info.title, row.info.icon, row.info.handle, row.info.accountColor],
+    ),
+  );
+  if (signature !== quickRowsSignature) {
+    quickRowsSignature = signature;
+    searchResults.replaceChildren(...quickRows.map(quickRowElement));
+  }
+  searchResults.hidden = quickRows.length === 0;
+  selectQuickRow(quickSelection);
+}
+
+function selectQuickRow(position: number): void {
+  quickSelection = position;
+  searchResults.querySelectorAll('[role="option"]').forEach((element, index) => {
+    const isSelected = index === position;
+    element.setAttribute('aria-selected', String(isSelected));
+    element.classList.toggle('selected', isSelected);
+    if (isSelected) element.scrollIntoView({ block: 'nearest' });
+  });
+  if (quickRows.length === 0) searchInput.removeAttribute('aria-activedescendant');
+  else searchInput.setAttribute('aria-activedescendant', `quick-row-${position}`);
+}
+
+function actOnQuickRow(position: number): void {
+  const row = quickRows[position];
+  if (row === undefined) return;
+  isSearchActing = true;
+  if (row.kind === 'column') {
+    window.xdeckHost.send({ type: 'quick-open-column', id: row.info.id });
+    return;
+  }
+  window.xdeckHost.send({
+    type: 'quick-search-add',
+    text: row.text,
+    account: deckState?.quickSearch?.accounts.length === 0 ? deckState.quickSearch.account : searchAccount.value,
+  });
 }
 
 function renderQuickSearch(sheet: XDeckIpc.QuickSearch | null): void {
@@ -1042,16 +1171,23 @@ function renderQuickSearch(sheet: XDeckIpc.QuickSearch | null): void {
     const previous = document.activeElement;
     searchReturnFocus =
       !sheet.isFromPage && previous instanceof HTMLElement && previous !== document.body ? previous : null;
-    isSearchAdding = false;
+    isSearchActing = false;
     searchInput.value = '';
+    quickSelection = 0;
     searchAccount.replaceChildren(...sheet.accounts.map(({ key, name }) => new Option(name, key)));
     searchAccount.value = sheet.account;
     byId('search-account-row').hidden = sheet.accounts.length === 0;
-    updateSearchAdd();
+    renderQuickRows();
     searchInput.focus();
-  } else if (sheet === null && isSearchOpen) {
-    if (!isSearchAdding && searchReturnFocus?.isConnected === true) searchReturnFocus.focus();
+  } else if (sheet !== null) {
+    // The columns can change while it's open (a title, a page that loads); the selection stays.
+    renderQuickRows();
+  } else if (isSearchOpen) {
+    if (!isSearchActing && searchReturnFocus?.isConnected === true) searchReturnFocus.focus();
     searchReturnFocus = null;
+    quickRows = [];
+    quickRowsSignature = '';
+    searchResults.replaceChildren();
   }
   isSearchOpen = sheet !== null;
 }
@@ -1060,16 +1196,21 @@ function cancelQuickSearch(): void {
   window.xdeckHost.send({ type: 'quick-search-cancel' });
 }
 
-searchInput.addEventListener('input', updateSearchAdd);
+searchInput.addEventListener('input', () => {
+  quickSelection = 0;
+  renderQuickRows();
+});
+searchInput.addEventListener('keydown', (event) => {
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+  event.preventDefault();
+  const count = quickRows.length;
+  if (count === 0) return;
+  const step = event.key === 'ArrowDown' ? 1 : -1;
+  selectQuickRow((((quickSelection + step) % count) + count) % count);
+});
 byId('search-form').addEventListener('submit', (event) => {
   event.preventDefault();
-  if (searchInput.value.trim() === '') return;
-  isSearchAdding = true;
-  window.xdeckHost.send({
-    type: 'quick-search-add',
-    text: searchInput.value,
-    account: deckState?.quickSearch?.accounts.length === 0 ? deckState.quickSearch.account : searchAccount.value,
-  });
+  actOnQuickRow(quickSelection);
 });
 byId('search-cancel').addEventListener('click', cancelQuickSearch);
 
