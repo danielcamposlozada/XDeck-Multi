@@ -28,7 +28,8 @@
 - **Columns** button: add, remove and reorder columns. Changes show up right away.
 - Drag a column by its title bar to move it right in the window: the whole column follows the cursor and the others slide out of its way. Right-click a title bar to move it one place over. No page reloads while you rearrange.
 - When a column moves on from its own page (a search, a post, a profile), a ‹ button on its title bar takes it back a page. Right-click the title bar to go back to the column's own page.
-- A title bar on each column with its type and account. With two or more accounts, a colored dot tells them apart. Right-click → **Rename…** to give a column your own name, or **Width** to make it narrow, normal or wide.
+- A title bar on each column with its type and account. With two or more accounts, a colored dot tells them apart. Right-click → **Rename…** to give a column your own name.
+- Drag the edge between two columns to make a column wider or narrower (240–900). Double-click the edge to go back to the default width.
 - ⌘K adds a search column next to the one you're using: type a query, press Enter.
 - Removed a column by mistake? Click **Undo** in the notice that shows for a few seconds.
 - Opening a photo or video expands that column to the full window.
@@ -124,7 +125,7 @@ The **Columns** button covers adding, removing and reordering columns. Everythin
 | `url` | For `custom` columns: any web address, such as a list or a search. |
 | `account` | Optional name of the 𝕏 account for that column. Columns with the same name share one login; columns without it use the default login. Not case-sensitive. |
 | `title` | Optional name for the column's title bar. Set it with **Rename…** in the title bar's menu. |
-| `width` | Optional: `narrow` (¾), `normal` or `wide` (1.5×). Set it with **Width** in the title bar's menu. |
+| `width` | Optional width in points at 100% zoom (240–900), set by dragging the edge between columns. Older `narrow` / `wide` values still work. |
 
 Where `settings.json` lives:
 

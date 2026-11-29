@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { computeLayout, hasSlot, needsSignIn, type LayoutInput } from '../src/main/layout';
+import {
+  COLUMN_GUTTER,
+  baseColumnWidth,
+  computeLayout,
+  defaultColumnWidth,
+  hasDividers,
+  hasSlot,
+  needsSignIn,
+  type LayoutInput,
+} from '../src/main/layout';
 
 const base: LayoutInput = {
   columnCount: 4,
@@ -136,5 +145,72 @@ describe('computeLayout', () => {
     const layout = computeLayout({ ...base, expandedIndex: 2 });
     expect(layout.slots.map((slot) => slot.visible)).toEqual([false, false, true, false]);
     expect(layout.slots[2]).toEqual({ x: 0, width: 1280, visible: true });
+  });
+
+  it('gives a column its own width in points with a fixed columnWidth', () => {
+    const layout = computeLayout({ ...base, points: [undefined, 500, undefined, 240], weights: [1, 1, 1.5, 1] });
+    expect(layout.slots.map((slot) => slot.width)).toEqual([448, 500, 570, 240]);
+    expect(layout.columnPoints).toEqual([380, 500, 570, 240]);
+    expect(layout.baseWidth).toBe(380);
+    // The zoom multiplies widths in points too, not the side header.
+    const zoomed = computeLayout({ ...base, zoom: 1.2, points: [undefined, 500, undefined, 240] });
+    expect(zoomed.slots.map((slot) => slot.width)).toEqual([524, 600, 456, 288]);
+    expect(defaultColumnWidth({ ...base, points: [undefined, 500] }, 1)).toBe(380);
+  });
+
+  it('shares what the columns with their own width leave without columnWidth', () => {
+    const input = { ...base, columnWidth: undefined, points: [420, undefined, undefined, undefined] };
+    const layout = computeLayout(input);
+    // (1280 − 68 − 420) / 3 = 264
+    expect(layout.slots.map((slot) => slot.width)).toEqual([488, 264, 264, 264]);
+    expect(layout.naturalWidth).toBe(1280);
+    expect(layout.baseWidth).toBe(264);
+    // Reset Width on the first column: back to an even share, (1280 − 68) / 4 = 303.
+    expect(defaultColumnWidth(input, 0)).toBe(303);
+    expect(defaultColumnWidth(input, 1)).toBe(264);
+    // The 1.8.0 weights still share in proportion.
+    const weighted = computeLayout({ ...input, points: [300, undefined, undefined, undefined], weights: [1, 1.5, 1, 1] });
+    // (1212 − 300) / 3.5 ≈ 260.57
+    expect(weighted.slots.map((slot) => slot.width)).toEqual([368, 391, 260, 261]);
+  });
+
+  it("doesn't let a wide column squeeze the shared ones below 240", () => {
+    const input = { ...base, columnWidth: undefined, points: [900, undefined, undefined, undefined] };
+    // (1212 − 900) / 3 = 104, so the shared columns stay at 240 and the row scrolls.
+    expect(computeLayout(input).slots.map((slot) => slot.width)).toEqual([968, 240, 240, 240]);
+    expect(computeLayout(input).contentWidth).toBe(1688);
+    // With many columns, the share without widths of their own is the floor when it's narrower.
+    const many: LayoutInput = {
+      ...base,
+      columnCount: 8,
+      columnWidth: undefined,
+      isPresent: Array.from({ length: 8 }, () => true),
+      points: [300],
+    };
+    // 1212 / 8 = 151.5 is narrower than 240; (1212 − 300) / 7 ≈ 130.29 is narrower still.
+    expect(baseColumnWidth(many)).toBe(151.5);
+  });
+
+  it('shares nothing when every column has its own width', () => {
+    const layout = computeLayout({ ...base, columnWidth: undefined, points: [300, 300, 300, 300] });
+    expect(layout.slots.map((slot) => slot.width)).toEqual([368, 300, 300, 300]);
+    expect(layout.naturalWidth).toBe(1268);
+    expect(layout.contentWidth).toBe(1280);
+    // Wider than the window: the row scrolls.
+    const wide = computeLayout({ ...base, columnWidth: undefined, points: [600, 600, 600, 600] });
+    expect(wide.contentWidth).toBe(2468);
+  });
+
+  it('keeps a single column full width whatever its width in points', () => {
+    const layout = computeLayout({ ...base, columnCount: 1, columnWidth: undefined, isPresent: [true], points: [300] });
+    expect(layout.slots[0]?.width).toBe(1280);
+    expect(hasDividers(layout)).toBe(false);
+  });
+
+  it('has dividers only with two or more columns on screen', () => {
+    expect(COLUMN_GUTTER).toBe(6);
+    expect(hasDividers(computeLayout(base))).toBe(true);
+    expect(hasDividers(computeLayout({ ...base, expandedIndex: 1 }))).toBe(false);
+    expect(hasDividers(computeLayout({ ...base, isPresent: [true, false, false, false] }))).toBe(false);
   });
 });

@@ -54,7 +54,8 @@ final class DeckCommands: ObservableObject {
     enum Command {
         case zoomIn, zoomOut, actualSize, refreshAll, fitWindow
         case goToColumn(Int), nextColumn, previousColumn
-        case back, reloadColumn, renameColumn, setWidth(AppConfig.Column.Width), scrollToTop, moveLeft, moveRight
+        case back, reloadColumn, renameColumn, narrowerColumn, widerColumn, resetWidth, scrollToTop
+        case moveLeft, moveRight
         case removeColumn
         case newSearchColumn, editColumns, showShortcuts
     }
@@ -70,7 +71,8 @@ final class DeckCommands: ObservableObject {
         var canGoBack = false
         /// Whether the active column has a page (a profile column waits for its account's sign-in).
         var hasPage = false
-        var activeWidth: AppConfig.Column.Width = .normal
+        /// Whether the active column has a width of its own (Reset Width).
+        var activeHasWidth = false
         var hasFixedColumnWidth = false
         var canZoomIn = true
         var canZoomOut = true
@@ -155,12 +157,11 @@ struct DeckMenuCommands: Commands {
             Button("Rename…") { deck.send(.renameColumn) }
                 .disabled(!hasActive)
             Menu("Width") {
-                ForEach(AppConfig.Column.Width.allCases) { width in
-                    Toggle(width.displayName, isOn: Binding(
-                        get: { hasActive && state.activeWidth == width },
-                        set: { _ in deck.send(.setWidth(width)) }
-                    ))
-                }
+                Button("Narrower") { deck.send(.narrowerColumn) }
+                Button("Wider") { deck.send(.widerColumn) }
+                Divider()
+                Button("Reset Width") { deck.send(.resetWidth) }
+                    .disabled(!state.activeHasWidth)
             }
             .disabled(!hasActive)
             Button("Scroll to Top") { deck.send(.scrollToTop) }

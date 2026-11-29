@@ -117,6 +117,10 @@ struct ContentView: View {
     /// The column order when the drag began. Which columns show 𝕏's side navigation comes from it
     /// until the drop, so widths don't jump while the user is still moving things.
     @State var columnsAtDragStart: [AppConfig.Column]? = nil
+    /// The column being resized by dragging the edge on its right, while the drag lasts.
+    @State private var columnResize: ColumnResize? = nil
+    /// Width of the columns area, for the width commands (Wider, Narrower) outside the layout.
+    @State private var columnsAreaWidth: CGFloat = 0
     /// Video downloads of this session, by video address, newest last.
     @State var videoDownloads: [VideoDownload] = []
     /// Bumped whenever a download moves on, so the pages' download buttons update.
@@ -146,6 +150,12 @@ struct ContentView: View {
 
     private static let sideHeaderWidth: CGFloat = AppConfig.sideHeaderWidth
     private static let titleBarHeight: CGFloat = 30
+    /// The invisible strip on a column's right edge that resizes it, centered on the border.
+    private static let resizeHandleWidth: CGFloat = 8
+    /// How much Wider and Narrower change a column, at 100% zoom.
+    private static let widthStep: CGFloat = 40
+    /// How close (on screen) a dragged edge has to come to the default width to snap to it.
+    private static let resizeSnapDistance: CGFloat = 8
     private static let toolbarScrollSpace = "toolbarScroll"
     private static let toolbarFadeWidth: CGFloat = 24
     /// 𝕏's Explore page, which has the search box at the top.
@@ -374,7 +384,7 @@ struct ContentView: View {
             ? nil : .spring(response: 0.3, dampingFraction: 0.82)
     }
 
-    /// The room a column takes in the row: its own width (narrow, normal or wide) plus the side
+    /// The room a column takes in the row: its own width (dragged, or narrow, normal or wide) plus the side
     /// header when it shows 𝕏's navigation.
     private func slotWidth(of column: AppConfig.Column, columnWidths: [UUID: CGFloat]) -> CGFloat {
         let columnWidth = columnWidths[column.id] ?? 0
@@ -606,7 +616,7 @@ struct ContentView: View {
             activeIndex: active.flatMap { active in appConfig.columns.firstIndex { $0.id == active.id } },
             canGoBack: active.map { columnsThatCanGoBack.contains($0.id) } ?? false,
             hasPage: active.map(columnHasPage) ?? false,
-            activeWidth: active?.width ?? .normal,
+            activeHasWidth: active.map { $0.width != .normal } ?? false,
             hasFixedColumnWidth: isWindowFittingEnabled,
             canZoomIn: pageZoom < Self.zoomRange.upperBound,
             canZoomOut: pageZoom > Self.zoomRange.lowerBound)
@@ -636,8 +646,13 @@ struct ContentView: View {
             if pendingLoginAccountKey == nil { isShowingShortcuts.toggle() }
         case .renameColumn:
             if pendingLoginAccountKey == nil, let column = activeColumn { renamingColumn = column }
-        case .setWidth(let width):
-            if pendingLoginAccountKey == nil, let column = activeColumn { setColumnWidth(column.id, to: width) }
+        case .narrowerColumn, .widerColumn, .resetWidth:
+            guard pendingLoginAccountKey == nil, let column = activeColumn else { return }
+            switch command {
+            case .narrowerColumn: changeColumnWidth(column, by: -Self.widthStep)
+            case .widerColumn: changeColumnWidth(column, by: Self.widthStep)
+            default: setColumnWidth(column.id, to: .normal)
+            }
         case .back, .reloadColumn, .scrollToTop, .removeColumn:
             guard pendingLoginAccountKey == nil, let column = activeColumn else { return }
             switch command {
@@ -709,7 +724,8 @@ struct ContentView: View {
         }
     }
 
-    /// Makes the column narrow, normal or wide and saves it. Only its frame changes, so no page reloads.
+    /// Gives the column a width (or the default one, `.normal`) and saves it. Only its frame changes,
+    /// so no page reloads.
     private func setColumnWidth(_ id: UUID, to width: AppConfig.Column.Width) {
         guard draggingColumnID == nil,
               let index = appConfig.columns.firstIndex(where: { $0.id == id }),
@@ -726,6 +742,74 @@ struct ContentView: View {
                 fitWindowRequestToken += 1
             }
         }
+    }
+
+    /// What the side headers leave of the columns area, for the columns to share.
+    private func availableColumnsWidth(areaWidth: CGFloat) -> CGFloat {
+        // For one column, reserve space for the side header; with several, subtract every side
+        // header's width from the total available width.
+        let sideHeaderCount = CGFloat(max(sideHeaderColumnIDs.count, 1))
+        return appConfig.columns.count == 1
+            ? areaWidth - Self.sideHeaderWidth
+            : areaWidth - Self.sideHeaderWidth * sideHeaderCount
+    }
+
+    /// Each column's width before zoom (see `AppConfig.baseColumnWidths`). While an edge is dragged,
+    /// the other columns keep the widths they had when it began, so only the dragged one changes.
+    private func columnBaseWidths(areaWidth: CGFloat) -> [UUID: CGFloat] {
+        if let resize = columnResize {
+            var widths = resize.widthsAtStart
+            widths[resize.columnID] = resize.width
+            return widths
+        }
+        let widths = AppConfig.baseColumnWidths(
+            for: appConfig.columns, columnWidth: appConfig.columnWidth.map(CGFloat.init),
+            availableWidth: availableColumnsWidth(areaWidth: areaWidth))
+        return Dictionary(zip(appConfig.columns.map(\.id), widths), uniquingKeysWith: { first, _ in first })
+    }
+
+    /// The width the column gets without a width of its own, before zoom.
+    private func defaultColumnWidth(_ id: UUID, areaWidth: CGFloat) -> CGFloat {
+        guard let index = appConfig.columns.firstIndex(where: { $0.id == id }) else { return 0 }
+        return AppConfig.defaultColumnWidth(
+            at: index, in: appConfig.columns, columnWidth: appConfig.columnWidth.map(CGFloat.init),
+            availableWidth: availableColumnsWidth(areaWidth: areaWidth))
+    }
+
+    /// Wider and Narrower (menus, VoiceOver): the column's current width plus `delta`, saved as its own.
+    private func changeColumnWidth(_ column: AppConfig.Column, by delta: CGFloat) {
+        guard columnResize == nil,
+              let current = columnBaseWidths(areaWidth: columnsAreaWidth)[column.id] else { return }
+        setColumnWidth(column.id, to: .fixed((current + delta).rounded()))
+    }
+
+    /// Follows the pointer while the edge on the column's right is dragged: the column takes the
+    /// width under the pointer (within range, snapping to the default one) and the columns on its
+    /// right move along. Only frames change, so no page reloads; nothing is saved until the drop.
+    private func updateColumnResize(_ column: AppConfig.Column, translation: CGFloat) {
+        if columnResize == nil {
+            guard draggingColumnID == nil, columnsAtDragStart == nil, expandedColumnID == nil else { return }
+            let widths = columnBaseWidths(areaWidth: columnsAreaWidth)
+            let width = widths[column.id] ?? 0
+            columnResize = ColumnResize(
+                columnID: column.id, widthsAtStart: widths, startWidth: width,
+                defaultWidth: defaultColumnWidth(column.id, areaWidth: columnsAreaWidth),
+                width: width, isAtDefault: column.width == .normal)
+            activeColumnID = column.id
+        }
+        guard var resize = columnResize, resize.columnID == column.id else { return }
+        let zoom = CGFloat(pageZoom)
+        let proposed = AppConfig.Column.Width.clamped((resize.startWidth + translation / zoom).rounded())
+        resize.isAtDefault = abs(proposed - resize.defaultWidth) * zoom <= Self.resizeSnapDistance
+        resize.width = resize.isAtDefault ? resize.defaultWidth : proposed
+        columnResize = resize
+    }
+
+    /// Saves the dragged width: a width of its own, or none when it was let go at the default one.
+    private func endColumnResize(_ column: AppConfig.Column) {
+        guard let resize = columnResize, resize.columnID == column.id else { return }
+        columnResize = nil
+        setColumnWidth(column.id, to: resize.isAtDefault ? .normal : .fixed(resize.width))
     }
 
     /// The accounts the New Search Column sheet offers: nil while the deck uses a single one (no picker).
@@ -951,6 +1035,10 @@ struct ContentView: View {
         .accessibilityAction(named: "Move Right") { moveColumn(column, by: 1) }
         .accessibilityAction(named: "Remove Column") { removeColumn(column) }
         .accessibilityAction(named: "Rename Column") { renamingColumn = column }
+        .modifier(WidthAccessibilityActions(
+            makeWider: { changeColumnWidth(column, by: Self.widthStep) },
+            makeNarrower: { changeColumnWidth(column, by: -Self.widthStep) },
+            resetWidth: { setColumnWidth(column.id, to: .normal) }))
         // The bar is one accessibility element, so the Sign In chip inside it is reached as an action.
         .modifier(SignInAccessibilityAction(
             label: needsSignIn ? ColumnSignInChip.accessibilityLabel(for: accountName(column.accountKey)) : nil
@@ -991,17 +1079,77 @@ struct ContentView: View {
 
     private func widthMenu(for column: AppConfig.Column) -> some View {
         Menu("Width") {
-            ForEach(AppConfig.Column.Width.allCases) { (width: AppConfig.Column.Width) in
-                Toggle(width.displayName, isOn: widthBinding(column, width))
-            }
+            Button("Narrower") { changeColumnWidth(column, by: -Self.widthStep) }
+            Button("Wider") { changeColumnWidth(column, by: Self.widthStep) }
+            Divider()
+            Button("Reset Width") { setColumnWidth(column.id, to: .normal) }
+                .disabled(column.width == .normal)
         }
     }
 
-    private func widthBinding(_ column: AppConfig.Column, _ width: AppConfig.Column.Width) -> Binding<Bool> {
-        Binding(
-            get: { column.width == width },
-            set: { _ in setColumnWidth(column.id, to: width) }
-        )
+    /// Where each column's right edge is in the row (its own width plus the side header, if any).
+    private func columnEdges(columnWidths: [UUID: CGFloat], sideHeaderColumnIDs: Set<UUID>) -> [ColumnEdge] {
+        var x: CGFloat = 0
+        var edges: [ColumnEdge] = []
+        for column in appConfig.columns {
+            x += columnWidths[column.id] ?? 0
+            if sideHeaderColumnIDs.contains(column.id) { x += Self.sideHeaderWidth }
+            edges.append(ColumnEdge(column: column, x: x))
+        }
+        return edges
+    }
+
+    /// The handles on the columns' right edges: drag one to resize its column, double-click it to
+    /// reset the width. None for a single column, nor while a column is moved or fills the window.
+    @ViewBuilder
+    private func columnResizeHandles(
+        columnWidths: [UUID: CGFloat], sideHeaderColumnIDs: Set<UUID>
+    ) -> some View {
+        if appConfig.columns.count > 1, expandedColumnID == nil, draggingColumnID == nil,
+           columnsAtDragStart == nil {
+            let edges = columnEdges(columnWidths: columnWidths, sideHeaderColumnIDs: sideHeaderColumnIDs)
+            ZStack(alignment: .topLeading) {
+                ForEach(edges) { edge in
+                    resizeHandle(for: edge.column)
+                        .offset(x: edge.x - Self.resizeHandleWidth / 2)
+                }
+                if let resize = columnResize, let edge = edges.first(where: { $0.id == resize.columnID }) {
+                    // Near the top of the handle, inside the column being resized.
+                    resizeLabel(resize)
+                        .frame(width: max(edge.x - Self.resizeHandleWidth, 0), alignment: .trailing)
+                        .offset(y: Self.titleBarHeight + 8)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            // Made again whenever the columns change, so the handles always sit above the web views
+            // of columns added since.
+            .id(appConfig.columns.map(\.id))
+        }
+    }
+
+    private func resizeHandle(for column: AppConfig.Column) -> some View {
+        ColumnResizeHandle(
+            isResizing: columnResize?.columnID == column.id,
+            onChanged: { translation in updateColumnResize(column, translation: translation) },
+            onEnded: { endColumnResize(column) },
+            onReset: { setColumnWidth(column.id, to: .normal) })
+        .frame(width: Self.resizeHandleWidth)
+        .frame(maxHeight: .infinity)
+    }
+
+    /// The width being dragged, in points at 100% zoom, or "Default" where it snaps to the default.
+    private func resizeLabel(_ resize: ColumnResize) -> some View {
+        Text(resize.isAtDefault ? "Default" : "\(Int(resize.width.rounded()))")
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundColor(Self.textColor(for: backgroundColor))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 4).fill(backgroundColor))
+            .overlay(
+                RoundedRectangle(cornerRadius: 4).strokeBorder(Self.borderColor(for: backgroundColor), lineWidth: 1))
+            .fixedSize()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private func navigate(_ column: AppConfig.Column, _ action: ColumnNavigation.Action) {
@@ -1106,28 +1254,14 @@ struct ContentView: View {
 
     var body: some View {
         GeometryReader { geometry in
-                    // Determine the number of columns from the appConfig.
-                    let columnCount = appConfig.columns.count
                     // Each account's first 𝕏 column keeps the side header, so there can be several.
                     let sideHeaderColumnIDs = self.sideHeaderColumnIDs
-                    let sideHeaderCount = CGFloat(max(sideHeaderColumnIDs.count, 1))
-
-                    // If a manual width is provided in the app config, each column is that times its
-                    // weight (narrow, normal, wide); otherwise the columns share the window's width,
-                    // less the side headers, in proportion to their weights.
-                    let manualWidth = appConfig.columnWidth.map(CGFloat.init)
-                    // For one column, reserve space for the side header; with several, subtract
-                    // every side header's width from the total available width.
-                    let availableWidth = columnCount == 1
-                        ? geometry.size.width - Self.sideHeaderWidth
-                        : geometry.size.width - Self.sideHeaderWidth * sideHeaderCount
-                    let baseWidths = AppConfig.baseColumnWidths(
-                        for: appConfig.columns, columnWidth: manualWidth, availableWidth: availableWidth)
-
-                    // Apply the zoom factor.
-                    let columnWidths = Dictionary(
-                        zip(appConfig.columns.map(\.id), baseWidths.map { $0 * CGFloat(pageZoom) }),
-                        uniquingKeysWith: { first, _ in first })
+                    // A column with a width of its own (dragged) keeps it; with a fixed columnWidth the
+                    // others are that times their weight (narrow, normal, wide); otherwise they share
+                    // what's left of the window, less the side headers, in proportion to their weights.
+                    // Then the zoom factor applies to all.
+                    let columnWidths = columnBaseWidths(areaWidth: geometry.size.width)
+                        .mapValues { $0 * CGFloat(pageZoom) }
 
                     ZStack {
                         // The other shortcuts are menu bar commands (XDeckApp). ⌘. stays as an alias of
@@ -1207,6 +1341,11 @@ struct ContentView: View {
                                                     // (side navigation) never rebuilds and reloads its page.
                                                     .id(column.id)
                                                 }
+                                            }
+                                            // Above every column's web view, so the edges get the mouse.
+                                            .overlay(alignment: .topLeading) {
+                                                columnResizeHandles(
+                                                    columnWidths: columnWidths, sideHeaderColumnIDs: sideHeaderColumnIDs)
                                             }
                                         }
                                         // Measured here so the window fits the columns themselves.
@@ -1451,6 +1590,7 @@ struct ContentView: View {
                         }
                     }
                     .onPreferenceChange(ContentWidthPreferenceKey.self) { measuredContentWidth = $0 }
+                    .modifier(WidthTracker(width: geometry.size.width, trackedWidth: $columnsAreaWidth))
                     .colorScheme(isDarkMode ? .dark : .light)
                     // The onChange modifiers for loginViewMessage, webViewMessage, and alertMessage remain unchanged.
                     .onChange(of: loginViewMessage) { loginViewMessage in
@@ -1534,6 +1674,192 @@ struct ContentView: View {
 private struct RemovedColumn: Equatable {
     let column: AppConfig.Column
     let index: Int
+}
+
+/// A column's right edge in the row, where its resize handle goes.
+private struct ColumnEdge: Identifiable {
+    let column: AppConfig.Column
+    let x: CGFloat
+    var id: UUID { column.id }
+}
+
+/// An edge drag in progress (widths before zoom).
+private struct ColumnResize: Equatable {
+    let columnID: UUID
+    /// Every column's width when the drag began; the others keep theirs until the drop.
+    let widthsAtStart: [UUID: CGFloat]
+    let startWidth: CGFloat
+    /// The width the column has without a width of its own, which the drag snaps to.
+    let defaultWidth: CGFloat
+    var width: CGFloat
+    /// Snapped to the default width: letting go there removes the column's `width`.
+    var isAtDefault: Bool
+}
+
+/// The resize handle on a column's right edge: an invisible strip, as tall as the column, that
+/// shows the resize cursor and an accent line on hover, follows a drag and resets on double-click.
+/// It's an AppKit view, not a SwiftUI gesture: placed above the columns, AppKit's hit-testing gives
+/// it the mouse even over a WKWebView (whose own tracking would otherwise keep the cursor and the
+/// clicks), and the title bar's move drag never sees these events.
+private struct ColumnResizeHandle: NSViewRepresentable {
+    var isResizing: Bool
+    /// The pointer's horizontal travel since the mouse went down, in points.
+    var onChanged: (CGFloat) -> Void
+    var onEnded: () -> Void
+    var onReset: () -> Void
+
+    func makeNSView(context: Context) -> HandleView {
+        HandleView()
+    }
+
+    func updateNSView(_ view: HandleView, context: Context) {
+        view.onChanged = onChanged
+        view.onEnded = onEnded
+        view.onReset = onReset
+        view.isResizing = isResizing
+    }
+
+    final class HandleView: NSView {
+        var onChanged: ((CGFloat) -> Void)?
+        var onEnded: (() -> Void)?
+        var onReset: (() -> Void)?
+        var isResizing = false {
+            didSet { updateLine() }
+        }
+        private var isHovering = false {
+            didSet { updateLine() }
+        }
+        /// Where the mouse went down (window coordinates, which don't move with the column).
+        private var dragStartX: CGFloat?
+        private var hasDragged = false
+        /// The column's border under the handle, in the accent color and 2 points wide.
+        private let line = CALayer()
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            line.isHidden = true
+            layer?.addSublayer(line)
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override var isFlipped: Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            line.frame = CGRect(x: bounds.midX - 1, y: 0, width: 2, height: bounds.height)
+            CATransaction.commit()
+        }
+
+        private func updateLine() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            line.backgroundColor = NSColor.controlAccentColor.cgColor
+            line.isHidden = !(isHovering || isResizing)
+            CATransaction.commit()
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            updateLine()
+        }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .resizeLeftRight)
+        }
+
+        private var trackingArea: NSTrackingArea?
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let trackingArea { removeTrackingArea(trackingArea) }
+            let area = NSTrackingArea(
+                rect: .zero,
+                options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+                owner: self)
+            addTrackingArea(area)
+            trackingArea = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            isHovering = true
+            NSCursor.resizeLeftRight.set()
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            isHovering = false
+            if dragStartX == nil { NSCursor.arrow.set() }
+        }
+
+        // The web view below also tracks the mouse and sets its own cursor; set it back on every move.
+        override func mouseMoved(with event: NSEvent) {
+            NSCursor.resizeLeftRight.set()
+        }
+
+        override func cursorUpdate(with event: NSEvent) {
+            NSCursor.resizeLeftRight.set()
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 {
+                dragStartX = nil
+                hasDragged = false
+                onReset?()
+                return
+            }
+            dragStartX = event.locationInWindow.x
+            hasDragged = false
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let dragStartX else { return }
+            hasDragged = true
+            NSCursor.resizeLeftRight.set()
+            onChanged?(event.locationInWindow.x - dragStartX)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            if dragStartX != nil, hasDragged {
+                onEnded?()
+            }
+            dragStartX = nil
+            hasDragged = false
+            if !isHovering { NSCursor.arrow.set() }
+        }
+    }
+}
+
+/// The title bar's width actions for VoiceOver (as the Width menu).
+private struct WidthAccessibilityActions: ViewModifier {
+    let makeWider: () -> Void
+    let makeNarrower: () -> Void
+    let resetWidth: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityAction(named: "Make Wider", makeWider)
+            .accessibilityAction(named: "Make Narrower", makeNarrower)
+            .accessibilityAction(named: "Reset Width", resetWidth)
+    }
+}
+
+/// Keeps `trackedWidth` equal to `width` (a width from the layout that commands need outside it).
+private struct WidthTracker: ViewModifier {
+    let width: CGFloat
+    @Binding var trackedWidth: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { trackedWidth = width }
+            .onChange(of: width) { trackedWidth = $0 }
+    }
 }
 
 /// "Removed “Name”  Undo", floating above the toolbar for a few seconds after Remove Column.

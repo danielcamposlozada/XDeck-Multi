@@ -9,8 +9,11 @@ import {
   columnIcon,
   columnTitle,
   columnUrl,
+  MAX_COLUMN_WIDTH,
+  MIN_COLUMN_WIDTH,
+  clampColumnWidth,
+  columnPoints,
   columnWeight,
-  columnWidthOf,
   defaultColumnTitle,
   isXColumn,
   normalizeCustomUrl,
@@ -197,23 +200,53 @@ describe('saving columns', () => {
 
   it('keeps narrow and wide, and drops normal and unknown widths', () => {
     const config = parseConfig(
-      '{"columns": [{"type": "following", "width": "narrow"}, {"type": "forYou", "width": "wide"}, {"type": "profile", "width": "normal"}, {"type": "notifications", "width": "huge"}, {"type": "custom", "url": "https://x.com/i/lists/1", "width": 3}]}',
+      '{"columns": [{"type": "following", "width": "narrow"}, {"type": "forYou", "width": "wide"}, {"type": "profile", "width": "normal"}, {"type": "notifications", "width": "huge"}, {"type": "custom", "url": "https://x.com/i/lists/1", "width": true}]}',
     );
     expect(config.columns.map((column) => column.width)).toEqual(['narrow', 'wide', undefined, undefined, undefined]);
-    expect(config.columns.map(columnWidthOf)).toEqual(['narrow', 'wide', 'normal', 'normal', 'normal']);
     expect(config.columns.map(columnWeight)).toEqual([0.75, 1.5, 1, 1, 1]);
+    expect(config.columns.map(columnPoints)).toEqual([undefined, undefined, undefined, undefined, undefined]);
     expect(COLUMN_WIDTH_WEIGHTS).toEqual({ narrow: 0.75, normal: 1, wide: 1.5 });
 
+    // Saving keeps the 1.8.0 widths a column still has.
     const text = withColumns('{"columns":[]}', [
       { type: 'following', account: 'work', title: 'Work', width: 'wide' },
       { type: 'forYou' },
-      withColumnWidth({ type: 'profile', width: 'narrow' }, 'normal'),
+      withColumnWidth({ type: 'profile', width: 'narrow' }, null),
     ]);
     expect(JSON.parse(text)).toEqual({
       columns: [{ type: 'following', account: 'work', title: 'Work', width: 'wide' }, { type: 'forYou' }, { type: 'profile' }],
     });
     expect(parseConfig(text).columns[0]?.width).toBe('wide');
-    expect(withColumnWidth({ type: 'forYou', title: 'Mine' }, 'narrow')).toEqual({ type: 'forYou', title: 'Mine', width: 'narrow' });
+  });
+
+  it('reads a width in points, kept between 240 and 900', () => {
+    expect([MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH]).toEqual([240, 900]);
+    const config = parseConfig(
+      '{"columns": [{"type": "following", "width": 420}, {"type": "forYou", "width": 100}, {"type": "profile", "width": 5000}, {"type": "notifications", "width": 333.5}, {"type": "search", "width": -3}]}',
+    );
+    expect(config.columns.map((column) => column.width)).toEqual([420, 240, 900, 333.5, 240]);
+    expect(config.columns.map(columnPoints)).toEqual([420, 240, 900, 333.5, 240]);
+    // A width in points has no weight: it isn't a share of the window.
+    expect(config.columns.map(columnWeight)).toEqual([1, 1, 1, 1, 1]);
+    expect(clampColumnWidth(239)).toBe(240);
+    expect(clampColumnWidth(901)).toBe(900);
+  });
+
+  it('saves a dragged width as a whole number of points, and null as no width', () => {
+    expect(withColumnWidth({ type: 'forYou', title: 'Mine' }, 419.6)).toEqual({ type: 'forYou', title: 'Mine', width: 420 });
+    expect(withColumnWidth({ type: 'forYou', width: 'wide' }, 1200)).toEqual({ type: 'forYou', width: 900 });
+    expect(withColumnWidth({ type: 'forYou', width: 'wide' }, 10)).toEqual({ type: 'forYou', width: 240 });
+    expect(withColumnWidth({ type: 'forYou', width: 500 }, null)).toEqual({ type: 'forYou' });
+    const text = withColumns('{"$schema":"./schema.json","columns":[]}', [
+      withColumnWidth({ type: 'following' }, 452),
+      { type: 'forYou', width: 'narrow' },
+      withColumnWidth({ type: 'profile', width: 300 }, null),
+    ]);
+    expect(JSON.parse(text)).toEqual({
+      $schema: './schema.json',
+      columns: [{ type: 'following', width: 452 }, { type: 'forYou', width: 'narrow' }, { type: 'profile' }],
+    });
+    expect(parseConfig(text).columns.map((column) => column.width)).toEqual([452, 'narrow', undefined]);
   });
 
   it('accepts only well-formed columns from the host page', () => {
@@ -227,6 +260,10 @@ describe('saving columns', () => {
       { type: 'following', width: 'wide' },
       { type: 'forYou' },
       { type: 'profile' },
+    ]);
+    expect(sanitizeColumns([{ type: 'following', width: 500 }, { type: 'forYou', width: 2000 }])).toEqual([
+      { type: 'following', width: 500 },
+      { type: 'forYou', width: 900 },
     ]);
     expect(sanitizeColumns([{ type: 'bogus' }])).toBeNull();
     expect(sanitizeColumns('nope')).toBeNull();

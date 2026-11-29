@@ -24,37 +24,59 @@ export interface Column {
   account?: string;
   /** Name shown on the title bar instead of the default one (Rename…). Never blank. */
   title?: string;
-  /** How wide the column is next to the others (Width in its menu). Absent means normal. */
-  width?: WideOrNarrow;
+  /**
+   * The column's own width (without the side header) in points at 100% zoom, set by dragging the
+   * edge between columns, or a width from 1.8.0: narrow or wide next to the others. Absent means
+   * the default width.
+   */
+  width?: ColumnWidthSetting;
 }
+
+/** The narrowest and widest a column can be dragged, in points at 100% zoom. The macOS edition uses the same. */
+export const MIN_COLUMN_WIDTH = 240;
+export const MAX_COLUMN_WIDTH = 900;
+/** How much Narrower, Wider and ←/→ on a divider change a column's width. */
+export const COLUMN_WIDTH_STEP = 40;
 
 export const COLUMN_WIDTHS = ['narrow', 'normal', 'wide'] as const;
 export type ColumnWidth = (typeof COLUMN_WIDTHS)[number];
-/** settings.json only stores the widths that aren't normal. */
+/** settings.json only stores the 1.8.0 widths that aren't normal. */
 export type WideOrNarrow = Exclude<ColumnWidth, 'normal'>;
+/** What `width` holds: points at 100% zoom, or one of the 1.8.0 widths (still read). */
+export type ColumnWidthSetting = number | WideOrNarrow;
 
-/** How much room each width takes, next to a normal column. The macOS edition uses the same. */
+/** How much room the 1.8.0 widths take, next to a normal column. The macOS edition uses the same. */
 export const COLUMN_WIDTH_WEIGHTS: Readonly<Record<ColumnWidth, number>> = { narrow: 0.75, normal: 1, wide: 1.5 };
 
-export function columnWidthOf(column: Pick<Column, 'width'>): ColumnWidth {
-  return column.width ?? 'normal';
+/** A width in points kept between MIN_COLUMN_WIDTH and MAX_COLUMN_WIDTH. */
+export function clampColumnWidth(points: number): number {
+  return Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, points));
 }
 
+/** The width in points the column was given, if it has one (not a 1.8.0 width). */
+export function columnPoints(column: Pick<Column, 'width'>): number | undefined {
+  return typeof column.width === 'number' ? column.width : undefined;
+}
+
+/** A column's share of the default width: its 1.8.0 weight, or 1 (a width in points has no weight). */
 export function columnWeight(column: Pick<Column, 'width'>): number {
-  return COLUMN_WIDTH_WEIGHTS[columnWidthOf(column)];
+  return typeof column.width === 'string' ? COLUMN_WIDTH_WEIGHTS[column.width] : 1;
 }
 
-/** "narrow" and "wide" are kept; "normal" and anything unknown mean normal (no key). */
-function parseColumnWidth(value: unknown): WideOrNarrow | undefined {
+/**
+ * A number is kept between the limits; "narrow" and "wide" are kept; "normal" and anything
+ * unknown mean the default width (no key).
+ */
+function parseColumnWidth(value: unknown): ColumnWidthSetting | undefined {
+  if (typeof value === 'number') return Number.isFinite(value) ? clampColumnWidth(value) : undefined;
   return value === 'narrow' || value === 'wide' ? value : undefined;
 }
 
-/** The column with another width; normal drops the key. */
-export function withColumnWidth(column: Column, width: ColumnWidth): Column {
+/** The column with a width in points (rounded and kept between the limits); null drops the key (default width). */
+export function withColumnWidth(column: Column, points: number | null): Column {
   const next: Column = { ...column };
   delete next.width;
-  const stored = parseColumnWidth(width);
-  if (stored !== undefined) next.width = stored;
+  if (points !== null && Number.isFinite(points)) next.width = Math.round(clampColumnWidth(points));
   return next;
 }
 
@@ -342,7 +364,7 @@ export function withColumns(settingsText: string | null, columns: readonly Colum
     }
   }
   root.columns = columns.map((column) => {
-    const item: Record<string, string> = { type: column.type };
+    const item: Record<string, string | number> = { type: column.type };
     if (column.url !== undefined) item.url = column.url;
     if (column.account !== undefined) item.account = column.account;
     if (column.title !== undefined && column.title.trim() !== '') item.title = column.title;

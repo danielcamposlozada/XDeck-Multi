@@ -1,4 +1,4 @@
-import { SIDE_HEADER_WIDTH, type Column } from './config';
+import { MIN_COLUMN_WIDTH, SIDE_HEADER_WIDTH, type Column } from './config';
 
 export interface LayoutInput {
   /** Number of columns in settings.json, shown or not (the automatic width divides by it). */
@@ -8,6 +8,11 @@ export interface LayoutInput {
    * entries count as normal.
    */
   weights?: readonly number[];
+  /**
+   * Each column's own width in points at 100% zoom, without the side header (see columnPoints);
+   * undefined for a column with the default width. Such a column ignores its weight.
+   */
+  points?: readonly (number | undefined)[];
   /** columnWidth from settings.json, if set. */
   columnWidth: number | undefined;
   /** Width of the columns area. */
@@ -36,6 +41,21 @@ export interface Layout {
   naturalWidth: number;
   /** Width of the scrollable content (never narrower than the area). */
   contentWidth: number;
+  /**
+   * The default width in points at 100% zoom: what a column without `width` gets (times its
+   * 1.8.0 weight), without the side header.
+   */
+  baseWidth: number;
+  /** Each column's own width in points at 100% zoom, without the side header (hidden or not). */
+  columnPoints: number[];
+}
+
+/** The gap between columns where the host page shows through and the divider can be dragged. */
+export const COLUMN_GUTTER = 6;
+
+/** Columns are resized by the dividers only when two or more are on screen. */
+export function hasDividers(layout: Pick<Layout, 'slots'>): boolean {
+  return layout.slots.filter((slot) => slot.visible).length >= 2;
 }
 
 /**
@@ -51,27 +71,69 @@ export function hasSlot(column: Pick<Column, 'type'>, hasPage: boolean, isSigned
   return hasPage || needsSignIn(column, isSignedIn);
 }
 
+function validPoints(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function validWeight(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value) && value > 0 ? value : 1;
+}
+
 /**
- * The same column widths as the macOS edition's ContentView. A fixed columnWidth is multiplied by
- * each column's weight; without it, the room left after the side headers is shared in proportion
- * to the weights. The first X column of each account gets the side header's width on top.
+ * The default width in points at 100% zoom. A fixed columnWidth is the default width. Without it,
+ * the room left after the side headers and the columns with a width of their own is shared by the
+ * others in proportion to their weights; with columns of their own width it's never narrower than
+ * MIN_COLUMN_WIDTH (or than the 1.8.0 share, if that is narrower), so a wide column can't squeeze
+ * the others away.
+ */
+export function baseColumnWidth(input: LayoutInput): number {
+  const { columnCount, areaWidth, sideHeaderIndices } = input;
+  if (input.columnWidth !== undefined) return input.columnWidth;
+  const room = areaWidth - SIDE_HEADER_WIDTH * Math.max(sideHeaderIndices.size, 1);
+  // A single column fills the window whatever its width.
+  if (columnCount <= 1) return Math.max(0, room);
+  let sharedWeight = 0;
+  let allWeight = 0;
+  let fixed = 0;
+  for (let index = 0; index < columnCount; index++) {
+    const weight = validWeight(input.weights?.[index]);
+    const points = validPoints(input.points?.[index]);
+    allWeight += points === undefined ? weight : 1;
+    if (points === undefined) sharedWeight += weight;
+    else fixed += points;
+  }
+  const allShared = room / allWeight;
+  if (fixed === 0) return Math.max(0, allShared);
+  // Every column has its own width: nothing is shared.
+  if (sharedWeight === 0) return Math.max(0, Math.min(MIN_COLUMN_WIDTH, allShared));
+  return Math.max(0, (room - fixed) / sharedWeight, Math.min(MIN_COLUMN_WIDTH, allShared));
+}
+
+/** The width a column gets back with Reset Width (its `width` removed), in points at 100% zoom. */
+export function defaultColumnWidth(input: LayoutInput, index: number): number {
+  const points = [...(input.points ?? [])];
+  const weights = [...(input.weights ?? [])];
+  points[index] = undefined;
+  weights[index] = 1;
+  return baseColumnWidth({ ...input, points, weights });
+}
+
+/**
+ * The same column widths as the macOS edition's ContentView. A column with a width of its own
+ * gets it; the others get the default width (baseColumnWidth) times their 1.8.0 weight. The first
+ * X column of each account gets the side header's width on top. The zoom multiplies the columns'
+ * widths, not the side header's.
  */
 export function computeLayout(input: LayoutInput): Layout {
   const { columnCount, areaWidth, zoom, sideHeaderIndices, expandedIndex } = input;
-  const sideHeaderCount = Math.max(sideHeaderIndices.size, 1);
-  const weightOf = (index: number): number => {
-    const weight = input.weights?.[index];
-    return weight !== undefined && Number.isFinite(weight) && weight > 0 ? weight : 1;
-  };
-  let totalWeight = 0;
-  for (let index = 0; index < columnCount; index++) totalWeight += weightOf(index);
-  // A single column fills the window whatever its width.
-  const unitWidth =
-    input.columnWidth ??
-    (columnCount <= 1
-      ? areaWidth - SIDE_HEADER_WIDTH
-      : (areaWidth - SIDE_HEADER_WIDTH * sideHeaderCount) / totalWeight);
-  const unit = Math.max(0, unitWidth * zoom);
+  const baseWidth = baseColumnWidth(input);
+  const columnPoints: number[] = [];
+  for (let index = 0; index < columnCount; index++) {
+    // A single column fills the window whatever its width.
+    const points = columnCount <= 1 ? undefined : validPoints(input.points?.[index]);
+    const weight = columnCount <= 1 ? 1 : validWeight(input.weights?.[index]);
+    columnPoints.push(points ?? baseWidth * weight);
+  }
 
   const slots: ColumnSlot[] = [];
   // Rounded as a running total, so unequal widths add up to the same whole width without gaps.
@@ -87,8 +149,7 @@ export function computeLayout(input: LayoutInput): Layout {
     } else if (expandedIndex === index) {
       width = areaWidth;
     } else {
-      const weight = columnCount <= 1 ? 1 : weightOf(index);
-      width = unit * weight + (showsSideHeader ? SIDE_HEADER_WIDTH : 0);
+      width = Math.max(0, (columnPoints[index] ?? 0) * zoom) + (showsSideHeader ? SIDE_HEADER_WIDTH : 0);
     }
     exactX += Math.max(0, width);
     const end = Math.round(exactX);
@@ -96,5 +157,11 @@ export function computeLayout(input: LayoutInput): Layout {
     slots.push({ x, width: rounded, visible: rounded > 0 });
     x += rounded;
   }
-  return { slots, naturalWidth: x, contentWidth: Math.max(x, Math.round(areaWidth)) };
+  return {
+    slots,
+    naturalWidth: x,
+    contentWidth: Math.max(x, Math.round(areaWidth)),
+    baseWidth,
+    columnPoints,
+  };
 }

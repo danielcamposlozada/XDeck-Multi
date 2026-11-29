@@ -28,7 +28,8 @@
 - Botón **Columns**: agregá, quitá y reordená columnas. Los cambios se ven al instante.
 - Arrastrá una columna por su barra de título para moverla directo en la ventana: la columna entera sigue al cursor y las demás se corren. Con clic derecho en la barra de título la movés un lugar. Ninguna página se recarga mientras acomodás.
 - Cuando una columna sale de su página (una búsqueda, un post, un perfil), un botón ‹ en su barra de título la lleva una página atrás. Con clic derecho en la barra de título volvés a la página propia de la columna.
-- Una barra de título en cada columna con su tipo y su cuenta. Con dos cuentas o más, un punto de color las distingue. Con clic derecho → **Rename…** le ponés tu propio nombre a la columna, o con **Width** la hacés angosta, normal o ancha.
+- Una barra de título en cada columna con su tipo y su cuenta. Con dos cuentas o más, un punto de color las distingue. Con clic derecho → **Rename…** le ponés tu propio nombre a la columna.
+- Arrastrá el borde entre dos columnas para hacer una más ancha o más angosta (240–900). Doble clic en el borde la vuelve al ancho normal.
 - ⌘K agrega una columna de búsqueda al lado de la que estás usando: escribís la búsqueda y das Enter.
 - ¿Quitaste una columna sin querer? Tocá **Undo** en el aviso que aparece unos segundos.
 - Al abrir una foto o un video, esa columna ocupa toda la ventana.
@@ -123,7 +124,7 @@ El botón **Columns** sirve para agregar, quitar y reordenar columnas. Todo lo d
 | `url` | Para las columnas `custom`: cualquier dirección web, como una lista o una búsqueda. |
 | `account` | Nombre opcional de la cuenta de 𝕏 de esa columna. Las columnas con el mismo nombre comparten sesión; las que no lo tienen usan la sesión principal. No distingue mayúsculas. |
 | `title` | Nombre opcional para la barra de título de la columna. Se pone con **Rename…** en el menú de la barra de título. |
-| `width` | Opcional: `narrow` (¾), `normal` o `wide` (1,5×). Se pone con **Width** en el menú de la barra de título. |
+| `width` | Ancho opcional en puntos al 100% de zoom (240–900); se pone arrastrando el borde entre columnas. Los valores `narrow` / `wide` de antes siguen funcionando. |
 
 Dónde está `settings.json`:
 
