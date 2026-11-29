@@ -53,6 +53,7 @@ const ICONS: Readonly<Record<string, string>> = {
   close: `<path ${STROKE} d="M6 6l12 12M18 6 6 18"/>`,
   download: `<path ${STROKE} d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/>`,
   check: `<g ${STROKE}><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></g>`,
+  help: `<g ${STROKE}><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-.9.8-.9 1.4v.3M12 17h.01"/></g>`,
   warning: `<g ${STROKE}><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></g>`,
 };
 
@@ -78,12 +79,14 @@ const sections = {
   login: byId('login'),
   deck: byId('deck'),
   dialog: byId('columns-dialog'),
+  shortcuts: byId('shortcuts-dialog'),
   error: byId('error'),
 };
 const loginArea = byId('login-area');
 const columnsArea = byId('columns');
 const content = byId('content');
 const titles = byId('titles');
+const viewsArea = byId('views-area');
 const darkModeSwitch = buttonById('dark-mode');
 const hideAdsSwitch = buttonById('hide-ads');
 const versionSlot = byId('version');
@@ -156,6 +159,12 @@ function renderVersion(version: XDeckIpc.VersionInfo): void {
 // MARK: Title bars
 
 const titleBars = new Map<number, HTMLElement>();
+/** What each title bar shows, so a state update that changes nothing there leaves its children (and focus) alone. */
+const titleSignatures = new Map<number, string>();
+
+function titleSignature(info: XDeckIpc.ColumnInfo): string {
+  return JSON.stringify([info.title, info.handle, info.icon, info.canGoBack, info.isLoading, info.loadError]);
+}
 
 function titleBarFor(info: XDeckIpc.ColumnInfo): HTMLElement {
   let bar = titleBars.get(info.id);
@@ -165,7 +174,7 @@ function titleBarFor(info: XDeckIpc.ColumnInfo): HTMLElement {
     bar.tabIndex = 0;
     bar.setAttribute('role', 'listitem');
     bar.dataset.id = String(info.id);
-    bar.title = 'Drag to move this column. Right-click for more.';
+    bar.title = 'Click to scroll to top. Drag to move. Right-click for more.';
     attachDrag(bar, info.id);
     titleBars.set(info.id, bar);
     titles.append(bar);
@@ -179,10 +188,15 @@ function renderTitleBars(columns: readonly XDeckIpc.ColumnInfo[]): void {
     if (!ids.has(id)) {
       bar.remove();
       titleBars.delete(id);
+      titleSignatures.delete(id);
     }
   }
   for (const info of columns) {
     const bar = titleBarFor(info);
+    placeTitleBar(bar, info);
+    const signature = titleSignature(info);
+    if (titleSignatures.get(info.id) === signature) continue;
+    titleSignatures.set(info.id, signature);
     const children: HTMLElement[] = [];
     if (info.canGoBack) children.push(backButton(info));
     children.push(iconElement('grip', 'grip'), iconElement(info.icon, 'type-icon'));
@@ -196,18 +210,80 @@ function renderTitleBars(columns: readonly XDeckIpc.ColumnInfo[]): void {
       handle.textContent = info.handle;
       children.push(handle);
     }
+    if (info.isLoading) {
+      const loading = document.createElement('span');
+      loading.className = 'title-loading';
+      loading.setAttribute('aria-hidden', 'true');
+      children.push(loading);
+    }
     bar.replaceChildren(...children);
+    bar.setAttribute('aria-busy', String(info.isLoading));
     bar.setAttribute(
       'aria-label',
       `${info.title}${info.handle === null ? '' : `, ${info.handle}`}. Alt+Left or Alt+Right to move.`,
     );
-    bar.hidden = info.width <= 0;
-    // While a column is dragged, the drag animation places the title bars.
-    if (drag === null) {
-      bar.style.left = `${info.x}px`;
-      bar.style.width = `${info.width}px`;
+  }
+}
+
+function placeTitleBar(bar: HTMLElement, info: XDeckIpc.ColumnInfo): void {
+  bar.hidden = info.width <= 0;
+  // While a column is dragged, the drag animation places the title bars.
+  if (drag === null) {
+    bar.style.left = `${info.x}px`;
+    bar.style.width = `${info.width}px`;
+  }
+}
+
+// MARK: Error cards
+
+/** The web views sit above this page, so a column that failed to load hides its view and this card shows in its slot. */
+const errorCards = new Map<number, HTMLElement>();
+
+function renderErrorCards(columns: readonly XDeckIpc.ColumnInfo[]): void {
+  const failed = new Map(columns.filter((info) => info.loadError !== null).map((info) => [info.id, info]));
+  for (const [id, card] of errorCards) {
+    if (!failed.has(id)) {
+      card.remove();
+      errorCards.delete(id);
     }
   }
+  for (const info of failed.values()) {
+    let card = errorCards.get(info.id);
+    if (card === undefined) {
+      card = errorCard(info);
+      errorCards.set(info.id, card);
+      viewsArea.append(card);
+    }
+    const detail = card.querySelector('.load-error-detail');
+    if (detail !== null && detail.textContent !== info.loadError) detail.textContent = info.loadError;
+    const retry = card.querySelector('button');
+    if (retry !== null) retry.disabled = info.isLoading;
+    card.hidden = info.width <= 0;
+    if (drag === null) {
+      card.style.left = `${info.x}px`;
+      card.style.width = `${info.width}px`;
+    }
+  }
+}
+
+function errorCard(info: XDeckIpc.ColumnInfo): HTMLElement {
+  const card = document.createElement('div');
+  card.className = 'load-error';
+  card.setAttribute('role', 'alert');
+  const title = document.createElement('h2');
+  title.textContent = "Couldn't load this column";
+  const detail = document.createElement('p');
+  detail.className = 'load-error-detail';
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.className = 'bordered';
+  retry.textContent = 'Try Again';
+  retry.setAttribute('aria-label', `Try Again, in ${info.title}`);
+  retry.addEventListener('click', () => {
+    window.xdeckHost.send({ type: 'column-retry', id: info.id });
+  });
+  card.append(iconElement('warning', 'load-error-icon'), title, detail, retry);
+  return card;
 }
 
 /** Takes the column back a page, like a browser's Back button: out of a search, a post or a profile. */
@@ -295,10 +371,10 @@ function animateDrag(): void {
     if (Math.abs(target - next) < 0.5) next = target;
     else settled = false;
     current.shown.set(id, next);
-    const bar = titleBars.get(id);
-    if (bar !== undefined) {
-      bar.style.left = `${next}px`;
-      bar.style.width = `${current.widths.get(id) ?? 0}px`;
+    for (const element of [titleBars.get(id), errorCards.get(id)]) {
+      if (element === undefined) continue;
+      element.style.left = `${next}px`;
+      element.style.width = `${current.widths.get(id) ?? 0}px`;
     }
   }
   const dropX = slots.get(current.id) ?? 0;
@@ -332,13 +408,26 @@ function finishDrop(current: Drag): void {
     window.xdeckHost.send({ type: 'reorder-columns', order: current.order });
   } else {
     window.xdeckHost.reportDragFrame(null);
-    if (deckState !== null) renderTitleBars(deckState.columns);
+    if (deckState !== null) {
+      renderTitleBars(deckState.columns);
+      renderErrorCards(deckState.columns);
+    }
   }
 }
 
 function attachDrag(bar: HTMLElement, id: number): void {
+  // A press that doesn't travel is a click, even when the column can't be dragged (a single column).
+  let pressX: number | null = null;
+  let moved = false;
+  bar.addEventListener('click', () => {
+    if (moved) return;
+    window.xdeckHost.send({ type: 'column-scroll-top', id });
+  });
   bar.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || drag !== null || deckState === null) return;
+    if (event.button !== 0) return;
+    pressX = event.clientX;
+    moved = false;
+    if (drag !== null || deckState === null) return;
     const visible = deckState.columns.filter((column) => column.width > 0);
     if (visible.length < 2 || deckState.columns.some((column) => column.width <= 0)) return;
     bar.setPointerCapture(event.pointerId);
@@ -359,6 +448,7 @@ function attachDrag(bar: HTMLElement, id: number): void {
     };
   });
   bar.addEventListener('pointermove', (event) => {
+    if (pressX !== null && Math.abs(event.clientX - pressX) >= 4) moved = true;
     const current = drag;
     if (current === null || current.id !== id || current.pointerId !== event.pointerId || current.dropping) return;
     const translation = event.clientX - current.startX;
@@ -372,6 +462,7 @@ function attachDrag(bar: HTMLElement, id: number): void {
     scheduleAnimation();
   });
   const endDrag = (event: PointerEvent): void => {
+    pressX = null;
     const current = drag;
     if (current === null || current.id !== id || current.pointerId !== event.pointerId) return;
     if (!current.started) {
@@ -394,6 +485,31 @@ function attachDrag(bar: HTMLElement, id: number): void {
   });
 }
 
+/** Ctrl+1…9: scrolls the column into view and flashes its title bar. */
+function focusColumn(id: number): void {
+  const info = deckState?.columns.find((column) => column.id === id);
+  const bar = titleBars.get(id);
+  if (info === undefined || bar === undefined || info.width <= 0) return;
+  const { scrollLeft, clientWidth } = columnsArea;
+  let left = scrollLeft;
+  if (info.x < scrollLeft || info.width > clientWidth) left = info.x;
+  else if (info.x + info.width > scrollLeft + clientWidth) left = info.x + info.width - clientWidth;
+  if (left !== scrollLeft) columnsArea.scrollTo({ left, behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+  bar.classList.remove('flash');
+  bar.getBoundingClientRect(); // a reflow restarts the animation when pressed again
+  bar.classList.add('flash');
+  clearTimeout(flashTimers.get(id));
+  flashTimers.set(
+    id,
+    setTimeout(() => {
+      bar.classList.remove('flash');
+    }, 600),
+  );
+  // The page of a failed column is hidden; the keyboard goes to its Try Again button.
+  if (info.loadError !== null) errorCards.get(id)?.querySelector('button')?.focus();
+}
+const flashTimers = new Map<number, ReturnType<typeof setTimeout>>();
+
 // MARK: Columns window
 
 const newType = selectById('new-type');
@@ -401,6 +517,35 @@ const newAccount = selectById('new-account');
 const NEW_ACCOUNT = '\u0000new';
 const DEFAULT_ACCOUNT = '\u0000default';
 let dialogWasOpen = false;
+let shortcutsWereOpen = false;
+/** The row control to focus once the list is redrawn, so moving or removing a row keeps the keyboard there. */
+let pendingRowFocus: { kind: RowControl; index: number } | null = null;
+
+type RowControl = 'up' | 'down' | 'remove';
+/** Where focus goes when the same control is disabled on the row it lands on. */
+const ROW_FOCUS_FALLBACK: Readonly<Record<RowControl, RowControl[]>> = {
+  up: ['up', 'down', 'remove'],
+  down: ['down', 'up', 'remove'],
+  remove: ['remove', 'down', 'up'],
+};
+
+function restoreRowFocus(rows: HTMLElement, count: number): void {
+  const pending = pendingRowFocus;
+  pendingRowFocus = null;
+  if (pending === null) return;
+  if (count === 0) {
+    newType.focus();
+    return;
+  }
+  const row = rows.children[Math.min(Math.max(pending.index, 0), count - 1)];
+  for (const kind of ROW_FOCUS_FALLBACK[pending.kind]) {
+    const button = row?.querySelector<HTMLButtonElement>(`button[data-control="${kind}"]`);
+    if (button && !button.disabled) {
+      button.focus();
+      return;
+    }
+  }
+}
 
 function updateAddForm(): void {
   for (const element of document.querySelectorAll<HTMLElement>('[data-for-type]')) {
@@ -435,23 +580,31 @@ function renderDialog(dialog: XDeckIpc.ColumnsDialog): void {
         chip.textContent = row.account;
         item.append(chip);
       }
-      const button = (icon: string, label: string, disabled: boolean, action: XDeckIpc.HostAction): HTMLButtonElement => {
+      const button = (
+        icon: RowControl,
+        label: string,
+        disabled: boolean,
+        action: XDeckIpc.HostAction,
+        focusIndex: number,
+      ): HTMLButtonElement => {
         const element = document.createElement('button');
         element.type = 'button';
         element.className = 'icon-button';
+        element.dataset.control = icon;
         element.title = label;
         element.setAttribute('aria-label', `${label}: ${row.title}`);
         element.disabled = disabled;
         element.append(iconElement(icon, ''));
         element.addEventListener('click', () => {
+          pendingRowFocus = { kind: icon, index: focusIndex };
           window.xdeckHost.send(action);
         });
         return element;
       };
       item.append(
-        button('up', 'Move up', index === 0, { type: 'columns-move', index, delta: -1 }),
-        button('down', 'Move down', index === dialog.rows.length - 1, { type: 'columns-move', index, delta: 1 }),
-        button('remove', 'Remove column', false, { type: 'columns-remove', index }),
+        button('up', 'Move up', index === 0, { type: 'columns-move', index, delta: -1 }, index - 1),
+        button('down', 'Move down', index === dialog.rows.length - 1, { type: 'columns-move', index, delta: 1 }, index + 1),
+        button('remove', 'Remove column', false, { type: 'columns-remove', index }, index),
       );
       return item;
     }),
@@ -473,6 +626,17 @@ function renderDialog(dialog: XDeckIpc.ColumnsDialog): void {
   error.textContent = dialog.error ?? '';
   buttonById('dialog-save').disabled = dialog.rows.length === 0;
   if (!dialogWasOpen) newType.focus();
+  else restoreRowFocus(rows, dialog.rows.length);
+}
+
+const newAccountName = inputById('new-account-name');
+const newAccountError = byId('new-account-error');
+
+function showAccountNameError(message: string | null): void {
+  newAccountError.hidden = message === null;
+  newAccountError.textContent = message ?? '';
+  if (message === null) newAccountName.removeAttribute('aria-invalid');
+  else newAccountName.setAttribute('aria-invalid', 'true');
 }
 
 byId('add-form').addEventListener('submit', (event) => {
@@ -482,9 +646,10 @@ byId('add-form').addEventListener('submit', (event) => {
     columnType === 'search' ? inputById('new-search').value : columnType === 'custom' ? inputById('new-url').value : '';
   let account: string | null = null;
   if (newAccount.value === NEW_ACCOUNT) {
-    account = inputById('new-account-name').value.trim();
+    account = newAccountName.value.trim();
     if (account === '') {
-      inputById('new-account-name').focus();
+      showAccountNameError('Enter a name for the new account.');
+      newAccountName.focus();
       return;
     }
   } else if (newAccount.value !== DEFAULT_ACCOUNT) {
@@ -493,8 +658,9 @@ byId('add-form').addEventListener('submit', (event) => {
   window.xdeckHost.send({ type: 'columns-add', columnType, text, account });
   inputById('new-search').value = '';
   inputById('new-url').value = '';
+  showAccountNameError(null);
   if (account !== null && newAccount.value === NEW_ACCOUNT) {
-    inputById('new-account-name').value = '';
+    newAccountName.value = '';
     // The new account shows up in the list; keep it selected for the next column.
     setTimeout(() => {
       if ([...newAccount.options].some((option) => option.value === account)) newAccount.value = account;
@@ -503,9 +669,41 @@ byId('add-form').addEventListener('submit', (event) => {
   }
 });
 newType.addEventListener('change', updateAddForm);
-newAccount.addEventListener('change', updateAddForm);
-sections.dialog.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') window.xdeckHost.send({ type: 'columns-cancel' });
+newAccount.addEventListener('change', () => {
+  showAccountNameError(null);
+  updateAddForm();
+});
+newAccountName.addEventListener('input', () => {
+  if (newAccountName.value.trim() !== '') showAccountNameError(null);
+});
+// Escape closes the open sheet wherever the focus is, even outside it.
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || deckState === null) return;
+  if (deckState.isShortcutsOpen) window.xdeckHost.send({ type: 'shortcuts-close' });
+  else if (deckState.dialog !== null) window.xdeckHost.send({ type: 'columns-cancel' });
+  else return;
+  event.preventDefault();
+});
+
+/** Tab and Shift+Tab go around the open sheet instead of leaving it. */
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Tab') return;
+  const sheet = [sections.dialog, sections.shortcuts].find((section) => !section.hidden);
+  if (sheet === undefined) return;
+  const focusable = [...sheet.querySelectorAll<HTMLElement>('button, input, select, [tabindex]')].filter(
+    (element) => !(element as HTMLButtonElement).disabled && element.tabIndex >= 0 && element.checkVisibility(),
+  );
+  const first = focusable[0];
+  const last = focusable.at(-1);
+  if (first === undefined || last === undefined) return;
+  const active = document.activeElement;
+  if (event.shiftKey && (active === first || !sheet.contains(active))) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (active === last || !sheet.contains(active))) {
+    event.preventDefault();
+    first.focus();
+  }
 });
 
 // MARK: Download notice
@@ -546,10 +744,13 @@ function render(state: XDeckIpc.HostState): void {
   sections.deck.hidden = state.mode !== 'deck';
   sections.error.hidden = state.mode !== 'error';
   sections.dialog.hidden = state.mode !== 'deck' || state.dialog === null;
+  sections.shortcuts.hidden = state.mode !== 'deck' || !state.isShortcutsOpen;
 
   switch (state.mode) {
     case 'login': {
       deckState = null;
+      dialogWasOpen = false;
+      shortcutsWereOpen = false;
       byId('login-banner').hidden = state.accountLabel === null;
       byId('login-label').textContent =
         state.accountLabel === null ? '' : `Sign in to the “${state.accountLabel}” account`;
@@ -563,6 +764,7 @@ function render(state: XDeckIpc.HostState): void {
       deckState = state;
       content.style.width = `${state.contentWidth}px`;
       renderTitleBars(state.columns);
+      renderErrorCards(state.columns);
       setSwitch(darkModeSwitch, state.isDarkMode);
       darkModeSwitch.disabled = state.isDarkModeUpdating;
       darkModeSwitch.title = state.isDarkMode ? 'Switch to light mode' : 'Switch to dark mode';
@@ -574,12 +776,21 @@ function render(state: XDeckIpc.HostState): void {
       buttonById('zoom-out').disabled = !state.canZoomOut;
       renderVersion(state.version);
       renderNotice(state.notice);
+      // The deck can't be reached behind a sheet, by keyboard or by a screen reader.
+      sections.deck.inert = state.dialog !== null || state.isShortcutsOpen;
       if (state.dialog !== null) renderDialog(state.dialog);
+      else if (dialogWasOpen) buttonById('open-columns').focus();
       dialogWasOpen = state.dialog !== null;
+      byId('shortcut-fit').hidden = !state.isWindowFittingEnabled;
+      if (state.isShortcutsOpen && !shortcutsWereOpen) buttonById('shortcuts-done').focus();
+      else if (!state.isShortcutsOpen && shortcutsWereOpen && state.dialog === null) buttonById('shortcuts').focus();
+      shortcutsWereOpen = state.isShortcutsOpen;
       break;
     }
     case 'error': {
       deckState = null;
+      dialogWasOpen = false;
+      shortcutsWereOpen = false;
       byId('error-message').textContent = state.message;
       byId('error-path').textContent = state.settingsPath;
       break;
@@ -592,6 +803,7 @@ function render(state: XDeckIpc.HostState): void {
 
 fillStaticIcons();
 window.xdeckHost.onState(render);
+window.xdeckHost.onFocusColumn(focusColumn);
 window.xdeckHost.onScrollBy((deltaX) => {
   columnsArea.scrollLeft += deltaX;
 });
@@ -616,6 +828,8 @@ onClick('zoom-reset', { type: 'zoom', direction: 'reset' });
 onClick('refresh', { type: 'refresh' });
 onClick('fit-window', { type: 'fit-window' });
 onClick('settings', { type: 'open-settings-folder' });
+onClick('shortcuts', { type: 'shortcuts-open' });
+onClick('shortcuts-done', { type: 'shortcuts-close' });
 onClick('github', { type: 'open-link', link: 'github' });
 onClick('open-settings', { type: 'open-settings-folder' });
 onClick('dialog-cancel', { type: 'columns-cancel' });

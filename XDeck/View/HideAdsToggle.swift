@@ -1,5 +1,7 @@
 import SwiftUI
 
+/// A switch drawn by hand to match 𝕏, but a real button underneath: it takes keyboard focus and
+/// Space toggles it.
 struct HideAdsToggle<Content: View>: View {
     @Binding var isOn: Bool
     var label: Content
@@ -10,51 +12,32 @@ struct HideAdsToggle<Content: View>: View {
     }
 
     var body: some View {
-        Toggle(isOn: $isOn) {
-            label
-        }
-        .toggleStyle(HideAdsToggleStyle())
-    }
-}
-
-struct HideAdsToggleStyle: ToggleStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack {
-            configuration.label
-            RoundedRectangle(cornerRadius: 25.0)
-                .frame(width: 60, height: 30, alignment: .center)
-                .overlay(
-                    Circle()
-                        .frame(width: 20, height: 20)
-                        .foregroundColor(.white)
-                        .padding(3)
-                        .offset(x: configuration.isOn ? 15 : -15, y: 0)
-                        .animation(.linear(duration: 0.15), value: configuration.isOn)
-                )
-                .foregroundColor(
-                    configuration.isOn ? Color.accentColor : Color(hex: "#BCC9D2")
-                )
-
-        }
-        .contentShape(Rectangle())
-        .onHover { inside in
-            if inside {
-                NSCursor.pointingHand.push()
-            } else {
-                NSCursor.pop()
+        Button {
+            isOn.toggle()
+        } label: {
+            HStack {
+                label
+                RoundedRectangle(cornerRadius: 25.0)
+                    .frame(width: 60, height: 30, alignment: .center)
+                    .overlay(
+                        Circle()
+                            .frame(width: 20, height: 20)
+                            .foregroundColor(.white)
+                            .padding(3)
+                            .offset(x: isOn ? 15 : -15, y: 0)
+                            .animation(.linear(duration: 0.15), value: isOn)
+                    )
+                    .foregroundColor(isOn ? Color.accentColor : Color.switchOffTrack)
             }
+            .contentShape(Rectangle())
         }
-        .onTapGesture {
-            configuration.isOn.toggle()
+        .buttonStyle(.plain)
+        // set() rather than push()/pop(): an exit that never arrives can't leave the cursor stuck.
+        .onHover { inside in
+            (inside ? NSCursor.pointingHand : NSCursor.arrow).set()
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(configuration.isOn ? "On" : "Off")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction {
-            configuration.isOn.toggle()
-        }
+        .accessibilityValue(isOn ? "On" : "Off")
     }
-
 }
 
 struct HideAdsToggle_Previews: PreviewProvider {

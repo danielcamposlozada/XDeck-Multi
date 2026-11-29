@@ -52,7 +52,6 @@ struct ContentView: View {
     @AppStorage("isDarkMode") var isDarkMode: Bool = false
     @AppStorage("hideAds") var hideAds: Bool = false
 
-    @State var isLoading: Bool = false
     @State var isShowingAlert: Bool = false
     @State var alertMessage: String? = nil
     @State var backgroundColor: Color = .white
@@ -62,15 +61,25 @@ struct ContentView: View {
     @State private var columnsThatCanGoBack: Set<UUID> = []
     @State private var columnNavigation: [UUID: ColumnNavigation] = [:]
     @State private var columnNavigationToken = 0
+    /// Columns whose page is loading (not 𝕏's in-page navigations), shown as a bar on the title bar.
+    @State private var loadingColumnIDs: Set<UUID> = []
+    /// Why a column's page failed to load, until it loads again.
+    @State private var columnLoadErrors: [UUID: String] = [:]
+    /// The column ⌘1…⌘9 last asked to bring into view, and a token so asking again still scrolls.
+    @State private var columnScrollRequest: ColumnNavigation? = nil
+    @State private var scrollRequestColumnID: UUID? = nil
+    /// The column whose title bar briefly lights up after ⌘1…⌘9.
+    @State private var flashingColumnID: UUID? = nil
+    @State private var flashToken = 0
     @State var scriptExecutionRequest: String? = nil
     @State var scriptExecutionToken: Int = 0
     @State var isDarkModeUpdating: Bool = false
-    @State var isShowConfirmOpenPreference: Bool = false
 
     @State var webViewMessage: String? = nil
     @State var loginViewMessage: String? = nil
     @State var expandedColumnID: UUID? = nil
     @State var isShowingColumnsSheet = false
+    @State private var isShowingShortcuts = false
     /// The column being dragged by its title bar. While it moves, the others slide out of its way.
     @State var draggingColumnID: UUID? = nil
     /// How far the dragged column sits from its current slot, so it stays under the cursor.
@@ -101,6 +110,7 @@ struct ContentView: View {
     @Environment(\.openURL) private var openURL
 
     private static let sideHeaderWidth: CGFloat = AppConfig.sideHeaderWidth
+    private static let titleBarHeight: CGFloat = 30
     /// 𝕏's Explore page, which has the search box at the top.
     private static let searchUrl = URL(string: "https://x.com/explore")!
     // Covers the reload plus the theme-color stabilization debounce in findThemeColor; acts as a
@@ -370,6 +380,51 @@ struct ContentView: View {
         }
     }
 
+    /// Removes a column right away and saves; the other columns keep their pages.
+    private func removeColumn(_ column: AppConfig.Column) {
+        guard draggingColumnID == nil, appConfig.columns.count > 1 else { return }
+        loadingColumnIDs.remove(column.id)
+        columnLoadErrors[column.id] = nil
+        columnsThatCanGoBack.remove(column.id)
+        columnNavigation[column.id] = nil
+        withAnimation(reorderAnimation) {
+            applyColumns(appConfig.columns.filter { $0.id != column.id })
+        }
+    }
+
+    /// ⌘1…⌘9: brings column N into view, gives its page the keyboard and flashes its title bar,
+    /// so it's clear where the typing goes.
+    private func goToColumn(_ number: Int) {
+        guard pendingLoginAccountKey == nil, draggingColumnID == nil,
+              appConfig.columns.indices.contains(number - 1) else { return }
+        let column = appConfig.columns[number - 1]
+        // While a photo or video fills the window, the other columns are hidden.
+        guard expandedColumnID == nil || expandedColumnID == column.id else { return }
+        columnNavigationToken += 1
+        scrollRequestColumnID = column.id
+        columnScrollRequest = ColumnNavigation(action: .focus, token: columnNavigationToken)
+        navigate(column, .focus)
+
+        flashToken += 1
+        let token = flashToken
+        flashingColumnID = column.id
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                if flashToken == token { flashingColumnID = nil }
+            }
+        } else {
+            // On the next turn, so the tint is drawn before it starts fading.
+            DispatchQueue.main.async {
+                guard flashToken == token else { return }
+                withAnimation(.easeOut(duration: 0.6)) { flashingColumnID = nil }
+            }
+        }
+    }
+
+    private func scrollToTop(_ column: AppConfig.Column) {
+        navigate(column, .scrollToTop(smooth: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
+    }
+
     // When columnWidth isn't set, column width is derived from the window's own width
     // (see `baseWidth` below), so fitting the window to the column width would be circular.
     // The fit-to-content feature only makes sense when columnWidth is explicitly configured.
@@ -412,6 +467,8 @@ struct ContentView: View {
         let canMoveLeft = index > 0
         let canMoveRight = index < appConfig.columns.count - 1
         let canGoBack = columnsThatCanGoBack.contains(column.id)
+        let isLoading = loadingColumnIDs.contains(column.id)
+        let isFlashing = flashingColumnID == column.id
         return HStack(spacing: 6) {
             if canGoBack {
                 Button {
@@ -420,11 +477,11 @@ struct ContentView: View {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(.accentColor)
-                        .frame(width: 20, height: 20)
+                        .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.leading, -6)
+                .padding(.leading, -8)
                 .help("Back")
                 .accessibilityLabel("Back, in \(title)")
             }
@@ -445,54 +502,72 @@ struct ContentView: View {
         .font(.system(size: 12))
         .foregroundColor(Self.textColor(for: backgroundColor))
         .padding(.horizontal, 10)
-        .frame(height: 26)
+        .frame(height: Self.titleBarHeight)
         .overlay(
             Rectangle()
                 .frame(height: 1)
                 .foregroundColor(Self.borderColor(for: backgroundColor)),
             alignment: .bottom
         )
+        .overlay(alignment: .bottom) {
+            if isLoading {
+                ColumnLoadingBar()
+            }
+        }
         .overlay(
             Rectangle()
                 .frame(width: 1)
                 .foregroundColor(Self.borderColor(for: backgroundColor)),
             alignment: .trailing
         )
-        .background(isDragging ? Color.accentColor.opacity(0.16) : Color.clear)
+        // The flash after ⌘1…⌘9 fades through the view's opacity, which always animates.
+        .background(
+            Color.accentColor.opacity(isDragging ? 0.16 : 0.3)
+                .opacity(isDragging || isFlashing ? 1 : 0))
         .foregroundColor(isDragging ? .accentColor : Self.textColor(for: backgroundColor))
         .clipped()
         .contentShape(Rectangle())
+        // set() rather than push()/pop(): unbalanced hover events (a drag, a sheet opening) can't
+        // leave the hand cursor stuck.
         .onHover { inside in
             guard draggingColumnID == nil else { return }
-            if inside {
-                NSCursor.openHand.push()
-            } else {
-                NSCursor.pop()
-            }
+            (inside ? NSCursor.openHand : NSCursor.arrow).set()
         }
+        // A click that doesn't become a drag scrolls the page to the top (the Back button, a
+        // child, still gets its own clicks).
         .gesture(
             DragGesture(minimumDistance: 3, coordinateSpace: .global)
                 .onChanged { value in
                     updateColumnDrag(column, translation: value.translation.width, columnWidth: columnWidth)
                 }
                 .onEnded { _ in endColumnDrag(column) }
+                .exclusively(before: TapGesture().onEnded { scrollToTop(column) })
         )
         .contextMenu {
             Button("Back") { navigate(column, .back) }
                 .disabled(!canGoBack)
             Button("Back to \(title)") { navigate(column, .start) }
+            Button("Reload Column") { navigate(column, .start) }
             Divider()
             Button("Move Left") { moveColumn(column, by: -1) }
                 .disabled(!canMoveLeft)
             Button("Move Right") { moveColumn(column, by: 1) }
                 .disabled(!canMoveRight)
+            Divider()
+            Button("Remove Column") { removeColumn(column) }
+                .disabled(appConfig.columns.count <= 1)
+            Button("Edit Columns…") { isShowingColumnsSheet = true }
         }
-        .help("Drag to move this column. Right-click to move it one place over.")
+        .help("Click to scroll to top. Drag to move. Right-click for more.")
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Drag to move this column")
+        .accessibilityValue(isLoading ? "Loading" : "")
+        .accessibilityHint("Click to scroll to top. Drag to move this column.")
+        .accessibilityAction(named: "Scroll to Top") { scrollToTop(column) }
         .accessibilityAction(named: "Back") { navigate(column, .back) }
+        .accessibilityAction(named: "Reload Column") { navigate(column, .start) }
         .accessibilityAction(named: "Move Left") { moveColumn(column, by: -1) }
         .accessibilityAction(named: "Move Right") { moveColumn(column, by: 1) }
+        .accessibilityAction(named: "Remove Column") { removeColumn(column) }
     }
 
     private func navigate(_ column: AppConfig.Column, _ action: ColumnNavigation.Action) {
@@ -522,7 +597,7 @@ struct ContentView: View {
 
         if let url {
             WebView(
-                isLoading: $isLoading, url: url, alertMessage: $alertMessage,
+                url: url, alertMessage: $alertMessage,
                 messageFromWebView: $webViewMessage,
                 scriptExecutionRequest: scriptExecutionRequest,
                 scriptExecutionToken: scriptExecutionToken,
@@ -555,8 +630,31 @@ struct ContentView: View {
                         columnsThatCanGoBack.remove(columnID)
                     }
                 },
+                onLoadingChange: { [columnID = column.id] isLoading in
+                    if isLoading {
+                        loadingColumnIDs.insert(columnID)
+                    } else {
+                        loadingColumnIDs.remove(columnID)
+                    }
+                },
+                onLoadError: { [columnID = column.id] message in
+                    columnLoadErrors[columnID] = message
+                },
                 navigationRequest: columnNavigation[column.id]
-            ).frame(width: width)
+            )
+            // An overlay, not a replacement, so the web view (and its page) stays in place.
+            .overlay {
+                if let message = columnLoadErrors[column.id] {
+                    ColumnLoadErrorView(
+                        message: message,
+                        backgroundColor: backgroundColor,
+                        secondaryTextColor: Self.textColor(for: backgroundColor)
+                    ) {
+                        navigate(column, .start)
+                    }
+                }
+            }
+            .frame(width: width)
         }
     }
 
@@ -609,6 +707,32 @@ struct ContentView: View {
                         .keyboardShortcut(".")
                         .opacity(0)
 
+                        Button("0") {
+                            pageZoom = 1
+                        }
+                        .keyboardShortcut("0")
+                        .opacity(0)
+
+                        ForEach(1...9, id: \.self) { number in
+                            Button("\(number)") {
+                                goToColumn(number)
+                            }
+                            .keyboardShortcut(KeyEquivalent(Character(String(number))))
+                            .opacity(0)
+                        }
+
+                        Button("/") {
+                            if pendingLoginAccountKey == nil { isShowingShortcuts.toggle() }
+                        }
+                        .keyboardShortcut("/")
+                        .opacity(0)
+
+                        Button("e") {
+                            if pendingLoginAccountKey == nil { isShowingColumnsSheet = true }
+                        }
+                        .keyboardShortcut("e")
+                        .opacity(0)
+
                         Button("r") {
                             refreshSwitch.toggle()
                         }
@@ -623,105 +747,100 @@ struct ContentView: View {
                             .opacity(0)
                         }
 
+                        // Same as the gear button: straight to the folder, no confirmation.
                         Button(",") {
-                            isShowConfirmOpenPreference = true
+                            openSettingsFolder()
                         }
                         .keyboardShortcut(",")
                         .opacity(0)
-                        .alert(isPresented: $isShowConfirmOpenPreference) {
-                            Alert(
-                                title: Text("Open the settings folder?"),
-                                message: Text("Edit settings.json, then restart XDeck Multi. To add, remove or move columns, use the Columns button instead."),
-                                primaryButton: .default(
-                                    Text("Open Folder"),
-                                    action: {
-                                        openSettingsFolder()
-                                        isShowConfirmOpenPreference = false
-                                    }),
-                                secondaryButton: .cancel(Text("Cancel"), action: {
-                                    isShowConfirmOpenPreference = false
-                                })
-                            )
-                        }
 
                         if pendingLoginAccountKey == nil {
                             VStack(alignment: .leading, spacing: 0) {
                                 // Its own ScrollView, separate from the bottom toolbar below: the toolbar's
                                 // natural width can be wider than a narrow column configuration, and scrolling
                                 // to see the rest of it shouldn't also scroll the columns out of view.
-                                ScrollView(.horizontal) {
-                                    VStack(alignment: .leading, spacing: 0) {
-                                        HStack(spacing: 0) {
-                                            ForEach(appConfig.columns) { column in
-                                                let showsSideHeader = sideHeaderColumnIDs.contains(column.id)
-                                                let isExpanded = expandedColumnID == column.id
-                                                let isHidden = expandedColumnID != nil && !isExpanded
-                                                let isDragging = draggingColumnID == column.id
-                                                let effectiveWidth: CGFloat = isExpanded
-                                                    ? (showsSideHeader ? geometry.size.width - Self.sideHeaderWidth : geometry.size.width)
-                                                    : dynamicColumnWidth
-                                                let barWidth = isHidden ? 0 : (showsSideHeader ? effectiveWidth + Self.sideHeaderWidth : effectiveWidth)
-                                                VStack(spacing: 0) {
-                                                    columnTitleBar(column: column, columnWidth: dynamicColumnWidth)
-                                                        .frame(width: barWidth)
-                                                    makeColumn(
-                                                        column: column,
-                                                        showsSideHeader: showsSideHeader,
-                                                        profileUrl: profileUrls[column.accountKey],
-                                                        columnWidth: isHidden ? 0 : effectiveWidth
+                                ScrollViewReader { columnsScroller in
+                                    ScrollView(.horizontal) {
+                                        VStack(alignment: .leading, spacing: 0) {
+                                            HStack(spacing: 0) {
+                                                ForEach(appConfig.columns) { column in
+                                                    let showsSideHeader = sideHeaderColumnIDs.contains(column.id)
+                                                    let isExpanded = expandedColumnID == column.id
+                                                    let isHidden = expandedColumnID != nil && !isExpanded
+                                                    let isDragging = draggingColumnID == column.id
+                                                    let effectiveWidth: CGFloat = isExpanded
+                                                        ? (showsSideHeader ? geometry.size.width - Self.sideHeaderWidth : geometry.size.width)
+                                                        : dynamicColumnWidth
+                                                    let barWidth = isHidden ? 0 : (showsSideHeader ? effectiveWidth + Self.sideHeaderWidth : effectiveWidth)
+                                                    VStack(spacing: 0) {
+                                                        columnTitleBar(column: column, columnWidth: dynamicColumnWidth)
+                                                            .frame(width: barWidth)
+                                                        makeColumn(
+                                                            column: column,
+                                                            showsSideHeader: showsSideHeader,
+                                                            profileUrl: profileUrls[column.accountKey],
+                                                            columnWidth: isHidden ? 0 : effectiveWidth
+                                                        )
+                                                    }
+                                                    // The lifted column: an accent outline and a shadow on an
+                                                    // opaque backing, since the web view itself can't cast one.
+                                                    .overlay {
+                                                        if isDragging {
+                                                            Rectangle().strokeBorder(Color.accentColor, lineWidth: 2)
+                                                        }
+                                                    }
+                                                    .background(
+                                                        Rectangle()
+                                                            .fill(backgroundColor)
+                                                            .shadow(
+                                                                color: .black.opacity(isDragging ? 0.35 : 0),
+                                                                radius: 18, x: 0, y: 8)
                                                     )
-                                                }
-                                                // The lifted column: an accent outline and a shadow on an
-                                                // opaque backing, since the web view itself can't cast one.
-                                                .overlay {
-                                                    if isDragging {
-                                                        Rectangle().strokeBorder(Color.accentColor, lineWidth: 2)
+                                                    .offset(x: isDragging ? dragOffset : 0)
+                                                    // The slot it will drop into stays marked under it.
+                                                    .background {
+                                                        if isDragging {
+                                                            RoundedRectangle(cornerRadius: 10)
+                                                                .fill(Color.accentColor.opacity(0.08))
+                                                                .overlay(
+                                                                    RoundedRectangle(cornerRadius: 10)
+                                                                        .strokeBorder(
+                                                                            Color.accentColor.opacity(0.55),
+                                                                            style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                                                                )
+                                                                .padding(8)
+                                                        }
                                                     }
-                                                }
-                                                .background(
-                                                    Rectangle()
-                                                        .fill(backgroundColor)
-                                                        .shadow(
-                                                            color: .black.opacity(isDragging ? 0.35 : 0),
-                                                            radius: 18, x: 0, y: 8)
-                                                )
-                                                .offset(x: isDragging ? dragOffset : 0)
-                                                // The slot it will drop into stays marked under it.
-                                                .background {
-                                                    if isDragging {
-                                                        RoundedRectangle(cornerRadius: 10)
-                                                            .fill(Color.accentColor.opacity(0.08))
-                                                            .overlay(
-                                                                RoundedRectangle(cornerRadius: 10)
-                                                                    .strokeBorder(
-                                                                        Color.accentColor.opacity(0.55),
-                                                                        style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                                                            )
-                                                            .padding(8)
+                                                    .zIndex(isDragging ? 1 : 0)
+                                                    // It follows the cursor exactly; only the columns around it animate.
+                                                    .transaction { transaction in
+                                                        if isDragging { transaction.animation = nil }
                                                     }
+                                                    .opacity(isHidden ? 0 : 1)
+                                                    // Identity is the column alone: moving it or changing its role
+                                                    // (side navigation) never rebuilds and reloads its page.
+                                                    .id(column.id)
                                                 }
-                                                .zIndex(isDragging ? 1 : 0)
-                                                // It follows the cursor exactly; only the columns around it animate.
-                                                .transaction { transaction in
-                                                    if isDragging { transaction.animation = nil }
-                                                }
-                                                .opacity(isHidden ? 0 : 1)
-                                                // Identity is the column alone: moving it or changing its role
-                                                // (side navigation) never rebuilds and reloads its page.
-                                                .id(column.id)
                                             }
                                         }
-                                    }
-                                    // Measured here so the window fits the columns themselves.
-                                    .background {
-                                        if isWindowFittingEnabled {
-                                            GeometryReader { contentGeometry in
-                                                Color.clear.preference(
-                                                    key: ContentWidthPreferenceKey.self, value: contentGeometry.size.width)
+                                        // Measured here so the window fits the columns themselves.
+                                        .background {
+                                            if isWindowFittingEnabled {
+                                                GeometryReader { contentGeometry in
+                                                    Color.clear.preference(
+                                                        key: ContentWidthPreferenceKey.self, value: contentGeometry.size.width)
+                                                }
                                             }
                                         }
+                                        .frame(minWidth: geometry.size.width, alignment: .leading)
                                     }
-                                    .frame(minWidth: geometry.size.width, alignment: .leading)
+                                    .onChange(of: columnScrollRequest) { _ in
+                                        guard let id = scrollRequestColumnID else { return }
+                                        // No anchor: only as far as it takes to show the whole column.
+                                        withAnimation(reorderAnimation) {
+                                            columnsScroller.scrollTo(id)
+                                        }
+                                    }
                                 }
                                 .alert(isPresented: $isShowingAlert) {
                                     Alert(title: Text(alertMessage ?? ""))
@@ -729,7 +848,6 @@ struct ContentView: View {
 
                                 ScrollView(.horizontal, showsIndicators: false) {
                                     HStack(spacing: 14) {
-                                        downloadNoticeView
                                         Button {
                                             isShowingColumnsSheet = true
                                         } label: {
@@ -786,7 +904,7 @@ struct ContentView: View {
                                                     .contentShape(Rectangle())
                                             }
                                             .buttonStyle(.plain)
-                                            .help("Reset Zoom (⌘.)")
+                                            .help("Reset Zoom (⌘0)")
                                             .accessibilityLabel("Zoom \(Int((pageZoom * 100).rounded())) percent. Reset zoom")
                                             ToolbarIconButton(systemImage: "plus", help: "Zoom In (⌘+)") {
                                                 zoom(by: Self.zoomStep)
@@ -803,8 +921,17 @@ struct ContentView: View {
                                                 fitWindowRequestToken += 1
                                             }
                                         }
-                                        ToolbarIconButton(systemImage: "gearshape", help: "Open Settings Folder (⌘,)") {
+                                        ToolbarIconButton(
+                                            systemImage: "gearshape",
+                                            help: "Open Settings Folder (⌘,) — edit settings.json, then restart"
+                                        ) {
                                             openSettingsFolder()
+                                        }
+                                        ToolbarIconButton(systemImage: "questionmark.circle", help: "Keyboard Shortcuts (⌘/)") {
+                                            isShowingShortcuts.toggle()
+                                        }
+                                        .popover(isPresented: $isShowingShortcuts, arrowEdge: .top) {
+                                            KeyboardShortcutsView(showsFitWindow: isWindowFittingEnabled)
                                         }
 
                                         toolbarDivider
@@ -821,14 +948,15 @@ struct ContentView: View {
                                             .help("XDeck Multi on GitHub")
                                             .accessibilityLabel("XDeck Multi on GitHub")
                                             .onHover { inside in
-                                                if inside {
-                                                    NSCursor.pointingHand.push()
-                                                } else {
-                                                    NSCursor.pop()
-                                                }
+                                                (inside ? NSCursor.pointingHand : NSCursor.arrow).set()
                                             }
                                             UpdateButton()
                                         }
+
+                                        // Last, at the trailing edge, so the controls never shift
+                                        // when a download starts or ends.
+                                        Spacer(minLength: 0)
+                                        downloadNoticeView
                                     }
                                     .font(.system(size: 13))
                                     .foregroundColor(Self.textColor(for: backgroundColor))
@@ -1036,6 +1164,117 @@ enum VideoDownloader {
         }
         try FileManager.default.moveItem(at: temporaryFile, to: destination)
         return destination
+    }
+}
+
+/// Every keyboard shortcut of the deck, from the toolbar's "?" button or ⌘/.
+private struct KeyboardShortcutsView: View {
+    /// ⌘F only does something when settings.json sets a fixed columnWidth.
+    let showsFitWindow: Bool
+
+    private var shortcuts: [(action: String, keys: String)] {
+        [
+            ("Go to column 1–9", "⌘1 … ⌘9"),
+            ("Zoom in / out", "⌘+ / ⌘−"),
+            ("Reset zoom", "⌘0"),
+            ("Refresh all columns", "⌘R"),
+            showsFitWindow ? ("Fit window to columns", "⌘F") : nil,
+            ("Edit columns", "⌘E"),
+            ("Open settings folder", "⌘,"),
+            ("Keyboard shortcuts", "⌘/"),
+        ].compactMap { $0 }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Keyboard Shortcuts")
+                .font(.headline)
+            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 6) {
+                ForEach(shortcuts, id: \.action) { shortcut in
+                    GridRow {
+                        Text(shortcut.action)
+                        Text(shortcut.keys)
+                            .monospacedDigit()
+                            .foregroundColor(.secondary)
+                            .gridColumnAlignment(.trailing)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Click a column's title bar to scroll it to the top.")
+                Text("Drag a title bar to move the column; right-click it for more.")
+            }
+            .font(.caption)
+            .foregroundColor(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.system(size: 13))
+        .padding(16)
+        .frame(width: 340)
+    }
+}
+
+/// A thin indeterminate bar along a column's title bar while its page loads. Still, at half
+/// opacity, when the user asked macOS to reduce motion.
+private struct ColumnLoadingBar: View {
+    private static let height: CGFloat = 2
+    private static let period: TimeInterval = 1.2
+
+    var body: some View {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            Rectangle()
+                .fill(Color.accentColor)
+                .opacity(0.5)
+                .frame(height: Self.height)
+                .accessibilityHidden(true)
+        } else {
+            TimelineView(.animation) { timeline in
+                let phase = timeline.date.timeIntervalSinceReferenceDate
+                    .truncatingRemainder(dividingBy: Self.period) / Self.period
+                GeometryReader { geometry in
+                    let segment = geometry.size.width * 0.3
+                    Rectangle()
+                        .fill(Color.accentColor)
+                        .frame(width: segment)
+                        .offset(x: (geometry.size.width + segment) * phase - segment)
+                }
+            }
+            .frame(height: Self.height)
+            .clipped()
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Covers a column whose page failed to load, with the reason and a way to try again.
+private struct ColumnLoadErrorView: View {
+    let message: String
+    let backgroundColor: Color
+    let secondaryTextColor: Color
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 28))
+                .foregroundColor(.orange)
+            Text("Couldn't load this column")
+                .font(.headline)
+            Text(message)
+                .font(.system(size: 12))
+                .foregroundColor(secondaryTextColor)
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+            Button("Try Again", action: retry)
+                .padding(.top, 4)
+        }
+        .padding(20)
+        .frame(maxWidth: 280)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(backgroundColor)
+        .accessibilityElement(children: .contain)
     }
 }
 

@@ -45,6 +45,8 @@ declare namespace XDeckIpc {
         columns: ColumnInfo[];
         /** The Columns window, while it is open. */
         dialog: ColumnsDialog | null;
+        /** The Keyboard Shortcuts sheet is open. */
+        isShortcutsOpen: boolean;
         /** The last video download. */
         notice: Notice | null;
         version: VersionInfo;
@@ -72,6 +74,10 @@ declare namespace XDeckIpc {
     width: number;
     /** The column moved on from the page it opened with (a search, a post, a profile…). */
     canGoBack: boolean;
+    /** The main frame is loading (first load, refresh, Back to…, Try Again). */
+    isLoading: boolean;
+    /** Why the page couldn't load; the column shows an error card instead of the page. */
+    loadError: string | null;
   }
 
   interface ColumnsDialogRow {
@@ -111,9 +117,13 @@ declare namespace XDeckIpc {
     | { type: 'fit-window' }
     | { type: 'column-menu'; id: number }
     | { type: 'column-back'; id: number }
+    | { type: 'column-retry'; id: number }
+    | { type: 'column-scroll-top'; id: number }
     | { type: 'move-column'; id: number; delta: -1 | 1 }
     | { type: 'reorder-columns'; order: number[] }
     | { type: 'columns-open' }
+    | { type: 'shortcuts-open' }
+    | { type: 'shortcuts-close' }
     | { type: 'columns-cancel' }
     | { type: 'columns-save' }
     | {
@@ -146,6 +156,8 @@ declare namespace XDeckIpc {
 interface XDeckHostApi {
   onState(callback: (state: XDeckIpc.HostState) => void): void;
   onScrollBy(callback: (deltaX: number) => void): void;
+  /** Ctrl+1…9: scroll the column into view and flash its title bar. */
+  onFocusColumn(callback: (id: number) => void): void;
   send(action: XDeckIpc.HostAction): void;
   reportLayout(layout: XDeckIpc.HostLayout): void;
   /** null when the drag is over. */

@@ -78,12 +78,17 @@ En Windows y Linux, usá Ctrl en lugar de ⌘.
 
 | Atajo | Acción |
 |---|---|
+| ⌘ 1 … ⌘ 9 | Ir a la columna 1–9 |
 | ⌘ + / ⌘ − | Acercar / alejar |
-| ⌘ . | Zoom normal |
-| ⌘ R | Recargar todas las columnas |
+| ⌘ 0 o ⌘ . | Zoom normal |
+| ⌘ R | Recargar todas las columnas (también F5 en Windows y Linux) |
 | ⌘ F | Ajustar la ventana a las columnas |
+| ⌘ E | Editar columnas |
 | ⌘ , | Abrir la carpeta de configuración |
+| ⌘ / | Ver los atajos de teclado |
 | Alt ← / Alt → | Mover a la izquierda o a la derecha la columna cuya barra de título tiene el foco (Windows y Linux) |
+
+Un clic en la barra de título de una columna la sube hasta arriba. Con clic derecho tenés Back, Reload Column, Move Left/Right, Remove Column y Edit Columns….
 
 ### Configuración
 

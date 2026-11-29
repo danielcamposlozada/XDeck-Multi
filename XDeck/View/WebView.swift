@@ -5,7 +5,9 @@ import AppKit
 struct WebView: NSViewRepresentable {
     typealias NSViewType = WKWebView
 
-    @Binding var isLoading: Bool
+    /// Whether the page is loading, for a single web view (the login screen). Columns use
+    /// `onLoadingChange` instead, so each one has its own state.
+    var isLoading: Binding<Bool>? = nil
     @Binding var url: URL
     @Binding var alertMessage: String?
     @Binding var messageFromWebView: String?
@@ -26,6 +28,10 @@ struct WebView: NSViewRepresentable {
     var downloadStatesToken: Int = 0
     /// Reports whether the page can go back, each time that changes.
     var onCanGoBackChange: ((Bool) -> Void)? = nil
+    /// Reports whether the main frame is loading (𝕏's in-page navigations don't count).
+    var onLoadingChange: ((Bool) -> Void)? = nil
+    /// Reports why the main frame failed to load, or nil once a load succeeds.
+    var onLoadError: ((String?) -> Void)? = nil
     /// Goes back a page, or reopens the column's own page, whenever its token changes.
     var navigationRequest: ColumnNavigation? = nil
 
@@ -40,6 +46,12 @@ struct WebView: NSViewRepresentable {
         // 𝕏 changes pages without loading new ones, but the address changes each time.
         context.coordinator.urlObservation = webView.observe(\.url) { [weak coordinator = context.coordinator] webView, _ in
             coordinator?.reportCanGoBack(webView)
+        }
+        // isLoading follows the main frame only, through redirects and cancellations, which the
+        // delegate callbacks alone make hard to track.
+        context.coordinator.loadingObservation = webView.observe(\.isLoading, options: [.initial, .new]) {
+            [weak coordinator = context.coordinator] webView, _ in
+            coordinator?.reportLoading(webView.isLoading)
         }
         context.coordinator.load(url, in: webView)
         return webView
@@ -78,6 +90,11 @@ struct WebView: NSViewRepresentable {
                 if context.coordinator.canGoBack(webView) { webView.goBack() }
             case .start:
                 context.coordinator.load(url, in: webView)
+            case .focus:
+                webView.window?.makeFirstResponder(webView)
+            case .scrollToTop(let smooth):
+                webView.evaluateJavaScript(
+                    "window.scrollTo({ top: 0, behavior: '\(smooth ? "smooth" : "auto")' });")
             }
         }
         if webView.pageZoom != pageZoom {
@@ -98,9 +115,10 @@ struct WebView: NSViewRepresentable {
     }
 }
 
-/// A column's Back button or its "Back to …" menu item, pressed.
+/// Something done to a column's page from outside it: its Back button, "Back to …" or Reload
+/// Column (`start`), ⌘1…⌘9 (`focus`), or a click on its title bar (`scrollToTop`).
 struct ColumnNavigation: Equatable {
-    enum Action { case back, start }
+    enum Action: Equatable { case back, start, focus, scrollToTop(smooth: Bool) }
     let action: Action
     let token: Int
 }
@@ -114,11 +132,14 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
     var lastDownloadStatesToken: Int = 0
     var lastNavigationToken: Int
     var urlObservation: NSKeyValueObservation?
+    var loadingObservation: NSKeyValueObservation?
     /// How many pages were behind the column's own page when the app last opened it (a refresh
     /// adds one). Back only goes through the pages the column was taken to after that.
     private var startBackCount = 0
     private var startNavigation: WKNavigation?
     private var lastReportedCanGoBack: Bool?
+    private var lastReportedLoading: Bool?
+    private var lastReportedError: String??
 
     init(owner: WebView) {
         self.owner = owner
@@ -147,19 +168,54 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
         DispatchQueue.main.async { report(canGoBack) }
     }
 
+    func reportLoading(_ isLoading: Bool) {
+        guard isLoading != lastReportedLoading else { return }
+        lastReportedLoading = isLoading
+        // Async: KVO can fire while SwiftUI is updating the view (a refresh starts a load there).
+        DispatchQueue.main.async { [owner] in
+            if let binding = owner.isLoading, binding.wrappedValue != isLoading {
+                binding.wrappedValue = isLoading
+            }
+            owner.onLoadingChange?(isLoading)
+        }
+    }
+
+    private func reportError(_ message: String?) {
+        guard let report = owner.onLoadError, lastReportedError != .some(message) else { return }
+        lastReportedError = .some(message)
+        DispatchQueue.main.async { report(message) }
+    }
+
+    /// Whether a failed navigation really failed. A cancelled one (a new load replaced it, or a
+    /// policy decision stopped it) isn't an error worth showing.
+    static func isLoadFailure(_ error: Error) -> Bool {
+        let error = error as NSError
+        if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return false }
+        // WebKitErrorFrameLoadInterruptedByPolicyChange
+        if error.domain == "WebKitErrorDomain" && error.code == 102 { return false }
+        return true
+    }
+
     // MARK: WKNavigationDelegate
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if navigation == startNavigation {
             startBackCount = webView.backForwardList.backList.count
         }
         reportCanGoBack(webView)
-    }
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        if !owner.isLoading { owner.isLoading = true }
+        // The new page is on screen, so an earlier failure no longer applies.
+        reportError(nil)
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if owner.isLoading { owner.isLoading = false }
         reportCanGoBack(webView)
+        reportError(nil)
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard Self.isLoadFailure(error) else { return }
+        reportError(error.localizedDescription)
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard Self.isLoadFailure(error) else { return }
+        reportError(error.localizedDescription)
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if case .linkActivated = navigationAction.navigationType, let url = navigationAction.request.url {

@@ -1,8 +1,11 @@
 import SwiftUI
 
+/// The light/dark switch, drawn by hand but a real button underneath: it takes keyboard focus and
+/// Space toggles it.
 struct AppearanceToggle<Content: View>: View {
     @Binding var isOn: Bool
     var label: Content
+    @Environment(\.isEnabled) private var isEnabled
 
     init(isOn: Binding<Bool>, @ViewBuilder label: () -> Content) {
         self._isOn = isOn
@@ -10,68 +13,45 @@ struct AppearanceToggle<Content: View>: View {
     }
 
     var body: some View {
-        Toggle(isOn: $isOn) {
-            label
-        }
-        .toggleStyle(AppearanceToggleStyle())
-    }
-}
-
-struct AppearanceToggleStyle: ToggleStyle {
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        HStack {
-            configuration.label
-            RoundedRectangle(cornerRadius: 25.0)
-                .frame(width: 60, height: 30, alignment: .center)
-                .overlay(
-                    HStack(spacing: 0) {
-                        if configuration.isOn {
-                            MoonIcon()
-                                .foregroundColor(.white)
-                                .frame(width: 27, height: 27)
-                        }
-                        Circle()
-                            .frame(width: 20, height: 20)
-                            .foregroundColor(.white)
-                            .padding(3)
-                            .offset(x: configuration.isOn ? 2 : -5, y: 0)
-                            .animation(.linear(duration: 0.15), value: configuration.isOn)
-                        if !configuration.isOn {
-                            SunIcon()
-                                .foregroundColor(.white)
+        Button {
+            isOn.toggle()
+        } label: {
+            HStack {
+                label
+                RoundedRectangle(cornerRadius: 25.0)
+                    .frame(width: 60, height: 30, alignment: .center)
+                    .overlay(
+                        HStack(spacing: 0) {
+                            if isOn {
+                                MoonIcon()
+                                    .foregroundColor(.white)
+                                    .frame(width: 27, height: 27)
+                            }
+                            Circle()
                                 .frame(width: 20, height: 20)
+                                .foregroundColor(.white)
+                                .padding(3)
+                                .offset(x: isOn ? 2 : -5, y: 0)
+                                .animation(.linear(duration: 0.15), value: isOn)
+                            if !isOn {
+                                SunIcon()
+                                    .foregroundColor(.white)
+                                    .frame(width: 20, height: 20)
+                            }
                         }
-                    }
-                )
-                .foregroundColor(
-                    configuration.isOn ? Color(hex: "#606D7C") : Color(hex: "#BCC9D2")
-                )
-                .opacity(isEnabled ? 1 : 0.5)
-
-        }
-        .contentShape(Rectangle())
-        .onHover { inside in
-            if inside {
-                NSCursor.pointingHand.push()
-            } else {
-                NSCursor.pop()
+                    )
+                    .foregroundColor(isOn ? Color(hex: "#606D7C") : Color.switchOffTrack)
+                    .opacity(isEnabled ? 1 : 0.5)
             }
+            .contentShape(Rectangle())
         }
-        .onTapGesture {
-            guard isEnabled else { return }
-            configuration.isOn.toggle()
+        .buttonStyle(.plain)
+        // set() rather than push()/pop(): an exit that never arrives can't leave the cursor stuck.
+        .onHover { inside in
+            (inside && isEnabled ? NSCursor.pointingHand : NSCursor.arrow).set()
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(configuration.isOn ? "On" : "Off")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction {
-            guard isEnabled else { return }
-            configuration.isOn.toggle()
-        }
+        .accessibilityValue(isOn ? "On" : "Off")
     }
-
 }
 
 struct AppearanceToggle_Previews: PreviewProvider {
