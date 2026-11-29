@@ -9,6 +9,8 @@ import {
   app,
   dialog,
   ipcMain,
+  nativeImage,
+  nativeTheme,
   net,
   screen,
   session,
@@ -37,13 +39,16 @@ import {
   normalizeCustomUrl,
   partitionFor,
   profileUrlFor,
+  refreshDescription,
   searchColumn,
   searchQuery,
   sideHeaderColumnIndices,
+  withColumnRefresh,
   withColumnWidth,
   withColumns,
   type AppConfig,
   type Column,
+  type RefreshInterval,
 } from './config';
 import { combinedFraction, parseVideoRequest, progressText, uniqueVideoPath } from './download';
 import {
@@ -67,6 +72,7 @@ import {
   isWindowVisible,
   normalizeThemeColor,
   restoredColumnIndex,
+  type Appearance,
   type Prefs,
 } from './prefs';
 import {
@@ -77,6 +83,7 @@ import {
   nightModeScript,
   type ScriptLibrary,
 } from './scripts';
+import { badgeText, parseUnreadCount, unreadPillIndices, unreadText, type UnreadCount } from './unread';
 import {
   LATEST_RELEASE_URL,
   REPOSITORY_URL,
@@ -87,14 +94,33 @@ import {
 } from './version';
 
 const LOGIN_URL = 'https://x.com/login';
+/** The Auto Refresh submenu of the title bar's menu. */
+const REFRESH_MENU: readonly { label: string; minutes: RefreshInterval | null }[] = [
+  { label: 'Off', minutes: null },
+  { label: 'Every Minute', minutes: 1 },
+  { label: 'Every 5 Minutes', minutes: 5 },
+  { label: 'Every 15 Minutes', minutes: 15 },
+];
 /** How long Undo stays after Remove Column. */
 const UNDO_REMOVE_MS = 8000;
 /** Covers the reload plus the theme-color debounce; a fallback if the page never confirms. */
 const DARK_MODE_UPDATE_TIMEOUT_MS = 5000;
+/** Match System waits this long after the system's appearance changes, in case it changes back. */
+const SYSTEM_APPEARANCE_DELAY_MS = 2000;
 /** Moving or resizing the window saves where it is once it stays put this long. */
 const SAVE_WINDOW_DELAY_MS = 500;
 /** How often a running app looks at whether a day has passed since the last update check. */
 const UPDATE_CHECK_POLL_MS = 60 * 60 * 1000;
+/** Auto Refresh: a column that can't refresh when it's due tries again this much later. */
+const AUTO_REFRESH_RETRY_MS = 30_000;
+/** How long Auto Refresh waits for a page to say whether it's in use. */
+const AUTO_REFRESH_CHECK_TIMEOUT_MS = 5000;
+/**
+ * Auto Refresh asks the page whether it's at the top and not being written in. The macOS edition
+ * uses the same.
+ */
+const AUTO_REFRESH_CHECK =
+  "(() => { const element = document.activeElement; const isEditing = element !== null && (element.matches('input, textarea, [contenteditable]') || element.isContentEditable); return window.scrollY < 5 && !isEditing; })()";
 
 export interface DeckOptions {
   /** settings.json, or the reason it couldn't be loaded. */
@@ -225,6 +251,12 @@ export class Deck {
   /** The last column removed with Remove Column, while its Undo toast shows. */
   private removedColumn: RemovedColumn | null = null;
   private undoSerial = 0;
+  /** Each account's latest unread count (from any of its columns' page titles), by account key. */
+  private readonly unreadCounts = new Map<string, UnreadCount>();
+  /** What the dock or taskbar badge shows now ("" for none). */
+  private badge = '';
+  /** The Auto Refresh timer of each column that has it on, by column id, and the interval it's for. */
+  private readonly refreshTimers = new Map<number, { minutes: RefreshInterval; timer: NodeJS.Timeout }>();
   /** Video downloads of this session, newest last. */
   private downloads: VideoDownload[] = [];
   /** The last finished download stays in the toolbar for a while. */
@@ -234,6 +266,9 @@ export class Deck {
   private background: string;
   private isDarkModeUpdating = false;
   private darkModeTimer: NodeJS.Timeout | null = null;
+  /** Match System: the system's dark mode as last applied (null: not yet), and the debounce timer. */
+  private appliedSystemDark: boolean | null = null;
+  private systemAppearanceTimer: NodeJS.Timeout | null = null;
   private latestVersion: string | null = null;
   private lastUpdateCheckAt: number | null = null;
   private isCheckingForUpdate = false;
@@ -316,6 +351,7 @@ export class Deck {
     }
 
     this.registerIpc();
+    nativeTheme.on('updated', this.onNativeThemeUpdated);
     this.host.webContents.once('did-finish-load', () => {
       this.window.show();
       if (restored?.isMaximized === true) this.window.maximize();
@@ -448,6 +484,8 @@ export class Deck {
     }
     this.mode = 'deck';
     this.hostLayout = null;
+    this.updateRefreshTimers();
+    this.followSystemAppearance();
     this.sendState();
   }
 
@@ -462,6 +500,7 @@ export class Deck {
     this.watchHistory(entry, view);
     this.watchLoading(entry, view);
     this.watchProcess(entry, view);
+    this.watchTitle(entry, view);
     view.webContents.on('focus', () => {
       if (entry.view === view) this.setActiveColumn(entry.id);
     });
@@ -482,6 +521,7 @@ export class Deck {
     const url = columnUrl(column, this.profileUrls.get(key));
     if (url !== null) this.openColumnView(entry, key, url);
     this.saveColumns();
+    this.updateRefreshTimers();
     this.sendState();
     this.layoutViews();
     this.focusColumn(at);
@@ -560,6 +600,63 @@ export class Deck {
     view.webContents.on('responsive', () => {
       if (entry.view === view && entry.failure === 'unresponsive') this.setColumnFailure(entry, null);
     });
+  }
+
+  /**
+   * 𝕏 puts the account's unread count at the start of the page title. The count belongs to the
+   * account, so the latest one from any of its columns wins; a title without one means 0, but only
+   * once the page has loaded (registered after watchLoading, so isLoading is up to date).
+   */
+  private watchTitle(entry: ColumnEntry, view: WebContentsView): void {
+    const update = (): void => {
+      if (entry.view !== view || !isXColumn(entry.column) || view.webContents.isDestroyed()) return;
+      const unread = parseUnreadCount(view.webContents.getTitle());
+      if (unread === null && (entry.isLoading || this.columnError(entry) !== null)) return;
+      this.setUnreadCount(accountKey(entry.column), unread ?? { count: 0, plus: false });
+    };
+    view.webContents.on('page-title-updated', update);
+    view.webContents.on('did-stop-loading', update);
+  }
+
+  private setUnreadCount(key: string, unread: UnreadCount): void {
+    const previous = this.unreadCounts.get(key);
+    if (previous?.count === unread.count && previous.plus === unread.plus) return;
+    this.unreadCounts.set(key, unread);
+    if (this.mode === 'deck') this.sendState();
+    else this.updateBadge();
+  }
+
+  /** The unread counts of the accounts the columns use now. */
+  private deckUnreadCounts(): Map<string, UnreadCount> {
+    const counts = new Map<string, UnreadCount>();
+    for (const { column } of this.entries) {
+      const key = accountKey(column);
+      const unread = this.unreadCounts.get(key);
+      if (isXColumn(column) && unread !== undefined) counts.set(key, unread);
+    }
+    return counts;
+  }
+
+  /**
+   * The dock (macOS, for development) or the taskbar shows the sum over the accounts: a number on
+   * Linux (launchers that support it), an overlay icon the host page draws on Windows.
+   */
+  private updateBadge(): void {
+    const text = this.options.prefs.showUnreadCounts ? badgeText(this.deckUnreadCounts().values()) : '';
+    if (text === this.badge) return;
+    this.badge = text;
+    if (process.platform === 'darwin') app.dock?.setBadge(text);
+    else if (process.platform === 'win32') {
+      if (text === '') this.window.setOverlayIcon(null, '');
+    } else app.setBadgeCount(Number.parseInt(text, 10) || 0);
+  }
+
+  /** The overlay icon the host page drew for the badge (Windows). */
+  private setBadgeImage(text: unknown, dataUrl: unknown): void {
+    if (process.platform !== 'win32' || text !== this.badge || text === '' || typeof dataUrl !== 'string') return;
+    if (!dataUrl.startsWith('data:image/png;base64,')) return;
+    const image = nativeImage.createFromDataURL(dataUrl);
+    if (!image.isEmpty()) this.window.setOverlayIcon(image, `${text} unread`);
   }
 
   private setColumnFailure(entry: ColumnEntry, failure: ColumnEntry['failure']): void {
@@ -970,6 +1067,7 @@ export class Deck {
   private sendState(): void {
     this.host.webContents.send('xdeck:host-state', this.hostState());
     this.rememberActiveColumn();
+    this.updateBadge();
   }
 
   /** The active column's place is saved whenever it changes, for the next launch. */
@@ -1051,12 +1149,14 @@ export class Deck {
         const layout = this.computeColumnsLayout(areaWidth);
         const savedInput = this.columnsLayoutInput(areaWidth, false);
         const colors = accountColors(this.entries.map((entry) => entry.column));
+        const pills = prefs.showUnreadCounts ? unreadPillIndices(this.entries.map((entry) => entry.column)) : new Map();
         const renaming = this.renamingColumnId === null ? undefined : this.entryById(this.renamingColumnId);
         return {
           mode: 'deck',
           background,
           isDarkMode: prefs.isDarkMode,
           isDarkModeUpdating: this.isDarkModeUpdating,
+          appearance: prefs.appearance,
           hideAds: prefs.hideAds,
           contentWidth: layout.contentWidth,
           gutter: hasDividers(layout) ? COLUMN_GUTTER : 0,
@@ -1082,6 +1182,11 @@ export class Deck {
             needsSignIn: this.needsSignIn(entry),
             isSignedOut: this.isSignedOut(entry),
             accountColor: colors.get(accountKey(entry.column)) ?? null,
+            autoRefresh: entry.column.refresh === undefined ? null : refreshDescription(entry.column.refresh),
+            unread:
+              pills.get(accountKey(entry.column)) === index
+                ? unreadText(this.unreadCounts.get(accountKey(entry.column)))
+                : null,
           })),
           dialog: this.columnsDialogState(),
           rename: renaming === undefined ? null : { id: renaming.id, title: columnTitle(renaming.column) },
@@ -1092,6 +1197,7 @@ export class Deck {
               : { title: columnTitle(this.removedColumn.column), serial: this.removedColumn.serial },
           isShortcutsOpen: this.isShortcutsOpen,
           notice: this.downloadNotice(),
+          badge: this.badge,
           version: {
             current: app.getVersion(),
             isDev: !app.isPackaged,
@@ -1152,6 +1258,9 @@ export class Deck {
       }
       case 'toggle-dark-mode':
         this.toggleDarkMode();
+        break;
+      case 'appearance-menu':
+        this.showAppearanceMenu();
         break;
       case 'toggle-hide-ads':
         this.toggleHideAds();
@@ -1269,6 +1378,9 @@ export class Deck {
         this.finishedDownload = null;
         this.sendState();
         break;
+      case 'badge-image':
+        this.setBadgeImage(action.text, action.dataUrl);
+        break;
       case 'open-link': {
         const version = app.getVersion();
         const urls = {
@@ -1359,6 +1471,17 @@ export class Deck {
           },
         ],
       },
+      {
+        label: 'Auto Refresh',
+        submenu: REFRESH_MENU.map(({ label, minutes }) => ({
+          label,
+          type: 'radio' as const,
+          checked: (entry?.column.refresh ?? null) === minutes,
+          click: () => {
+            this.setColumnRefresh(id, minutes);
+          },
+        })),
+      },
       { type: 'separator' },
       {
         label: 'Move Left',
@@ -1386,6 +1509,15 @@ export class Deck {
         label: 'Edit Columns…',
         click: () => {
           this.openColumnsDialog();
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Show Unread Counts',
+        type: 'checkbox',
+        checked: this.options.prefs.showUnreadCounts,
+        click: () => {
+          this.toggleUnreadCounts();
         },
       },
     ]).popup();
@@ -1421,6 +1553,7 @@ export class Deck {
     if (this.expandedColumnId === id) this.expandedColumnId = null;
     this.updateCompactRoles();
     this.saveColumns();
+    this.updateRefreshTimers();
     this.showUndo(entry.column, index);
     this.sendState();
     this.layoutViews();
@@ -1646,6 +1779,93 @@ export class Deck {
     this.layoutViews();
   }
 
+  // MARK: Auto Refresh
+
+  /** Auto Refresh in the title bar's menu: saves `refresh` (null is off). No page reloads. */
+  private setColumnRefresh(id: number, minutes: RefreshInterval | null): void {
+    const entry = this.entryById(id);
+    if (this.mode !== 'deck' || entry === undefined) return;
+    const column = withColumnRefresh(entry.column, minutes);
+    if (column.refresh === entry.column.refresh) return;
+    entry.column = column;
+    this.saveColumns();
+    this.updateRefreshTimers();
+    this.sendState();
+  }
+
+  /** Starts, restarts or stops each column's timer to match its Auto Refresh setting. */
+  private updateRefreshTimers(): void {
+    for (const [id, item] of this.refreshTimers) {
+      if (this.entryById(id)?.column.refresh === item.minutes) continue;
+      clearTimeout(item.timer);
+      this.refreshTimers.delete(id);
+    }
+    for (const entry of this.entries) {
+      const minutes = entry.column.refresh;
+      if (minutes !== undefined && !this.refreshTimers.has(entry.id)) {
+        this.scheduleRefresh(entry.id, minutes, minutes * 60_000);
+      }
+    }
+  }
+
+  private scheduleRefresh(id: number, minutes: RefreshInterval, delay: number): void {
+    const item = {
+      minutes,
+      timer: setTimeout(() => {
+        void this.autoRefresh(id, item);
+      }, delay),
+    };
+    this.refreshTimers.set(id, item);
+  }
+
+  /** A column's Auto Refresh is due: Reload Column if it isn't in use, else try again in 30 s. */
+  private async autoRefresh(id: number, item: { minutes: RefreshInterval; timer: NodeJS.Timeout }): Promise<void> {
+    const entry = this.entryById(id);
+    if (entry === undefined || this.refreshTimers.get(id) !== item) return;
+    const canRefresh = await this.canAutoRefresh(entry);
+    // The setting may have changed, or the column gone, meanwhile.
+    if (this.refreshTimers.get(id) !== item || this.entryById(id) !== entry) return;
+    if (canRefresh) this.reloadColumn(entry);
+    this.scheduleRefresh(id, item.minutes, canRefresh ? item.minutes * 60_000 : AUTO_REFRESH_RETRY_MS);
+  }
+
+  /**
+   * Only a column nobody is using refreshes: the window shows, it isn't the active column, its page
+   * has loaded and is its own start page, no photo or video is open, and the page is at the top
+   * with nothing being written.
+   */
+  private async canAutoRefresh(entry: ColumnEntry): Promise<boolean> {
+    const view = entry.view;
+    if (
+      this.mode !== 'deck' ||
+      view === null ||
+      !this.window.isVisible() ||
+      this.window.isMinimized() ||
+      entry.id === this.activeColumnId ||
+      entry.isLoading ||
+      entry.isReplacingProcess ||
+      this.columnError(entry) !== null ||
+      view.webContents.navigationHistory.canGoBack() ||
+      this.expandedColumnId === entry.id
+    ) {
+      return false;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => {
+        resolve(false);
+      }, AUTO_REFRESH_CHECK_TIMEOUT_MS);
+    });
+    try {
+      const answer: unknown = await Promise.race([view.webContents.executeJavaScript(AUTO_REFRESH_CHECK), timeout]);
+      return answer === true;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   // MARK: Renaming a column
 
   private openRename(id: number): void {
@@ -1770,6 +1990,7 @@ export class Deck {
     // The Columns window has its own Cancel; what it saved can't be undone from the toast.
     this.clearUndo();
     this.saveColumns();
+    this.updateRefreshTimers();
     // A new account signs in first; the other columns are kept meanwhile.
     this.advance();
   }
@@ -1949,7 +2170,10 @@ export class Deck {
         if (color === null) return;
         const changed = color !== this.background;
         this.setBackground(color);
-        this.options.prefs.isDarkMode = isDarkThemeColor(color);
+        const { prefs } = this.options;
+        prefs.isDarkMode = isDarkThemeColor(color);
+        // Changed in 𝕏's own settings: Light or Dark follows it (Match System stays).
+        if (prefs.appearance !== 'system') prefs.appearance = prefs.isDarkMode ? 'dark' : 'light';
         if (changed) this.savePrefs();
         if (info.kind === 'column') this.setDarkModeUpdating(false);
         // Every X column reports the theme, so only redraw when something changed.
@@ -1998,10 +2222,14 @@ export class Deck {
     ipcMain.off('xdeck:page-script', this.onPageScript);
     ipcMain.off('xdeck:page-message', this.onPageMessage);
     ipcMain.off('xdeck:scroll-by', this.onScrollBy);
+    nativeTheme.off('updated', this.onNativeThemeUpdated);
     if (this.darkModeTimer !== null) clearTimeout(this.darkModeTimer);
+    if (this.systemAppearanceTimer !== null) clearTimeout(this.systemAppearanceTimer);
     if (this.noticeTimer !== null) clearTimeout(this.noticeTimer);
     if (this.savePrefsTimer !== null) clearTimeout(this.savePrefsTimer);
     if (this.updateTimer !== null) clearInterval(this.updateTimer);
+    for (const { timer } of this.refreshTimers.values()) clearTimeout(timer);
+    this.refreshTimers.clear();
     this.clearUndo();
   }
 
@@ -2033,15 +2261,87 @@ export class Deck {
     }
   }
 
+  /** The switch sets Light or Dark explicitly, leaving Match System. */
   private toggleDarkMode(): void {
     if (this.mode !== 'deck' || this.isDarkModeUpdating) return;
-    const { prefs, library } = this.options;
-    prefs.isDarkMode = !prefs.isDarkMode;
+    this.setAppearance(this.options.prefs.isDarkMode ? 'light' : 'dark');
+  }
+
+  /** Right-click on the switch: Light, Dark or Match System. */
+  private showAppearanceMenu(): void {
+    if (this.mode !== 'deck') return;
+    const items: { label: string; appearance: Appearance }[] = [
+      { label: 'Light', appearance: 'light' },
+      { label: 'Dark', appearance: 'dark' },
+      { label: 'Match System', appearance: 'system' },
+    ];
+    Menu.buildFromTemplate(
+      items.map(({ label, appearance }) => ({
+        label,
+        type: 'radio' as const,
+        checked: this.options.prefs.appearance === appearance,
+        // Like the switch, nothing changes while a change is on its way.
+        enabled: !this.isDarkModeUpdating,
+        click: () => {
+          this.setAppearance(appearance);
+        },
+      })),
+    ).popup();
+  }
+
+  private setAppearance(appearance: Appearance): void {
+    if (this.mode !== 'deck' || this.isDarkModeUpdating) return;
+    const { prefs } = this.options;
+    prefs.appearance = appearance;
+    this.appliedSystemDark = null;
     this.savePrefs();
-    this.setBackground(defaultBackground(prefs.isDarkMode));
-    this.setDarkModeUpdating(true);
-    this.broadcast(nightModeScript(library, prefs.isDarkMode), true);
+    if (appearance === 'system') this.followSystemAppearance();
+    else this.setDarkMode(appearance === 'dark');
     this.sendState();
+  }
+
+  /**
+   * The dark-mode path: 𝕏's night_mode cookie and a reload of every 𝕏 column. False when nothing
+   * changed or a change is still on its way.
+   */
+  private setDarkMode(isDarkMode: boolean): boolean {
+    const { prefs, library } = this.options;
+    if (this.mode !== 'deck' || this.isDarkModeUpdating || prefs.isDarkMode === isDarkMode) return false;
+    prefs.isDarkMode = isDarkMode;
+    this.savePrefs();
+    this.setBackground(defaultBackground(isDarkMode));
+    this.setDarkModeUpdating(true);
+    this.broadcast(nightModeScript(library, isDarkMode), true);
+    this.sendState();
+    return true;
+  }
+
+  private readonly onNativeThemeUpdated = (): void => {
+    this.scheduleFollowSystemAppearance();
+  };
+
+  private scheduleFollowSystemAppearance(): void {
+    if (this.systemAppearanceTimer !== null) clearTimeout(this.systemAppearanceTimer);
+    this.systemAppearanceTimer = setTimeout(() => {
+      this.systemAppearanceTimer = null;
+      this.followSystemAppearance();
+    }, SYSTEM_APPEARANCE_DELAY_MS);
+  }
+
+  /**
+   * Match System: dark mode follows the system's, through the dark-mode path, but only when the
+   * system's changed since it was last applied (𝕏's own theme setting wins until then).
+   */
+  private followSystemAppearance(): void {
+    if (this.options.prefs.appearance !== 'system' || this.mode !== 'deck') return;
+    const isDark = nativeTheme.shouldUseDarkColors;
+    if (isDark === this.appliedSystemDark) return;
+    if (isDark !== this.options.prefs.isDarkMode && !this.setDarkMode(isDark)) {
+      // A change is still on its way: try again in a moment.
+      this.scheduleFollowSystemAppearance();
+      return;
+    }
+    this.appliedSystemDark = isDark;
   }
 
   private toggleHideAds(): void {
@@ -2050,6 +2350,14 @@ export class Deck {
     prefs.hideAds = !prefs.hideAds;
     this.savePrefs();
     this.broadcast(prefs.hideAds ? library.hideAds : library.showAds, false);
+    this.sendState();
+  }
+
+  /** Show Unread Counts, at the bottom of the title bar's menu: the pills and the badge. */
+  private toggleUnreadCounts(): void {
+    const { prefs } = this.options;
+    prefs.showUnreadCounts = !prefs.showUnreadCounts;
+    this.savePrefs();
     this.sendState();
   }
 

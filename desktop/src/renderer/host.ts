@@ -168,6 +168,8 @@ const titleBars = new Map<number, HTMLElement>();
 /** What each title bar shows, so a state update that changes nothing there leaves its children (and focus) alone. */
 const titleSignatures = new Map<number, string>();
 
+const TITLE_BAR_TOOLTIP = 'Click to scroll to top. Drag to move. Right-click for more.';
+
 function titleSignature(info: XDeckIpc.ColumnInfo): string {
   return JSON.stringify([
     info.title,
@@ -179,6 +181,8 @@ function titleSignature(info: XDeckIpc.ColumnInfo): string {
     info.isActive,
     info.isSignedOut,
     info.accountColor,
+    info.unread,
+    info.autoRefresh,
   ]);
 }
 
@@ -190,7 +194,6 @@ function titleBarFor(info: XDeckIpc.ColumnInfo): HTMLElement {
     bar.tabIndex = 0;
     bar.setAttribute('role', 'listitem');
     bar.dataset.id = String(info.id);
-    bar.title = 'Click to scroll to top. Drag to move. Right-click for more.';
     attachDrag(bar, info.id);
     titleBars.set(info.id, bar);
     titles.append(bar);
@@ -220,6 +223,14 @@ function renderTitleBars(columns: readonly XDeckIpc.ColumnInfo[]): void {
     title.className = 'title';
     title.textContent = info.title;
     children.push(title);
+    // The account's unread count, right after the name (host.css).
+    if (info.unread !== null) {
+      const pill = document.createElement('span');
+      pill.className = 'unread-pill';
+      pill.textContent = info.unread;
+      pill.setAttribute('aria-hidden', 'true');
+      children.push(pill);
+    }
     // At the end of the bar: the Sign In chip, the account's dot, then the handle.
     const account = document.createElement('span');
     account.className = 'title-account';
@@ -245,6 +256,7 @@ function renderTitleBars(columns: readonly XDeckIpc.ColumnInfo[]): void {
       children.push(loading);
     }
     bar.replaceChildren(...children);
+    bar.title = `${TITLE_BAR_TOOLTIP}${info.autoRefresh === null ? '' : ` ${info.autoRefresh}`}`;
     // The active column: a line along the top of its title bar and an accent icon (host.css).
     bar.classList.toggle('active', info.isActive);
     if (info.isActive) bar.setAttribute('aria-current', 'true');
@@ -252,7 +264,7 @@ function renderTitleBars(columns: readonly XDeckIpc.ColumnInfo[]): void {
     bar.setAttribute('aria-busy', String(info.isLoading));
     bar.setAttribute(
       'aria-label',
-      `${info.title}${info.handle === null ? '' : `, ${info.handle}`}${info.isSignedOut ? ', not signed in' : ''}. Alt+Left or Alt+Right to move.`,
+      `${info.title}${info.handle === null ? '' : `, ${info.handle}`}${info.unread === null ? '' : `, ${info.unread} unread`}${info.isSignedOut ? ', not signed in' : ''}. Alt+Left or Alt+Right to move.`,
     );
   }
 }
@@ -1289,6 +1301,36 @@ toolbarRow.addEventListener('scroll', updateToolbarFades, { passive: true });
 new ResizeObserver(updateToolbarFades).observe(toolbarRow);
 new MutationObserver(updateToolbarFades).observe(toolbarRow, { subtree: true, childList: true, attributes: true });
 
+// MARK: Taskbar badge
+
+let drawnBadge = '';
+
+/**
+ * Windows shows the unread counts' sum as an overlay icon on the taskbar button, which the main
+ * process can't draw: a 32×32 accent circle with the number in white ("99+" past 99).
+ */
+function renderBadge(text: string): void {
+  if (text === drawnBadge) return;
+  drawnBadge = text;
+  if (text === '') return;
+  const canvas = document.createElement('canvas');
+  canvas.width = 32;
+  canvas.height = 32;
+  const context = canvas.getContext('2d');
+  if (context === null) return;
+  const label = Number.parseInt(text, 10) > 99 ? '99+' : text;
+  context.fillStyle = '#1D9BF0';
+  context.beginPath();
+  context.arc(16, 16, 16, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = '#FFFFFF';
+  context.font = `700 ${label.length > 2 ? 12 : label.length > 1 ? 16 : 20}px system-ui, sans-serif`;
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillText(label, 16, 17);
+  window.xdeckHost.send({ type: 'badge-image', text, dataUrl: canvas.toDataURL('image/png') });
+}
+
 // MARK: Render
 
 function render(state: XDeckIpc.HostState): void {
@@ -1332,7 +1374,12 @@ function render(state: XDeckIpc.HostState): void {
       renderDividers(state.columns);
       setSwitch(darkModeSwitch, state.isDarkMode);
       darkModeSwitch.disabled = state.isDarkModeUpdating;
-      darkModeSwitch.title = state.isDarkMode ? 'Switch to light mode' : 'Switch to dark mode';
+      darkModeSwitch.title =
+        state.appearance === 'system'
+          ? 'Matching the system (right-click for options)'
+          : state.isDarkMode
+            ? 'Switch to light mode'
+            : 'Switch to dark mode';
       setSwitch(hideAdsSwitch, state.hideAds);
       buttonById('fit-window').hidden = !state.isWindowFittingEnabled;
       zoomReset.textContent = `${state.zoomPercent}%`;
@@ -1341,6 +1388,7 @@ function render(state: XDeckIpc.HostState): void {
       buttonById('zoom-out').disabled = !state.canZoomOut;
       renderVersion(state.version);
       renderNotice(state.notice);
+      renderBadge(state.badge);
       // The deck can't be reached behind a sheet, by keyboard or by a screen reader.
       sections.deck.inert =
         state.dialog !== null || state.isShortcutsOpen || state.rename !== null || state.quickSearch !== null;
@@ -1390,6 +1438,10 @@ function onClick(id: string, action: XDeckIpc.HostAction): void {
 }
 onClick('skip', { type: 'skip-login' });
 onClick('dark-mode', { type: 'toggle-dark-mode' });
+darkModeSwitch.addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+  window.xdeckHost.send({ type: 'appearance-menu' });
+});
 onClick('hide-ads', { type: 'toggle-hide-ads' });
 onClick('open-columns', { type: 'columns-open' });
 onClick('zoom-in', { type: 'zoom', direction: 'in' });

@@ -72,6 +72,11 @@ struct WebView: NSViewRepresentable {
     var navigationRequest: ColumnNavigation? = nil
     /// Reports that the page got the keyboard (the user clicked into it, or ⌘1…⌘9 focused it).
     var onFocus: (() -> Void)? = nil
+    /// Reports the page's title each time it changes (𝕏 starts it with the unread count).
+    var onTitleChange: ((String?) -> Void)? = nil
+    /// Reports what a `checkIdle` request found: true when the page is scrolled to the top and
+    /// nothing in it is being typed into, so an auto refresh won't take anything away.
+    var onIdleCheck: ((Bool) -> Void)? = nil
 
     func makeNSView(context: Context) -> DeckWebView {
         let configuration = makeConfiguration?() ?? WKWebViewConfiguration()
@@ -90,6 +95,10 @@ struct WebView: NSViewRepresentable {
         context.coordinator.loadingObservation = webView.observe(\.isLoading, options: [.initial, .new]) {
             [weak coordinator = context.coordinator] webView, _ in
             coordinator?.reportLoading(webView.isLoading)
+        }
+        context.coordinator.titleObservation = webView.observe(\.title, options: [.initial, .new]) {
+            [weak coordinator = context.coordinator] webView, _ in
+            coordinator?.reportTitle(webView.title)
         }
         webView.onBecomeFirstResponder = { [weak coordinator = context.coordinator] in
             coordinator?.reportFocus()
@@ -136,6 +145,8 @@ struct WebView: NSViewRepresentable {
             case .scrollToTop(let smooth):
                 webView.evaluateJavaScript(
                     "window.scrollTo({ top: 0, behavior: '\(smooth ? "smooth" : "auto")' });")
+            case .checkIdle:
+                context.coordinator.checkIdle(webView)
             }
         }
         if webView.pageZoom != pageZoom {
@@ -158,9 +169,10 @@ struct WebView: NSViewRepresentable {
 }
 
 /// Something done to a column's page from outside it: its Back button, "Back to …" or Reload
-/// Column (`start`), ⌘1…⌘9 (`focus`), or a click on its title bar (`scrollToTop`).
+/// Column (`start`), ⌘1…⌘9 (`focus`), a click on its title bar (`scrollToTop`), or asking the page
+/// whether an auto refresh can go ahead (`checkIdle`).
 struct ColumnNavigation: Equatable {
-    enum Action: Equatable { case back, start, focus, scrollToTop(smooth: Bool) }
+    enum Action: Equatable { case back, start, focus, scrollToTop(smooth: Bool), checkIdle }
     let action: Action
     let token: Int
 }
@@ -175,6 +187,7 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
     var lastNavigationToken: Int
     var urlObservation: NSKeyValueObservation?
     var loadingObservation: NSKeyValueObservation?
+    var titleObservation: NSKeyValueObservation?
     /// How many pages were behind the column's own page when the app last opened it (a refresh
     /// adds one). Back only goes through the pages the column was taken to after that.
     private var startBackCount = 0
@@ -182,6 +195,7 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
     private var lastReportedCanGoBack: Bool?
     private var lastReportedLoading: Bool?
     private var lastReportedError: String??
+    private var lastReportedTitle: String??
 
     init(owner: WebView) {
         self.owner = owner
@@ -219,6 +233,31 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
                 binding.wrappedValue = isLoading
             }
             owner.onLoadingChange?(isLoading)
+        }
+    }
+
+    func reportTitle(_ title: String?) {
+        guard let report = owner.onTitleChange, lastReportedTitle != .some(title) else { return }
+        lastReportedTitle = .some(title)
+        // Async: KVO can fire while SwiftUI is updating the view.
+        DispatchQueue.main.async { report(title) }
+    }
+
+    /// Scrolled to the top (less than 5 points down) and no text field, text area or editable
+    /// element (𝕏's post box) has the keyboard.
+    private static let idleCheckScript = """
+        (() => {
+            const el = document.activeElement;
+            const editing = !!el && (el.matches('input, textarea, [contenteditable]') || el.isContentEditable);
+            return window.scrollY < 5 && !editing;
+        })();
+        """
+
+    func checkIdle(_ webView: WKWebView) {
+        guard let report = owner.onIdleCheck else { return }
+        webView.evaluateJavaScript(Self.idleCheckScript) { result, _ in
+            let isIdle = (result as? Bool) ?? false
+            DispatchQueue.main.async { report(isIdle) }
         }
     }
 

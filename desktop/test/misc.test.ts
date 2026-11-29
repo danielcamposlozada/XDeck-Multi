@@ -56,13 +56,27 @@ describe('navigation', () => {
 
 describe('prefs', () => {
   it('falls back to the defaults', () => {
-    expect(parsePrefs(null)).toEqual({ pageZoom: 1, isDarkMode: false, hideAds: false });
-    expect(parsePrefs('garbage')).toEqual({ pageZoom: 1, isDarkMode: false, hideAds: false });
-    expect(parsePrefs('{"pageZoom": 9, "isDarkMode": true, "hideAds": "yes"}')).toEqual({
+    const defaults = { pageZoom: 1, isDarkMode: false, appearance: 'system', hideAds: false, showUnreadCounts: true };
+    expect(parsePrefs(null)).toEqual(defaults);
+    expect(parsePrefs('garbage')).toEqual(defaults);
+    expect(parsePrefs('{"pageZoom": 9, "isDarkMode": true, "hideAds": "yes", "showUnreadCounts": 0}')).toEqual({
       pageZoom: 2.5,
       isDarkMode: true,
+      appearance: 'dark',
       hideAds: false,
+      showUnreadCounts: true,
     });
+    expect(parsePrefs('{"showUnreadCounts": false}').showUnreadCounts).toBe(false);
+  });
+
+  it('matches the system on new installs, and keeps the mode of older preferences', () => {
+    expect(parsePrefs(null).appearance).toBe('system');
+    expect(parsePrefs('{"isDarkMode": true}').appearance).toBe('dark');
+    expect(parsePrefs('{"isDarkMode": false}').appearance).toBe('light');
+    expect(parsePrefs('{}').appearance).toBe('light');
+    expect(parsePrefs('{"isDarkMode": false, "appearance": "system"}').appearance).toBe('system');
+    expect(parsePrefs('{"isDarkMode": true, "appearance": "light"}').appearance).toBe('light');
+    expect(parsePrefs('{"isDarkMode": true, "appearance": "auto"}').appearance).toBe('dark');
   });
 
   it('keeps the zoom in steps of 0.1 between 50% and 250%, like the macOS edition', () => {
@@ -94,19 +108,25 @@ describe('window and active column', () => {
     expect(parsePrefs(text)).toEqual({
       pageZoom: 1,
       isDarkMode: false,
+      appearance: 'light',
       hideAds: false,
+      showUnreadCounts: true,
       window: { x: 10, y: 40, width: 900, height: 700, isMaximized: true, isFullScreen: false },
       activeColumnIndex: 3,
     });
     expect(parsePrefs('{"window": {"x": 0, "y": 0, "width": 0, "height": 500}, "activeColumnIndex": -1}')).toEqual({
       pageZoom: 1,
       isDarkMode: false,
+      appearance: 'light',
       hideAds: false,
+      showUnreadCounts: true,
     });
     expect(parsePrefs('{"window": {"x": "0", "y": 0, "width": 800, "height": 500}, "activeColumnIndex": 1.5}')).toEqual({
       pageZoom: 1,
       isDarkMode: false,
+      appearance: 'light',
       hideAds: false,
+      showUnreadCounts: true,
     });
   });
 

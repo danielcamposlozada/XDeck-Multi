@@ -263,6 +263,26 @@ button:disabled {
   white-space: nowrap;
 }
 
+/* The account's unread count, right after the name: 16 px tall, 11 px semibold, white on the accent. */
+.title-bar .unread-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: #1d9bf0;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 /* At the end of the bar: the Sign In chip, the account's dot and the handle. */
 .title-bar .title-account {
   display: flex;

@@ -84,20 +84,42 @@ struct AppConfig: Decodable {
         }
         /// The column's width (dragging its right edge, or Width in the title bar's menu). Normal isn't saved.
         var width: Width = .normal
+        /// How often the column reloads on its own (Auto Refresh in the title bar's menu); nil is never.
+        var refresh: Refresh?
+
+        /// The intervals Auto Refresh offers, in minutes (`refresh` in settings.json).
+        enum Refresh: Int, CaseIterable {
+            case everyMinute = 1
+            case every5Minutes = 5
+            case every15Minutes = 15
+
+            var interval: TimeInterval { TimeInterval(rawValue * 60) }
+
+            /// The menu item.
+            var title: String {
+                self == .everyMinute ? "Every Minute" : "Every \(rawValue) Minutes"
+            }
+
+            /// Added to the title bar's tooltip.
+            var tooltip: String {
+                self == .everyMinute ? "Refreshes every minute." : "Refreshes every \(rawValue) minutes."
+            }
+        }
 
         private enum CodingKeys: String, CodingKey {
-            case type, url, account, title, width
+            case type, url, account, title, width, refresh
         }
 
         init(
             type: ColumnType, url: String? = nil, account: String? = nil, title: String? = nil,
-            width: Width = .normal
+            width: Width = .normal, refresh: Refresh? = nil
         ) {
             self.type = type
             self.url = url
             self.account = account
             self.title = Self.normalizedTitle(title)
             self.width = width
+            self.refresh = refresh
         }
 
         init(from decoder: Decoder) throws {
@@ -115,6 +137,8 @@ struct AppConfig: Decodable {
                 width = (try? container.decodeIfPresent(String.self, forKey: .width))
                     .flatMap(Width.init(name:)) ?? .normal
             }
+            // Only 1, 5 or 15; anything else counts as no auto refresh.
+            refresh = (try? container.decodeIfPresent(Int.self, forKey: .refresh)).flatMap(Refresh.init(rawValue:))
         }
 
         func encode(to encoder: Encoder) throws {
@@ -135,6 +159,7 @@ struct AppConfig: Decodable {
                     try container.encode(Double(points), forKey: .width)
                 }
             }
+            try container.encodeIfPresent(refresh?.rawValue, forKey: .refresh)
         }
 
         /// The title trimmed, or nil when nothing is left.

@@ -1,9 +1,20 @@
 // The app's own preferences (the macOS edition keeps them in @AppStorage).
 
+/** Light, Dark, or Match System (follows the system's appearance). */
+export type Appearance = 'light' | 'dark' | 'system';
+
 export interface Prefs {
   pageZoom: number;
+  /** Whether the columns are in dark mode now (𝕏's theme). */
   isDarkMode: boolean;
+  /**
+   * What chooses dark mode. New installs match the system; preferences from before 1.11.0 keep the
+   * mode they had (Light or Dark).
+   */
+  appearance: Appearance;
   hideAds: boolean;
+  /** The unread counts on the title bars and the taskbar (on by default). */
+  showUnreadCounts: boolean;
   /** Where the window was when the app last quit; absent on the first launch. */
   window?: WindowState;
   /** The active column's place in the row, to make it active again at the next launch. */
@@ -30,7 +41,13 @@ export interface Bounds {
 /** How much of a saved window has to be on a screen for it to open there again. */
 export const MIN_VISIBLE_WINDOW_SIZE = 100;
 
-export const DEFAULT_PREFS: Readonly<Prefs> = { pageZoom: 1, isDarkMode: false, hideAds: false };
+export const DEFAULT_PREFS: Readonly<Prefs> = {
+  pageZoom: 1,
+  isDarkMode: false,
+  appearance: 'system',
+  hideAds: false,
+  showUnreadCounts: true,
+};
 
 export const ZOOM_STEP = 0.1;
 export const MIN_ZOOM = 0.5;
@@ -55,7 +72,15 @@ export function parsePrefs(text: string | null): Prefs {
     prefs.pageZoom = clampZoom(record.pageZoom);
   }
   if (typeof record.isDarkMode === 'boolean') prefs.isDarkMode = record.isDarkMode;
+  const { appearance } = record;
+  prefs.appearance =
+    appearance === 'light' || appearance === 'dark' || appearance === 'system'
+      ? appearance
+      : prefs.isDarkMode
+        ? 'dark'
+        : 'light';
   if (typeof record.hideAds === 'boolean') prefs.hideAds = record.hideAds;
+  if (typeof record.showUnreadCounts === 'boolean') prefs.showUnreadCounts = record.showUnreadCounts;
   const window = parseWindowState(record.window);
   if (window !== null) prefs.window = window;
   const index = record.activeColumnIndex;

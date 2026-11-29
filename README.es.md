@@ -33,6 +33,9 @@
 - ⌘K: escribí parte del nombre de una columna para saltar a ella, o una búsqueda para agregar una columna al lado de la que estás usando.
 - XDeck Multi vuelve a abrir donde la dejaste: mismo tamaño, posición y pantalla, y la misma columna activa.
 - Si la página de una columna se cierra (a menudo para liberar memoria), se recarga sola.
+- Contador de novedades: una pastilla azul en la columna de notificaciones de cada cuenta (o en su primera columna) y el total en el ícono del Dock o de la barra de tareas. Se apaga con **Show Unread Counts**.
+- **Auto Refresh** por columna (clic derecho en su barra de título): cada 1, 5 o 15 minutos, solo mientras no estés leyendo ni escribiendo ahí.
+- Claro, oscuro o **Match System**: clic derecho en el interruptor de modo oscuro.
 - ¿Quitaste una columna sin querer? Tocá **Undo** en el aviso que aparece unos segundos.
 - Al abrir una foto o un video, esa columna ocupa toda la ventana.
 
@@ -127,6 +130,7 @@ El botón **Columns** sirve para agregar, quitar y reordenar columnas. Todo lo d
 | `account` | Nombre opcional de la cuenta de 𝕏 de esa columna. Las columnas con el mismo nombre comparten sesión; las que no lo tienen usan la sesión principal. No distingue mayúsculas. |
 | `title` | Nombre opcional para la barra de título de la columna. Se pone con **Rename…** en el menú de la barra de título. |
 | `width` | Ancho opcional en puntos al 100% de zoom (240–900); se pone arrastrando el borde entre columnas. Los valores `narrow` / `wide` de antes siguen funcionando. |
+| `refresh` | Opcional: recarga la columna cada `1`, `5` o `15` minutos mientras no la estés usando. Se pone con **Auto Refresh** en el menú de la barra de título. |
 
 Dónde está `settings.json`:
 

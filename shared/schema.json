@@ -33,6 +33,11 @@
                   { "type": "number", "minimum": 240, "maximum": 900 },
                   { "type": "string", "enum": ["narrow", "normal", "wide"] }
                 ]
+              },
+              "refresh": {
+                "type": "integer",
+                "enum": [1, 5, 15],
+                "description": "Reload this column every 1, 5 or 15 minutes while you're not reading or writing in it. Leave it out to refresh only by hand. Set it with Auto Refresh in the title bar's menu."
               }
             },
             "required": ["type"],
@@ -62,6 +67,11 @@
                   { "type": "number", "minimum": 240, "maximum": 900 },
                   { "type": "string", "enum": ["narrow", "normal", "wide"] }
                 ]
+              },
+              "refresh": {
+                "type": "integer",
+                "enum": [1, 5, 15],
+                "description": "Reload this column every 1, 5 or 15 minutes while you're not reading or writing in it. Leave it out to refresh only by hand. Set it with Auto Refresh in the title bar's menu."
               }
             },
             "required": ["type", "url"],
