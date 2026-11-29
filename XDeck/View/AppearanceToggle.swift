@@ -99,13 +99,28 @@ struct DeckTheme: Identifiable, Equatable {
     let background: String?
     let foreground: String?
     let brand: String
+    /// A skin's palette (with its chrome colors); nil for 𝕏 Default and the classic themes.
+    var palette: SkinPalette? = nil
 
     /// The app's own lime (from its logo), which 𝕏 Default uses instead of 𝕏's blue.
     static let x = DeckTheme(
         id: "x", name: "𝕏 Default", isDark: nil, background: nil, foreground: nil, brand: "#d9f46a")
 
-    /// In menu and grid order. The colors must match applyTheme.js.
-    static let all: [DeckTheme] = [
+    /// In menu order: 𝕏 Default, the 14 classic themes, then the skins' palettes (skins.json). The
+    /// colors must match applyTheme.js.
+    static let all: [DeckTheme] = classic + skinPalettes
+
+    /// The skins' 13 palettes, in skin and variant order.
+    static let skinPalettes: [DeckTheme] = SkinCatalog.shared.orderedPaletteIDs.compactMap { id in
+        SkinCatalog.shared.palettes[id].map {
+            DeckTheme(
+                id: id, name: $0.name, isDark: $0.isDark, background: $0.bg, foreground: $0.fg, brand: $0.brand,
+                palette: $0)
+        }
+    }
+
+    /// 𝕏 Default and the 14 themes from before skins.
+    static let classic: [DeckTheme] = [
         x,
         DeckTheme(id: "nord", name: "Nord", isDark: true, background: "#2e3440", foreground: "#eceff4", brand: "#88c0d0"),
         DeckTheme(id: "dracula", name: "Dracula", isDark: true, background: "#282a36", foreground: "#f8f8f2", brand: "#bd93f9"),
@@ -165,12 +180,12 @@ struct DeckTheme: Identifiable, Equatable {
 /// The accent the deck and the pages use instead of the theme's own color.
 struct DeckAccent: Identifiable, Equatable {
     let name: String
-    /// nil: the theme's own accent ("Theme Default").
+    /// nil: the skin's own accent ("Skin Default").
     let hex: String?
     var id: String { hex ?? "" }
 
     static let all: [DeckAccent] = [
-        DeckAccent(name: "Theme Default", hex: nil),
+        DeckAccent(name: "Skin Default", hex: nil),
         DeckAccent(name: "Lime", hex: "#d9f46a"),
         DeckAccent(name: "𝕏 Blue", hex: "#1d9bf0"),
         DeckAccent(name: "Yellow", hex: "#ffd400"),
@@ -180,7 +195,7 @@ struct DeckAccent: Identifiable, Equatable {
         DeckAccent(name: "Green", hex: "#00ba7c"),
     ]
 
-    /// The saved accent if it's one of the list, otherwise nil (Theme Default).
+    /// The saved accent if it's one of the list, otherwise nil (Skin Default).
     static func saved(_ hex: String?) -> String? {
         all.first { $0.hex != nil && $0.hex == hex?.lowercased() }?.hex
     }
@@ -245,153 +260,8 @@ enum AccentContrast {
     }
 }
 
-/// The toolbar's Themes popover: a card per theme and typography, a swatch per accent and a row per
-/// post font. Choices apply at once. It scrolls when it's taller than the screen allows.
-struct ThemesView: View {
-    let themeID: String
-    let accentHex: String?
-    /// Whether 𝕏 is in dark mode now, for 𝕏 Default's card.
-    let isDarkMode: Bool
-    /// The deck's accent, for the tint behind the chosen post font.
-    let accent: Color
-    /// The deck's accent as text and lines (darker when the accent is too light for the
-    /// background), for the rings around the selected card and swatch.
-    let accentText: Color
-    let typographyID: String
-    let postFontID: String
-    let onSelectTheme: (DeckTheme) -> Void
-    let onSelectAccent: (String?) -> Void
-    let onSelectTypography: (DeckTypography) -> Void
-    let onSelectPostFont: (PostFont) -> Void
-
-    @Environment(\.deckTypography) private var typography
-    @State private var contentHeight: CGFloat = 0
-
-    private static let gridColumns = Array(repeating: GridItem(.fixed(112), spacing: 10), count: 4)
-    private static let typographyColumns = Array(repeating: GridItem(.fixed(152), spacing: 11), count: 3)
-    private static let postFontColumns = Array(repeating: GridItem(.fixed(234), spacing: 10), count: 2)
-    /// The grid's width plus the padding.
-    private static let width: CGFloat = 4 * 112 + 3 * 10 + 32
-
-    /// As tall as the content, but never more than fits on the screen under the toolbar.
-    private var height: CGFloat {
-        let screen = NSScreen.main?.visibleFrame.height ?? 800
-        let limit = max(320, screen - 160)
-        return contentHeight > 0 ? min(contentHeight, limit) : limit
-    }
-
-    var body: some View {
-        ScrollView(.vertical) {
-            content
-                .background(GeometryReader { geometry in
-                    Color.clear.preference(key: ThemesHeightKey.self, value: geometry.size.height)
-                })
-        }
-        .onPreferenceChange(ThemesHeightKey.self) { contentHeight = $0 }
-        .frame(width: Self.width, height: height)
-    }
-
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Themes")
-                .font(typography.display(size: 13, fallback: .headline))
-            themeGrid
-            sectionTitle("Accent")
-            accentRow
-            sectionTitle("Typography")
-                .padding(.top, 4)
-            typographyGrid
-            sectionTitle("Post Font")
-                .padding(.top, 4)
-            postFontList
-        }
-        .padding(16)
-        .frame(width: Self.width, alignment: .leading)
-    }
-
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title)
-            .font(typography.display(size: 12, fallback: .system(size: 12, weight: .semibold)))
-    }
-
-    private var typographyGrid: some View {
-        LazyVGrid(columns: Self.typographyColumns, alignment: .leading, spacing: 10) {
-            ForEach(DeckTypography.all) { option in
-                TypographyCard(typography: option, isSelected: option.id == typographyID, accent: accentText) {
-                    onSelectTypography(option)
-                }
-            }
-        }
-        .accessibilityRepresentation {
-            Picker("Typography", selection: Binding(
-                get: { typographyID }, set: { onSelectTypography(DeckTypography.named($0)) }
-            )) {
-                ForEach(DeckTypography.all) { Text($0.name).tag($0.id) }
-            }
-            .pickerStyle(.radioGroup)
-        }
-    }
-
-    private var postFontList: some View {
-        LazyVGrid(columns: Self.postFontColumns, alignment: .leading, spacing: 6) {
-            ForEach(PostFont.all) { font in
-                PostFontRow(font: font, isSelected: font.id == postFontID, accent: accent, accentText: accentText) {
-                    onSelectPostFont(font)
-                }
-            }
-        }
-        .accessibilityRepresentation {
-            Picker("Post Font", selection: Binding(
-                get: { postFontID }, set: { onSelectPostFont(PostFont.named($0)) }
-            )) {
-                ForEach(PostFont.all) { Text($0.name).tag($0.id) }
-            }
-            .pickerStyle(.radioGroup)
-        }
-    }
-
-    private var themeGrid: some View {
-        LazyVGrid(columns: Self.gridColumns, alignment: .leading, spacing: 10) {
-            ForEach(DeckTheme.all) { theme in
-                ThemeCard(
-                    theme: theme, colors: theme.previewColors(isDarkMode: isDarkMode),
-                    isSelected: theme.id == themeID, accent: accentText
-                ) {
-                    onSelectTheme(theme)
-                }
-            }
-        }
-        // VoiceOver gets a real radio group.
-        .accessibilityRepresentation {
-            Picker("Theme", selection: Binding(get: { themeID }, set: { onSelectTheme(DeckTheme.named($0)) })) {
-                ForEach(DeckTheme.all) { Text($0.name).tag($0.id) }
-            }
-            .pickerStyle(.radioGroup)
-        }
-    }
-
-    private var accentRow: some View {
-        let brand = Color(hex: DeckTheme.named(themeID).brand)
-        return HStack(spacing: 8) {
-            ForEach(DeckAccent.all) { option in
-                AccentSwatch(
-                    option: option, themeBrand: brand, isSelected: option.hex == accentHex, ring: accentText
-                ) {
-                    onSelectAccent(option.hex)
-                }
-            }
-        }
-        .accessibilityRepresentation {
-            Picker("Accent", selection: Binding(get: { accentHex ?? "" }, set: { onSelectAccent($0.isEmpty ? nil : $0) })) {
-                ForEach(DeckAccent.all) { Text($0.name).tag($0.id) }
-            }
-            .pickerStyle(.radioGroup)
-        }
-    }
-}
-
 /// A theme's card: a small page in its colors (two lines of text and a button) and its name.
-private struct ThemeCard: View {
+struct ThemeCard: View {
     let theme: DeckTheme
     let colors: (background: Color, foreground: Color, brand: Color)
     let isSelected: Bool
@@ -411,6 +281,7 @@ private struct ThemeCard: View {
                 RoundedRectangle(cornerRadius: 8)
                     .strokeBorder(accent, lineWidth: 2)
                     .opacity(isSelected ? 1 : 0))
+            .overlay(alignment: .topTrailing) { SelectionBadge(color: accent, isSelected: isSelected) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -430,13 +301,8 @@ private struct ThemeCard: View {
     }
 }
 
-private struct ThemesHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
-}
-
 /// A typography's card: "Aa" and its name in its display font, and a line in its text font.
-private struct TypographyCard: View {
+struct TypographyCard: View {
     let typography: DeckTypography
     let isSelected: Bool
     let accent: Color
@@ -463,6 +329,7 @@ private struct TypographyCard: View {
                 RoundedRectangle(cornerRadius: 8)
                     .strokeBorder(accent, lineWidth: 2)
                     .opacity(isSelected ? 1 : 0))
+            .overlay(alignment: .topTrailing) { SelectionBadge(color: accent, isSelected: isSelected) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -471,7 +338,7 @@ private struct TypographyCard: View {
 }
 
 /// A post font's row: its name in its own font, with a check when it's the one chosen.
-private struct PostFontRow: View {
+struct PostFontRow: View {
     let font: PostFont
     let isSelected: Bool
     let accent: Color
@@ -505,7 +372,7 @@ private struct PostFontRow: View {
 }
 
 /// A round accent swatch. Theme Default is split between the theme's own accent and a neutral gray.
-private struct AccentSwatch: View {
+struct AccentSwatch: View {
     let option: DeckAccent
     let themeBrand: Color
     let isSelected: Bool
@@ -536,6 +403,25 @@ private struct AccentSwatch: View {
             .init(color: color ?? Self.neutral, location: 1),
         ]
         return LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing)
+    }
+}
+
+/// The check on a selected card, so the choice doesn't rest on the ring's color alone (in some
+/// skins the accent is the text color).
+struct SelectionBadge: View {
+    let color: Color
+    let isSelected: Bool
+
+    var body: some View {
+        if isSelected {
+            Image(systemName: "checkmark")
+                .font(.system(size: 8, weight: .heavy))
+                .foregroundColor(color.textOnFill)
+                .frame(width: 16, height: 16)
+                .background(Circle().fill(color))
+                .offset(x: 4, y: -4)
+                .accessibilityHidden(true)
+        }
     }
 }
 

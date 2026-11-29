@@ -60,6 +60,59 @@
             bg: '#2d353b', bg2: '#343f44', bg3: '#3d484d', fg: '#d3c6aa', fg2: '#b9b096', fg3: '#939f91',
             brand: '#a7c080', brandHover: '#b5cb93', brandPressed: '#93ab6d', onBrand: '#2d353b', border: '#475258',
         },
+        // The palettes of the skins' variants (shared/skins.json has the same colors).
+        broadsheetInk: {
+            bg: '#f5f3ee', bg2: '#eae7e0', bg3: '#dedad1', fg: '#111111', fg2: '#45423d', fg3: '#5f5b54',
+            brand: '#111111', brandHover: '#2b2b2b', brandPressed: '#000000', onBrand: '#f5f3ee', border: '#c9c4b8',
+        },
+        broadsheetInkNight: {
+            bg: '#0f0f0e', bg2: '#1a1a18', bg3: '#262624', fg: '#f2efe8', fg2: '#bdb9b0', fg3: '#96928a',
+            brand: '#f2efe8', brandHover: '#ffffff', brandPressed: '#d6d2c9', onBrand: '#0f0f0e', border: '#3b3b37',
+        },
+        broadsheetColor: {
+            bg: '#faf5ea', bg2: '#f1e9d8', bg3: '#e6dcc6', fg: '#1a2433', fg2: '#465264', fg3: '#545e6e',
+            brand: '#a8201a', brandHover: '#bf2a22', brandPressed: '#8c1812', onBrand: '#fff8ee', border: '#d8ccb2',
+        },
+        broadsheetColorNight: {
+            bg: '#17130f', bg2: '#221c16', bg3: '#2e261e', fg: '#f1e8d8', fg2: '#c2b6a2', fg3: '#998d7a',
+            brand: '#ff8f7a', brandHover: '#ffa391', brandPressed: '#e87a66', onBrand: '#17130f', border: '#43382b',
+        },
+        sunsetStrip: {
+            bg: '#190d1f', bg2: '#24132c', bg3: '#311b3b', fg: '#fff0ea', fg2: '#d3b6c6', fg3: '#a98a9f',
+            brand: '#ff7d66', brandHover: '#ff957f', brandPressed: '#ea6a54', onBrand: '#2a0a0a', border: '#4d2c59',
+        },
+        acid: {
+            bg: '#0b0d10', bg2: '#14171c', bg3: '#1e232a', fg: '#f1f4f6', fg2: '#b3bcc6', fg3: '#8a94a0',
+            brand: '#c8ff3e', brandHover: '#d6ff6e', brandPressed: '#aee02a', onBrand: '#111a00', border: '#2f363f',
+        },
+        rootGreen: {
+            bg: '#050a06', bg2: '#0b150d', bg3: '#122216', fg: '#b9f5c5', fg2: '#7fd494', fg3: '#58a86c',
+            brand: '#39ff6a', brandHover: '#6bff8f', brandPressed: '#22d94f', onBrand: '#031006', border: '#1f4a2a',
+        },
+        rootAmber: {
+            bg: '#0a0700', bg2: '#151004', bg3: '#231a08', fg: '#ffdf9e', fg2: '#dba94a', fg3: '#b08535',
+            brand: '#ffb000', brandHover: '#ffc23d', brandPressed: '#db9700', onBrand: '#140d00', border: '#4d3a10',
+        },
+        slab: {
+            bg: '#050505', bg2: '#111111', bg3: '#1f1f1f', fg: '#ffffff', fg2: '#c9c9c9', fg3: '#999999',
+            brand: '#ff5630', brandHover: '#ff7757', brandPressed: '#e8431f', onBrand: '#0a0a0a', border: '#3d3d3d',
+        },
+        beton: {
+            bg: '#d2d3d2', bg2: '#c2c4c3', bg3: '#b1b3b2', fg: '#0b0b0b', fg2: '#2e3030', fg3: '#3f4242',
+            brand: '#8f2b00', brandHover: '#a63300', brandPressed: '#752300', onBrand: '#ffffff', border: '#8e9190',
+        },
+        candyBlock: {
+            bg: '#f3eeff', bg2: '#e6defc', bg3: '#d8cdf7', fg: '#0d0d0d', fg2: '#3a3644', fg3: '#524d5e',
+            brand: '#5a23e0', brandHover: '#6b38e8', brandPressed: '#4a1bc0', onBrand: '#ffffff', border: '#0d0d0d',
+        },
+        glasshouse: {
+            bg: '#eef7ff', bg2: '#dcedfb', bg3: '#c6e0f6', fg: '#0a2540', fg2: '#33506b', fg3: '#3f5871',
+            brand: '#0858b0', brandHover: '#0a66c8', brandPressed: '#064a94', onBrand: '#ffffff', border: '#a7c9e8',
+        },
+        glasshouseNight: {
+            bg: '#071626', bg2: '#0e2540', bg3: '#173657', fg: '#eaf6ff', fg2: '#a9c6e0', fg3: '#8fb0d0',
+            brand: '#5cc8ff', brandHover: '#80d5ff', brandPressed: '#3fb3ee', onBrand: '#04213a', border: '#24486f',
+        },
     };
 
     // Text on an accent color: dark on light accents (yellow), white on the others.

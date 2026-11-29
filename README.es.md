@@ -36,12 +36,28 @@
 - Contador de novedades: una pastilla del color de acento en la columna de notificaciones de cada cuenta (o en su primera columna) y el total en el ícono del Dock o de la barra de tareas. Se apaga con **Show Unread Counts**.
 - **Auto Refresh** por columna (clic derecho en su barra de título): cada 1, 5 o 15 minutos, solo mientras no estés leyendo ni escribiendo ahí.
 - Claro, oscuro o **Match System**: clic derecho en el interruptor de modo oscuro.
-- **Temas** (botón de paleta en la barra de abajo, o View → Theme en macOS): Nord, Dracula, Solarized oscuro y claro, Sepia, Alto contraste, Catppuccin Mocha y Latte, Tokyo Night, Gruvbox oscuro y claro, Rosé Pine, One Dark y Everforest, más un color de acento a elección (lima por defecto, o el azul de 𝕏 y cinco más). Cambian los colores de las páginas de 𝕏 y de las barras de la app, y mantienen legibles los links en las páginas claras.
+- **Temas** (en **Skins → Customize**): Nord, Dracula, Solarized oscuro y claro, Sepia, Alto contraste, Catppuccin Mocha y Latte, Tokyo Night, Gruvbox oscuro y claro, Rosé Pine, One Dark y Everforest, más un color de acento a elección (lima por defecto, o el azul de 𝕏 y cinco más). Cambian los colores de las páginas de 𝕏 y de las barras de la app, y mantienen legibles los links en las páginas claras.
 - **Tipografía** para los títulos, las ventanas y los números de la app (System, Technical, Plex, Character, Editorial, Soft Serif) y una **fuente para los posts** de 𝕏 (Inter, Atkinson Hyperlegible Next, IBM Plex Sans, Literata, Source Serif 4 o la del sistema). Todas vienen con la app, con licencia SIL Open Font License.
 - Clic derecho sobre un link a un perfil o un post: **Open Link in New Column**, **Open Link in Column ▸** u **Open Link in Browser**.
 - Mientras cargan, las columnas muestran la silueta de sus posts y aparecen con un fundido cuando 𝕏 ya los dibujó.
 - ¿Quitaste una columna sin querer? Tocá **Undo** en el aviso que aparece unos segundos.
 - Al abrir una foto o un video, esa columna ocupa toda la ventana.
+
+### Skins
+Cambiá todo el aspecto con un clic: colores, tipografía, bordes, barras de título y algunos efectos dentro de las páginas de 𝕏. Abrí **Skins** en la barra de abajo (View → Skin en macOS).
+
+![Los seis skins lado a lado: Broadsheet Ink, Broadsheet Color, Neon Drift, Root, Monolith y Glasshouse](.github/assets/skins/all-skins.jpg)
+
+| Skin | Cómo se ve | Variantes |
+|---|---|---|
+| **Broadsheet Ink** | Un diario matutino: tinta sobre papel, títulos con serif y un grano de papel fino. Fotos y videos en grises (opcional) | Day, Night |
+| **Broadsheet Color** | La edición del fin de semana: papel marfil, bermellón y azul marino | Day, Night |
+| **Neon Drift** | Ciudad de noche: degradés de coral a dorado, o lima ácida y ultravioleta | Sunset Strip, Acid |
+| **Root** | Una terminal: IBM Plex Mono en todo y un prompt `>` en la columna activa | Green, Amber |
+| **Monolith** | Brutalista: losa negra con números de columna enormes, hormigón con regla, o colores de golosina con sombras duras | Slab, Béton, Candy Block |
+| **Glasshouse** | Vidrio de los 2000: barras translúcidas sobre una aurora, botones de gel y orbes que brillan | Day, Night |
+
+Los skins con Day/Night siguen el modo claro u oscuro de la app. Cada skin recuerda lo que cambies en **Customize** (tema, acento, tipografía y fuente de los posts), y **𝕏 Default** conserva el aspecto que tenías.
 
 ### Varias cuentas
 - Cada columna puede usar una cuenta de 𝕏 distinta.
@@ -57,6 +73,15 @@
 - La barra de navegación de celular de 𝕏 está oculta, así las columnas angostas muestran solo posts.
 
 ## Galería
+
+#### Skins
+![La ventana Skins con los seis skins, Root elegido, sus variantes y efectos](.github/assets/skins/skins-sheet.jpg)
+
+| | |
+|---|---|
+| ![Broadsheet Ink](.github/assets/skins/broadsheet-ink.jpg) **Broadsheet Ink** | ![Broadsheet Color](.github/assets/skins/broadsheet-color.jpg) **Broadsheet Color** |
+| ![Neon Drift, Sunset Strip](.github/assets/skins/neon-drift.jpg) **Neon Drift** | ![Root, Green](.github/assets/skins/root.jpg) **Root** |
+| ![Monolith, Slab](.github/assets/skins/monolith.jpg) **Monolith** | ![Glasshouse, Day](.github/assets/skins/glasshouse.jpg) **Glasshouse** |
 
 #### Agregar y reordenar columnas
 ![La ventana Columns, con la lista de columnas y el formulario para agregar una](.github/assets/columns-sheet.png)

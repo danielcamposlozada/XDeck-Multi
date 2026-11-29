@@ -1,0 +1,987 @@
+{
+  "$comment": "Single source of truth for XDeck Multi skins, loaded by both editions. Contract: .claude/investigacion/skins-contract.md. Lengths are px (pt on the Mac); 999 means fully round. Colors are #rrggbb, #rrggbbaa, or a name resolved against the look (see the contract), optionally with /NN alpha percent.",
+  "version": 1,
+  "defaultSkin": "none",
+  "page": {
+    "treatments": ["broadsheetInk", "broadsheetColor", "sunsetStrip", "acid", "root", "slab", "beton", "candyBlock", "glasshouse"],
+    "flags": ["night", "grain", "monoMedia", "linkUnderline", "scanlines", "aurora"]
+  },
+  "skins": [
+    {
+      "id": "none",
+      "name": "𝕏 Default",
+      "description": "𝕏's own look with the app's lime accent.",
+      "appearance": "follows",
+      "typography": "system",
+      "postFont": "x",
+      "extras": [],
+      "chrome": {},
+      "variants": [{ "id": "default", "name": "𝕏 Default", "isDark": null, "palette": "x", "page": null }]
+    },
+    {
+      "id": "broadsheetInk",
+      "name": "Broadsheet Ink",
+      "description": "A morning paper in one ink: serif type, hairline and double rules, paper grain.",
+      "appearance": "follows",
+      "typography": "broadsheet",
+      "postFont": "sourceSerif",
+      "extras": [{ "id": "grain", "default": true }, { "id": "monoMedia", "default": true }, { "id": "linkUnderline", "default": true }],
+      "chrome": {
+        "radius": { "control": 0, "card": 0, "pill": 2, "dot": 0 },
+        "titleBar": { "ruleColor": "fg", "texture": "grain" },
+        "marker": { "type": "doubleRule", "line": null, "doubleRule": { "height": 4, "lineWidth": 1, "color": "fg" }, "titleItalic": true },
+        "loading": { "color": "fg" },
+        "toolbar": { "fill": "bg2", "texture": "grain" },
+        "progress": { "fill": "fg" },
+        "sheet": { "borderColor": "fg", "shadow": null, "heading": { "decoration": "hairline" } },
+        "toast": { "borderColor": "fg", "shadow": [[2, 2, 0, 0, "fg"]] },
+        "button": { "style": "outline", "secondary": { "borderColor": "fg" } },
+        "focusRing": { "color": "fg" },
+        "motion": { "hoverMs": 0 }
+      },
+      "variants": [
+        { "id": "day", "name": "Day", "isDark": false, "palette": "broadsheetInk", "page": "broadsheetInk" },
+        { "id": "night", "name": "Night", "isDark": true, "palette": "broadsheetInkNight", "page": "broadsheetInk" }
+      ]
+    },
+    {
+      "id": "broadsheetColor",
+      "name": "Broadsheet Color",
+      "description": "The weekend edition: ivory paper, blue-black ink, a vermilion spot color.",
+      "appearance": "follows",
+      "typography": "broadsheet",
+      "postFont": "literata",
+      "extras": [{ "id": "grain", "default": true }],
+      "chrome": {
+        "radius": { "control": 2, "card": 2, "pill": 999, "dot": 999 },
+        "titleBar": { "texture": "grain" },
+        "marker": { "type": "line", "line": { "height": 3, "color": "brandText", "underRule": "fg" }, "iconColor": "brandText" },
+        "toolbar": { "fill": "bg2", "texture": "grain" },
+        "sheet": { "shadow": [[0, 8, 24, 0, "#1a243329"]], "heading": { "decoration": "accentRule" } },
+        "toast": { "accentEdge": { "side": "left", "width": 3, "color": "accent2" } },
+        "button": { "secondary": { "borderColor": "fg" } }
+      },
+      "variants": [
+        { "id": "day", "name": "Day", "isDark": false, "palette": "broadsheetColor", "page": "broadsheetColor" },
+        { "id": "night", "name": "Night", "isDark": true, "palette": "broadsheetColorNight", "page": "broadsheetColor" }
+      ]
+    },
+    {
+      "id": "neonDrift",
+      "name": "Neon Drift",
+      "description": "Night-drive color: neon for marks and lines, never for reading text.",
+      "appearance": "locked",
+      "typography": "technical",
+      "postFont": "x",
+      "extras": [{ "id": "scanlines", "default": false }],
+      "chrome": {
+        "title": { "case": "uppercase", "tracking": 0.06 },
+        "toolbar": { "fill": "bg2", "button": { "hoverFill": "brand/14" } },
+        "dot": { "outline": { "width": 1, "color": "bg" } },
+        "toast": { "borderColor": "brand" },
+        "button": { "secondary": { "fg": "accent2", "borderColor": "accent2" } },
+        "focusRing": { "color": "accent2" }
+      },
+      "variants": [
+        {
+          "id": "sunsetStrip",
+          "name": "Sunset Strip",
+          "isDark": true,
+          "palette": "sunsetStrip",
+          "page": "sunsetStrip",
+          "chrome": {
+            "radius": { "control": 999, "card": 10, "pill": 999, "dot": 999 },
+            "title": { "tracking": 0.05 },
+            "marker": {
+              "type": "line",
+              "line": { "height": 3, "color": { "gradient": ["brand", "accent2"], "angle": 90 } },
+              "titleColor": "accent2",
+              "barTexture": "horizon"
+            },
+            "pill": { "fill": { "gradient": ["brand", "accent2"], "angle": 90 } },
+            "loading": { "style": "gradient", "color": { "gradient": ["brand", "accent2"], "angle": 90 } },
+            "progress": { "fill": { "gradient": ["brand", "accent2"], "angle": 90 } },
+            "sheet": {
+              "shadow": [[0, 0, 0, 1, "brand/20"], [0, 12, 40, 0, "#000000aa"]],
+              "heading": { "decoration": "gradientText", "gradient": { "gradient": ["brand", "accent2"], "angle": 90 } }
+            },
+            "button": { "primary": { "fill": { "gradient": ["brand", "accent2"], "angle": 90 } } }
+          }
+        },
+        {
+          "id": "acid",
+          "name": "Acid",
+          "isDark": true,
+          "palette": "acid",
+          "page": "acid",
+          "typography": "acid",
+          "chrome": {
+            "radius": { "control": 0, "card": 0, "pill": 0, "dot": 0 },
+            "title": { "tracking": 0.02 },
+            "titleBar": { "texture": "halftone" },
+            "marker": {
+              "type": "titleBlock",
+              "line": { "height": 3, "color": "brand" },
+              "titleBlock": { "fill": "brand", "fg": "onBrand", "padX": 6, "padY": 1, "radius": 0, "shadow": null },
+              "iconColor": "brand"
+            },
+            "loading": { "style": "steps", "color": "brand", "steps": 10 },
+            "toolbar": { "texture": "halftone", "button": { "hoverFill": "brand", "hoverFg": "onBrand" } },
+            "sheet": { "shadow": [[6, 6, 0, 0, "accent2/55"]], "accentEdge": { "side": "left", "width": 4, "color": "brand" } }
+          }
+        }
+      ]
+    },
+    {
+      "id": "root",
+      "name": "Root",
+      "description": "The deck as a terminal: monospace, one phosphor color, a prompt on the active column.",
+      "appearance": "locked",
+      "typography": "terminal",
+      "postFont": "plexMono",
+      "extras": [{ "id": "scanlines", "default": false }],
+      "chrome": {
+        "radius": { "control": 0, "card": 0, "pill": 0, "dot": 0 },
+        "marker": {
+          "type": "prompt",
+          "line": { "height": 2, "color": "brand" },
+          "prompt": { "prefix": "> ", "suffix": " ▮", "inactivePrefix": "  ", "color": "brand" }
+        },
+        "loading": { "style": "steps", "steps": 8 },
+        "toolbar": { "fill": "bg2" },
+        "sheet": { "borderColor": "brand", "shadow": null, "heading": { "decoration": "prefix", "prefix": "# ", "prefixColor": "brand" } },
+        "toast": { "borderColor": "brand", "shadow": null },
+        "errorCard": { "titlePrefix": "error: " },
+        "button": { "style": "outline", "primary": { "borderWidth": 1, "borderColor": "brand" }, "secondary": { "fg": "brand", "borderColor": "brand" } },
+        "focusRing": { "color": "brand" },
+        "motion": { "hoverMs": 0 }
+      },
+      "variants": [
+        { "id": "green", "name": "Green", "isDark": true, "palette": "rootGreen", "page": "root" },
+        { "id": "amber", "name": "Amber", "isDark": true, "palette": "rootAmber", "page": "root" }
+      ]
+    },
+    {
+      "id": "monolith",
+      "name": "Monolith",
+      "description": "Brutalist blocks: thick rules, hard shadows, heavy type.",
+      "appearance": "locked",
+      "typography": "monolith",
+      "postFont": "inter",
+      "extras": [],
+      "chrome": {
+        "radius": { "control": 0, "card": 0, "pill": 0, "dot": 0 },
+        "rule": { "width": 2 },
+        "title": { "case": "uppercase", "tracking": 0.04 },
+        "titleBar": { "ruleWidth": 2, "separatorWidth": 2 },
+        "toolbar": { "fill": "bg2", "ruleWidth": 3 },
+        "sheet": { "borderWidth": 3, "borderColor": "fg", "shadow": [[8, 8, 0, 0, "fg"]] },
+        "toast": { "borderWidth": 3, "borderColor": "fg", "shadow": [[8, 8, 0, 0, "fg"]] },
+        "focusRing": { "color": "fg" },
+        "motion": { "hoverMs": 0 }
+      },
+      "variants": [
+        {
+          "id": "slab",
+          "name": "Slab",
+          "isDark": true,
+          "palette": "slab",
+          "page": "slab",
+          "chrome": {
+            "rule": { "width": 3 },
+            "title": { "tracking": 0 },
+            "titleBar": {
+              "ruleWidth": 3,
+              "separatorWidth": 3,
+              "index": { "type": "numeral", "format": "01", "size": 35, "lineHeight": 31, "weight": 900, "tracking": -0.05, "color": "fg", "offsetX": -3 }
+            },
+            "marker": { "type": "invert", "line": null, "barFill": "fg", "barFg": "bg", "titleColor": "bg" },
+            "dot": { "outline": { "width": 1, "color": "bg" } },
+            "pill": { "fill": "brand", "fg": "#0a0a0a" },
+            "loading": { "style": "steps", "color": "brand", "height": 3, "steps": 8 },
+            "toolbar": { "fill": "fg", "fg": "bg", "button": { "hoverFill": "bg", "hoverFg": "fg" } },
+            "progress": { "track": "#c4c4c4", "fill": "bg" },
+            "sheet": { "shadow": [[8, 8, 0, 0, "brand"]], "heading": { "size": 30, "lineHeight": 0.95, "tracking": -0.03 } },
+            "errorCard": { "borderWidth": 3, "borderColor": "error" },
+            "button": {
+              "style": "block",
+              "case": "uppercase",
+              "tracking": 0.02,
+              "weight": 900,
+              "size": 12,
+              "primary": { "fill": "fg", "fg": "bg" },
+              "secondary": { "borderWidth": 3, "borderColor": "fg" }
+            }
+          }
+        },
+        {
+          "id": "beton",
+          "name": "Béton",
+          "isDark": false,
+          "palette": "beton",
+          "page": "beton",
+          "typography": "beton",
+          "chrome": {
+            "rule": { "width": 1 },
+            "title": { "tracking": 0.06 },
+            "titleBar": {
+              "ruleWidth": 1,
+              "separatorWidth": 1,
+              "texture": "ruler",
+              "index": {
+                "type": "coordinate",
+                "format": "A1",
+                "size": 10,
+                "weight": 600,
+                "color": "fg",
+                "border": { "width": 1, "color": "fg" },
+                "padX": 3,
+                "padY": 2
+              },
+              "metrics": true
+            },
+            "marker": {
+              "type": "line",
+              "line": { "height": 4, "color": "fg" },
+              "indexFill": "fg",
+              "indexFg": "bg",
+              "titleUnderline": { "thickness": 2, "offset": 3, "color": "signal" }
+            },
+            "dot": { "outline": { "width": 1, "color": "fg" } },
+            "pill": { "fill": "signal", "fg": "onSignal" },
+            "loading": { "style": "steps", "color": "signal", "height": 3, "steps": 8 },
+            "toolbar": { "ruleWidth": 1, "button": { "hoverFill": "fg", "hoverFg": "bg" } },
+            "progress": { "fill": "signal", "outline": { "width": 1, "color": "fg" } },
+            "sheet": { "borderWidth": 1, "shadow": null, "heading": { "decoration": "prefix", "prefix": "01 — ", "prefixFont": "numeric", "prefixSize": 12 } },
+            "toast": { "borderWidth": 1, "shadow": null, "accentEdge": { "side": "left", "width": 6, "color": "signal" } },
+            "errorCard": { "borderColor": "fg" },
+            "button": {
+              "style": "block",
+              "case": "uppercase",
+              "tracking": 0.04,
+              "size": 12,
+              "primary": { "fill": "fg", "fg": "bg" },
+              "secondary": { "borderColor": "fg" }
+            }
+          }
+        },
+        {
+          "id": "candyBlock",
+          "name": "Candy Block",
+          "isDark": false,
+          "palette": "candyBlock",
+          "page": "candyBlock",
+          "typography": "candy",
+          "chrome": {
+            "radius": { "control": 8, "card": 12, "pill": 999, "dot": 999 },
+            "title": { "case": "none", "tracking": 0, "color": "ink" },
+            "titleBar": { "fill": { "cycle": ["candy1", "candy2", "candy3"] }, "fg": "ink", "ruleWidth": 3 },
+            "marker": {
+              "type": "titleBlock",
+              "line": null,
+              "titleBlock": { "fill": "ink", "fg": "paper", "padX": 9, "padY": 2, "radius": 999, "shadow": [[2, 2, 0, 0, "paper"]] }
+            },
+            "dot": { "outline": { "width": 2, "color": "ink" } },
+            "pill": { "fill": "paper", "fg": "ink", "border": { "width": 2, "color": "ink" }, "shadow": [[2, 2, 0, 0, "ink"]], "height": 18 },
+            "loading": { "color": "ink", "height": 4 },
+            "toolbar": {
+              "fill": "paper",
+              "fg": "ink",
+              "button": { "hoverFill": "candy2", "hoverFg": "ink", "hoverOutline": { "width": 2, "color": "ink" }, "hoverShadow": [[2, 2, 0, 0, "ink"]] }
+            },
+            "progress": { "height": 8, "track": "paper", "fill": "candy3", "outline": { "width": 2, "color": "ink" } },
+            "sheet": { "shadow": [[6, 6, 0, 0, "fg"]] },
+            "toast": { "fill": "candy1", "fg": "ink", "shadow": [[5, 5, 0, 0, "fg"]], "undo": { "color": "ink", "underline": true } },
+            "errorCard": { "fill": "paper", "borderWidth": 3, "borderColor": "ink", "shadow": [[5, 5, 0, 0, "ink"]] },
+            "chip": { "fg": "ink", "border": "ink", "borderWidth": 2, "fill": "candy3" },
+            "button": {
+              "style": "block",
+              "weight": 700,
+              "primary": { "fill": "candy1", "fg": "ink", "borderWidth": 2, "borderColor": "ink", "shadow": [[3, 3, 0, 0, "ink"]] },
+              "secondary": { "fill": "paper", "fg": "ink", "borderWidth": 2, "borderColor": "ink", "shadow": [[3, 3, 0, 0, "ink"]] },
+              "pressOffset": 2
+            },
+            "focusRing": { "color": "brand" },
+            "motion": { "hoverMs": 80 }
+          }
+        }
+      ]
+    },
+    {
+      "id": "glasshouse",
+      "name": "Glasshouse",
+      "description": "Glossy glass from the 2000s: translucent bars over an aurora, gel buttons, green orbs.",
+      "appearance": "follows",
+      "typography": "glasshouse",
+      "postFont": "atkinson",
+      "extras": [{ "id": "glass", "default": true }, { "id": "auroraBehindPosts", "default": false }],
+      "chrome": {
+        "radius": { "control": 999, "card": 16, "pill": 999, "dot": 999 },
+        "titleBar": { "fill": "glass", "fg": "fg", "ruleColor": "glass.edge", "separatorColor": "glass.edge", "titlePlate": true },
+        "marker": {
+          "type": "gel",
+          "line": null,
+          "barFill": "gel",
+          "barFg": "glass.gel.fg",
+          "titleColor": "glass.gel.fg",
+          "glow": { "blur": 18, "spread": 2, "color": "glass.gel.glow", "inset": true }
+        },
+        "dot": { "bead": true, "size": 10 },
+        "pill": { "fill": "orb", "fg": "glass.orb.fg", "border": { "width": 1, "color": "glass.orb.edge" }, "height": 18 },
+        "loading": { "style": "stripes", "height": 4, "stripeWidth": 7, "stripeAngle": 115, "periodMs": 800 },
+        "toolbar": {
+          "fill": "glass",
+          "fg": "fg",
+          "ruleColor": "glass.edge",
+          "button": { "shape": "orb", "hoverFill": "gel", "hoverFg": "#ffffff" },
+          "readout": "plate"
+        },
+        "progress": { "height": 8, "track": "glass.well", "fill": "stripes", "stripeWidth": 6, "stripeAngle": 115 },
+        "sheet": {
+          "fill": "glassPanel",
+          "borderColor": "glass.highlight",
+          "shadow": [[0, 0, 0, 1, "glass.edge"], [0, 18, 44, 0, "#0216387f"]],
+          "heading": { "textShadow": "glass.highlightSoft" }
+        },
+        "toast": {
+          "fill": "glassPanel",
+          "borderColor": "glass.highlight",
+          "shadow": [[0, 0, 0, 1, "glass.edge"], [0, 18, 44, 0, "#0216387f"]],
+          "undo": { "color": "glass.linkStrong" }
+        },
+        "errorCard": { "fill": "glassPanel", "borderColor": "glass.highlight", "shadow": [[0, 0, 0, 1, "glass.edge"], [0, 18, 44, 0, "#0216387f"]] },
+        "chip": { "fg": "glass.secondary.fg", "border": "glass.secondary.edge", "fill": "secondaryGel" },
+        "button": {
+          "style": "gel",
+          "primary": { "fill": "gel", "fg": "glass.gel.fg", "borderWidth": 1, "borderColor": "glass.gel.edge" },
+          "secondary": { "fill": "secondaryGel", "fg": "glass.secondary.fg", "borderWidth": 1, "borderColor": "glass.secondary.edge" },
+          "sheenSweepMs": 500
+        },
+        "blur": { "bar": 9, "panel": 14, "saturate": 1.5 },
+        "motion": { "hoverMs": 150 }
+      },
+      "variants": [
+        {
+          "id": "day",
+          "name": "Day",
+          "isDark": false,
+          "palette": "glasshouse",
+          "page": "glasshouse",
+          "glass": {
+            "aurora": {
+              "base": { "angle": 160, "stops": [["#0a56b8", 0], ["#0b86d8", 45], ["#0aa39a", 75], ["#22b866", 100]] },
+              "blobs": [
+                { "rx": 22, "ry": 16, "cx": 30, "cy": 1, "color": "#a6ff8f", "fade": 75 },
+                { "rx": 26, "ry": 18, "cx": 62, "cy": 0, "color": "#7af6ff", "fade": 75 },
+                { "rx": 20, "ry": 14, "cx": 92, "cy": 3, "color": "#56e0b0", "fade": 75 },
+                { "rx": 60, "ry": 60, "cx": 18, "cy": 100, "color": "#7dff9a", "fade": 70 },
+                { "rx": 50, "ry": 50, "cx": 78, "cy": 92, "color": "#5ff2ff", "fade": 70 },
+                { "rx": 40, "ry": 50, "cx": 50, "cy": 55, "color": "#2fd3c9", "fade": 70 }
+              ],
+              "ribbons": [
+                { "rx": 120, "ry": 90, "cx": 8, "cy": 0, "from": 46, "peak": 47.5, "to": 54, "color": "#ffffffd9" },
+                { "rx": 150, "ry": 120, "cx": 88, "cy": 112, "from": 55, "peak": 56.5, "to": 63, "color": "#d7fff0cc" },
+                { "rx": 90, "ry": 70, "cx": 60, "cy": -20, "from": 60, "peak": 61, "to": 67, "color": "#ffffff8c" },
+                { "rx": 130, "ry": 60, "cx": 30, "cy": 118, "from": 62, "peak": 64, "to": 72, "color": "#beff78bf" },
+                { "rx": 110, "ry": 50, "cx": 75, "cy": 78, "from": 64, "peak": 66, "to": 71, "color": "#ffffff99" }
+              ],
+              "css": "radial-gradient(120% 90% at 8% 0%, transparent 46%, #ffffffd9 47.5%, transparent 54%), radial-gradient(150% 120% at 88% 112%, transparent 55%, #d7fff0cc 56.5%, transparent 63%), radial-gradient(90% 70% at 60% -20%, transparent 60%, #ffffff8c 61%, transparent 67%), radial-gradient(130% 60% at 30% 118%, transparent 62%, #beff78bf 64%, transparent 72%), radial-gradient(110% 50% at 75% 78%, transparent 64%, #ffffff99 66%, transparent 71%), radial-gradient(22% 16% at 30% 1%, #a6ff8f 0, transparent 75%), radial-gradient(26% 18% at 62% 0%, #7af6ff 0, transparent 75%), radial-gradient(20% 14% at 92% 3%, #56e0b0 0, transparent 75%), radial-gradient(60% 60% at 18% 100%, #7dff9a 0, transparent 70%), radial-gradient(50% 50% at 78% 92%, #5ff2ff 0, transparent 70%), radial-gradient(40% 50% at 50% 55%, #2fd3c9 0, transparent 70%), linear-gradient(160deg, #0a56b8 0%, #0b86d8 45%, #0aa39a 75%, #22b866 100%)"
+            },
+            "edge": "#06326e8c",
+            "highlight": "#ffffffe5",
+            "highlightSoft": "#ffffff8c",
+            "plate": "#ffffffcc",
+            "gloss": [["#ffffff8c", 0], ["#ffffff33", 46], ["#ffffff00", 50], ["#ffffff1f", 100]],
+            "barTint": "#ffffff3d",
+            "barOpaque": [["#cfe8ff", 0], ["#8ec6f5", 50], ["#a9d6fa", 100]],
+            "sheetTint": "#f0f8ffc2",
+            "sheetOpaque": [["#f8fcff", 0], ["#d9ecfc", 100]],
+            "sheetGloss": "#ffffffb3",
+            "sheen": "#ffffff61",
+            "feedVeil": "#f2f9ffdb",
+            "gel": {
+              "top": "#0f66c2",
+              "bottom": "#073f8a",
+              "edge": "#06326e",
+              "caustic": "#5adcffd9",
+              "glow": "#3cc8ffd9",
+              "fg": "#ffffff",
+              "textShadow": "#00183ce5"
+            },
+            "orb": {
+              "top": "#2a7f10",
+              "bottom": "#175706",
+              "fg": "#ffffff",
+              "edge": "#124404",
+              "glow": "#78ff5ae5",
+              "inner": "#aaff7873",
+              "idle": "#ffffff9e"
+            },
+            "secondary": { "top": "#ffffff", "bottom": "#cfe6fa", "fg": "#0a2540", "edge": "#6ea6d8" },
+            "linkStrong": "#0a56ad",
+            "progressStripes": ["#39c21b", "#7be84a"],
+            "loadingStripes": ["#1b8fe8", "#7fe3ff"],
+            "well": "#001e4638"
+          }
+        },
+        {
+          "id": "night",
+          "name": "Night",
+          "isDark": true,
+          "palette": "glasshouseNight",
+          "page": "glasshouse",
+          "glass": {
+            "aurora": {
+              "base": { "angle": 160, "stops": [["#020a18", 0], ["#06203c", 45], ["#04303a", 75], ["#063a26", 100]] },
+              "blobs": [
+                { "rx": 22, "ry": 16, "cx": 30, "cy": 1, "color": "#15b070", "fade": 75 },
+                { "rx": 26, "ry": 18, "cx": 62, "cy": 0, "color": "#0fa3b8", "fade": 75 },
+                { "rx": 20, "ry": 14, "cx": 92, "cy": 3, "color": "#1a8f9a", "fade": 75 },
+                { "rx": 60, "ry": 60, "cx": 18, "cy": 100, "color": "#12a86a", "fade": 70 },
+                { "rx": 50, "ry": 50, "cx": 78, "cy": 92, "color": "#0fa3b8", "fade": 70 },
+                { "rx": 40, "ry": 50, "cx": 50, "cy": 55, "color": "#0a6f8f", "fade": 70 }
+              ],
+              "ribbons": [
+                { "rx": 130, "ry": 60, "cx": 30, "cy": 118, "from": 62, "peak": 64, "to": 72, "color": "#78ff964d" },
+                { "rx": 110, "ry": 50, "cx": 75, "cy": 78, "from": 64, "peak": 66, "to": 71, "color": "#78f0ff42" },
+                { "rx": 120, "ry": 90, "cx": 8, "cy": 0, "from": 46, "peak": 47.5, "to": 53, "color": "#78ffdc57" },
+                { "rx": 150, "ry": 120, "cx": 88, "cy": 112, "from": 55, "peak": 56.5, "to": 62, "color": "#78dcff4d" },
+                { "rx": 90, "ry": 70, "cx": 60, "cy": -20, "from": 60, "peak": 61, "to": 66, "color": "#a0ffe62e" }
+              ],
+              "css": "radial-gradient(130% 60% at 30% 118%, transparent 62%, #78ff964d 64%, transparent 72%), radial-gradient(110% 50% at 75% 78%, transparent 64%, #78f0ff42 66%, transparent 71%), radial-gradient(120% 90% at 8% 0%, transparent 46%, #78ffdc57 47.5%, transparent 53%), radial-gradient(150% 120% at 88% 112%, transparent 55%, #78dcff4d 56.5%, transparent 62%), radial-gradient(90% 70% at 60% -20%, transparent 60%, #a0ffe62e 61%, transparent 66%), radial-gradient(22% 16% at 30% 1%, #15b070 0, transparent 75%), radial-gradient(26% 18% at 62% 0%, #0fa3b8 0, transparent 75%), radial-gradient(20% 14% at 92% 3%, #1a8f9a 0, transparent 75%), radial-gradient(60% 60% at 18% 100%, #12a86a 0, transparent 70%), radial-gradient(50% 50% at 78% 92%, #0fa3b8 0, transparent 70%), radial-gradient(40% 50% at 50% 55%, #0a6f8f 0, transparent 70%), linear-gradient(160deg, #020a18 0%, #06203c 45%, #04303a 75%, #063a26 100%)"
+            },
+            "edge": "#96e6ff61",
+            "highlight": "#ffffff6b",
+            "highlightSoft": "#ffffff24",
+            "plate": "#020c1ab8",
+            "gloss": [["#ffffff4d", 0], ["#ffffff14", 46], ["#ffffff00", 50], ["#ffffff0d", 100]],
+            "barTint": "#020c1a85",
+            "barOpaque": [["#1d4468", 0], ["#0a2038", 50], ["#123250", 100]],
+            "sheetTint": "#041020d1",
+            "sheetOpaque": [["#163857", 0], ["#0a1f38", 100]],
+            "sheetGloss": "#ffffff29",
+            "sheen": "#ffffff17",
+            "feedVeil": "#05101ecc",
+            "gel": {
+              "top": "#0b6fa0",
+              "bottom": "#053e66",
+              "edge": "#7fe3ff",
+              "caustic": "#6effdccc",
+              "glow": "#46e6ffcc",
+              "fg": "#ffffff",
+              "textShadow": "#00183ce5"
+            },
+            "orb": {
+              "top": "#b6ff8a",
+              "bottom": "#4fd62a",
+              "fg": "#04260a",
+              "edge": "#d8ffc4",
+              "glow": "#78ff5ad9",
+              "inner": "#14781459",
+              "idle": "#020c1a8c"
+            },
+            "secondary": { "top": "#dcecfb", "bottom": "#8fb7dd", "fg": "#06203a", "edge": "#d8ecff" },
+            "linkStrong": "#8fdcff",
+            "progressStripes": ["#39c21b", "#7be84a"],
+            "loadingStripes": ["#1b8fe8", "#7fe3ff"],
+            "well": "#001e4638"
+          }
+        }
+      ]
+    }
+  ],
+  "extras": {
+    "grain": { "name": "Paper grain", "hint": "A fine, still paper texture behind the app and the posts.", "scope": "both", "pageFlag": "grain" },
+    "monoMedia": {
+      "name": "Monochrome media",
+      "hint": "Photos, videos and avatars in grayscale. May use more GPU while a video plays.",
+      "scope": "page",
+      "pageFlag": "monoMedia"
+    },
+    "linkUnderline": {
+      "name": "Underline links",
+      "hint": "Links in posts are underlined, since this skin prints them in the text color.",
+      "scope": "page",
+      "pageFlag": "linkUnderline"
+    },
+    "scanlines": { "name": "Scanlines", "hint": "Still, faint horizontal lines over the posts.", "scope": "page", "pageFlag": "scanlines" },
+    "glass": {
+      "name": "Translucent glass",
+      "hint": "Bars and sheets blur the aurora behind them. Off: opaque glossy bars.",
+      "scope": "chrome",
+      "pageFlag": null
+    },
+    "auroraBehindPosts": { "name": "Aurora behind posts", "hint": "Experimental: a soft aurora shows behind the posts.", "scope": "page", "pageFlag": "aurora" }
+  },
+  "palettes": {
+    "broadsheetInk": {
+      "name": "Broadsheet Ink Day",
+      "isDark": false,
+      "bg": "#f5f3ee",
+      "bg2": "#eae7e0",
+      "bg3": "#dedad1",
+      "fg": "#111111",
+      "fg2": "#45423d",
+      "fg3": "#5f5b54",
+      "brand": "#111111",
+      "brandHover": "#2b2b2b",
+      "brandPressed": "#000000",
+      "onBrand": "#f5f3ee",
+      "border": "#c9c4b8",
+      "chrome": { "text": "#45423d", "rule": "#c9c4b8", "sheet": "#fbfaf7", "accent2": "#111111", "onAccent2": "#f5f3ee", "error": "#a4161a" }
+    },
+    "broadsheetInkNight": {
+      "name": "Broadsheet Ink Night",
+      "isDark": true,
+      "bg": "#0f0f0e",
+      "bg2": "#1a1a18",
+      "bg3": "#262624",
+      "fg": "#f2efe8",
+      "fg2": "#bdb9b0",
+      "fg3": "#96928a",
+      "brand": "#f2efe8",
+      "brandHover": "#ffffff",
+      "brandPressed": "#d6d2c9",
+      "onBrand": "#0f0f0e",
+      "border": "#3b3b37",
+      "chrome": { "text": "#bdb9b0", "rule": "#3b3b37", "sheet": "#1a1a18", "accent2": "#f2efe8", "onAccent2": "#0f0f0e", "error": "#ff8a80" }
+    },
+    "broadsheetColor": {
+      "name": "Broadsheet Color Day",
+      "isDark": false,
+      "bg": "#faf5ea",
+      "bg2": "#f1e9d8",
+      "bg3": "#e6dcc6",
+      "fg": "#1a2433",
+      "fg2": "#465264",
+      "fg3": "#545e6e",
+      "brand": "#a8201a",
+      "brandHover": "#bf2a22",
+      "brandPressed": "#8c1812",
+      "onBrand": "#fff8ee",
+      "border": "#d8ccb2",
+      "chrome": { "text": "#465264", "rule": "#1a2433", "sheet": "#fffaf0", "accent2": "#1d4e89", "onAccent2": "#fff8ee", "error": "#a8201a" }
+    },
+    "broadsheetColorNight": {
+      "name": "Broadsheet Color Night",
+      "isDark": true,
+      "bg": "#17130f",
+      "bg2": "#221c16",
+      "bg3": "#2e261e",
+      "fg": "#f1e8d8",
+      "fg2": "#c2b6a2",
+      "fg3": "#998d7a",
+      "brand": "#ff8f7a",
+      "brandHover": "#ffa391",
+      "brandPressed": "#e87a66",
+      "onBrand": "#17130f",
+      "border": "#43382b",
+      "chrome": { "text": "#c2b6a2", "rule": "#f1e8d8", "sheet": "#221c16", "accent2": "#8fbcf0", "onAccent2": "#17130f", "error": "#ff8f7a" }
+    },
+    "sunsetStrip": {
+      "name": "Sunset Strip",
+      "isDark": true,
+      "bg": "#190d1f",
+      "bg2": "#24132c",
+      "bg3": "#311b3b",
+      "fg": "#fff0ea",
+      "fg2": "#d3b6c6",
+      "fg3": "#a98a9f",
+      "brand": "#ff7d66",
+      "brandHover": "#ff957f",
+      "brandPressed": "#ea6a54",
+      "onBrand": "#2a0a0a",
+      "border": "#4d2c59",
+      "chrome": { "text": "#d3b6c6", "rule": "#84508f", "sheet": "#2a1633", "accent2": "#ffc24a", "onAccent2": "#2a0a0a", "error": "#ff8fb0" }
+    },
+    "acid": {
+      "name": "Acid",
+      "isDark": true,
+      "bg": "#0b0d10",
+      "bg2": "#14171c",
+      "bg3": "#1e232a",
+      "fg": "#f1f4f6",
+      "fg2": "#b3bcc6",
+      "fg3": "#8a94a0",
+      "brand": "#c8ff3e",
+      "brandHover": "#d6ff6e",
+      "brandPressed": "#aee02a",
+      "onBrand": "#111a00",
+      "border": "#2f363f",
+      "chrome": { "text": "#b3bcc6", "rule": "#586371", "sheet": "#171b21", "accent2": "#a98bff", "onAccent2": "#0b0d10", "error": "#ff6b6b" }
+    },
+    "rootGreen": {
+      "name": "Root Green",
+      "isDark": true,
+      "bg": "#050a06",
+      "bg2": "#0b150d",
+      "bg3": "#122216",
+      "fg": "#b9f5c5",
+      "fg2": "#7fd494",
+      "fg3": "#58a86c",
+      "brand": "#39ff6a",
+      "brandHover": "#6bff8f",
+      "brandPressed": "#22d94f",
+      "onBrand": "#031006",
+      "border": "#1f4a2a",
+      "chrome": { "text": "#7fd494", "rule": "#2f7a43", "sheet": "#0b150d", "accent2": "#39ff6a", "onAccent2": "#031006", "error": "#ff6b5e" }
+    },
+    "rootAmber": {
+      "name": "Root Amber",
+      "isDark": true,
+      "bg": "#0a0700",
+      "bg2": "#151004",
+      "bg3": "#231a08",
+      "fg": "#ffdf9e",
+      "fg2": "#dba94a",
+      "fg3": "#b08535",
+      "brand": "#ffb000",
+      "brandHover": "#ffc23d",
+      "brandPressed": "#db9700",
+      "onBrand": "#140d00",
+      "border": "#4d3a10",
+      "chrome": { "text": "#dba94a", "rule": "#7a5c18", "sheet": "#151004", "accent2": "#ffb000", "onAccent2": "#140d00", "error": "#ff7a66" }
+    },
+    "slab": {
+      "name": "Slab",
+      "isDark": true,
+      "bg": "#050505",
+      "bg2": "#111111",
+      "bg3": "#1f1f1f",
+      "fg": "#ffffff",
+      "fg2": "#c9c9c9",
+      "fg3": "#999999",
+      "brand": "#ff5630",
+      "brandHover": "#ff7757",
+      "brandPressed": "#e8431f",
+      "onBrand": "#0a0a0a",
+      "border": "#3d3d3d",
+      "chrome": { "text": "#c9c9c9", "rule": "#ffffff", "sheet": "#050505", "accent2": "#ffffff", "onAccent2": "#050505", "error": "#ff5630" }
+    },
+    "beton": {
+      "name": "Béton",
+      "isDark": false,
+      "bg": "#d2d3d2",
+      "bg2": "#c2c4c3",
+      "bg3": "#b1b3b2",
+      "fg": "#0b0b0b",
+      "fg2": "#2e3030",
+      "fg3": "#3f4242",
+      "brand": "#8f2b00",
+      "brandHover": "#a63300",
+      "brandPressed": "#752300",
+      "onBrand": "#ffffff",
+      "border": "#8e9190",
+      "chrome": { "text": "#2e3030", "rule": "#0b0b0b", "sheet": "#dcdddc", "accent2": "#0b0b0b", "onAccent2": "#d2d3d2", "error": "#961313" },
+      "colors": { "signal": "#ff5a1f", "onSignal": "#0b0b0b" }
+    },
+    "candyBlock": {
+      "name": "Candy Block",
+      "isDark": false,
+      "bg": "#f3eeff",
+      "bg2": "#e6defc",
+      "bg3": "#d8cdf7",
+      "fg": "#0d0d0d",
+      "fg2": "#3a3644",
+      "fg3": "#524d5e",
+      "brand": "#5a23e0",
+      "brandHover": "#6b38e8",
+      "brandPressed": "#4a1bc0",
+      "onBrand": "#ffffff",
+      "border": "#0d0d0d",
+      "chrome": { "text": "#3a3644", "rule": "#0d0d0d", "sheet": "#ffffff", "accent2": "#0d0d0d", "onAccent2": "#ffffff", "error": "#c4162a" },
+      "colors": { "candy1": "#ffd43b", "candy2": "#ff8fd8", "candy3": "#3ddbb0", "ink": "#0d0d0d", "paper": "#ffffff" }
+    },
+    "glasshouse": {
+      "name": "Glasshouse Day",
+      "isDark": false,
+      "bg": "#eef7ff",
+      "bg2": "#dcedfb",
+      "bg3": "#c6e0f6",
+      "fg": "#0a2540",
+      "fg2": "#33506b",
+      "fg3": "#3f5871",
+      "brand": "#0858b0",
+      "brandHover": "#0a66c8",
+      "brandPressed": "#064a94",
+      "onBrand": "#ffffff",
+      "border": "#a7c9e8",
+      "chrome": { "text": "#0a2540", "rule": "#5f8fc0", "sheet": "#f8fbff", "accent2": "#2a7f10", "onAccent2": "#ffffff", "error": "#a3180f" }
+    },
+    "glasshouseNight": {
+      "name": "Glasshouse Night",
+      "isDark": true,
+      "bg": "#071626",
+      "bg2": "#0e2540",
+      "bg3": "#173657",
+      "fg": "#eaf6ff",
+      "fg2": "#a9c6e0",
+      "fg3": "#8fb0d0",
+      "brand": "#5cc8ff",
+      "brandHover": "#80d5ff",
+      "brandPressed": "#3fb3ee",
+      "onBrand": "#04213a",
+      "border": "#24486f",
+      "chrome": { "text": "#eaf6ff", "rule": "#4a76ad", "sheet": "#0e2540", "accent2": "#8dff6a", "onAccent2": "#04260a", "error": "#ffb3ab" }
+    }
+  },
+  "typography": [
+    { "id": "system", "name": "System", "listed": true, "sample": "The native look", "display": null, "text": null, "numeric": null, "control": null },
+    {
+      "id": "technical",
+      "name": "Technical",
+      "listed": true,
+      "sample": "Grotesk titles, mono counts",
+      "display": { "file": "SpaceGrotesk.woff2", "axes": { "wght": 600 } },
+      "text": null,
+      "numeric": { "file": "IBMPlexMono-Regular.woff2", "bold": "IBMPlexMono-SemiBold.woff2" },
+      "control": null
+    },
+    {
+      "id": "plex",
+      "name": "Plex",
+      "listed": true,
+      "sample": "One family: IBM Plex",
+      "display": { "file": "IBMPlexSans.woff2", "axes": { "wght": 600 } },
+      "text": { "file": "IBMPlexSans.woff2", "axes": { "wght": 400 } },
+      "numeric": { "file": "IBMPlexMono-Regular.woff2", "bold": "IBMPlexMono-SemiBold.woff2" },
+      "control": null
+    },
+    {
+      "id": "character",
+      "name": "Character",
+      "listed": true,
+      "sample": "Lively titles, legible text",
+      "display": { "file": "BricolageGrotesque.woff2", "axes": { "wght": 650 }, "followsSize": true },
+      "text": { "file": "AtkinsonHyperlegibleNext.woff2", "axes": { "wght": 400 } },
+      "numeric": null,
+      "control": null
+    },
+    {
+      "id": "editorial",
+      "name": "Editorial",
+      "listed": true,
+      "sample": "Serif titles, Inter text",
+      "display": { "file": "Newsreader.woff2", "axes": { "wght": 600 }, "followsSize": true },
+      "text": { "file": "Inter.woff2", "axes": { "wght": 400 }, "followsSize": true },
+      "numeric": null,
+      "control": null
+    },
+    {
+      "id": "softSerif",
+      "name": "Soft Serif",
+      "listed": true,
+      "sample": "A soft serif, legible text",
+      "display": { "file": "Fraunces.woff2", "axes": { "wght": 600, "SOFT": 50, "WONK": 0 }, "followsSize": true },
+      "text": { "file": "AtkinsonHyperlegibleNext.woff2", "axes": { "wght": 400 } },
+      "numeric": null,
+      "control": null
+    },
+    {
+      "id": "broadsheet",
+      "name": "Broadsheet",
+      "listed": true,
+      "sample": "Newspaper serifs throughout",
+      "display": { "file": "Newsreader.woff2", "axes": { "wght": 700 }, "followsSize": true },
+      "text": { "file": "SourceSerif4.woff2", "axes": { "wght": 400 }, "followsSize": true },
+      "numeric": { "file": "SourceSerif4.woff2", "axes": { "wght": 600 }, "followsSize": true, "tabular": true },
+      "control": null
+    },
+    {
+      "id": "terminal",
+      "name": "Terminal",
+      "listed": true,
+      "sample": "Monospace everywhere",
+      "display": { "file": "IBMPlexMono-SemiBold.woff2" },
+      "text": { "file": "IBMPlexMono-Regular.woff2" },
+      "numeric": { "file": "IBMPlexMono-Regular.woff2", "bold": "IBMPlexMono-SemiBold.woff2" },
+      "control": { "file": "IBMPlexMono-Regular.woff2", "bold": "IBMPlexMono-SemiBold.woff2" }
+    },
+    {
+      "id": "monolith",
+      "name": "Monolith",
+      "listed": true,
+      "sample": "Heavy Inter, nothing else",
+      "display": { "file": "Inter.woff2", "axes": { "wght": 900 }, "followsSize": true },
+      "text": { "file": "Inter.woff2", "axes": { "wght": 400 }, "followsSize": true },
+      "numeric": { "file": "Inter.woff2", "axes": { "wght": 600 }, "followsSize": true, "tabular": true },
+      "control": { "file": "Inter.woff2", "axes": { "wght": 600 }, "followsSize": true }
+    },
+    {
+      "id": "glasshouse",
+      "name": "Glasshouse",
+      "listed": true,
+      "sample": "Friendly and very legible",
+      "display": { "file": "AtkinsonHyperlegibleNext.woff2", "axes": { "wght": 700 } },
+      "text": { "file": "AtkinsonHyperlegibleNext.woff2", "axes": { "wght": 400 } },
+      "numeric": { "file": "AtkinsonHyperlegibleNext.woff2", "axes": { "wght": 600 }, "tabular": true },
+      "control": { "file": "AtkinsonHyperlegibleNext.woff2", "axes": { "wght": 600 } }
+    },
+    {
+      "id": "acid",
+      "name": "Acid",
+      "listed": false,
+      "sample": "",
+      "display": { "file": "SpaceGrotesk.woff2", "axes": { "wght": 700 } },
+      "text": null,
+      "numeric": { "file": "IBMPlexMono-Regular.woff2", "bold": "IBMPlexMono-SemiBold.woff2" },
+      "control": null
+    },
+    {
+      "id": "beton",
+      "name": "Béton",
+      "listed": false,
+      "sample": "",
+      "display": { "file": "Inter.woff2", "axes": { "wght": 900 }, "followsSize": true },
+      "text": { "file": "Inter.woff2", "axes": { "wght": 400 }, "followsSize": true },
+      "numeric": { "file": "IBMPlexMono-Regular.woff2", "bold": "IBMPlexMono-SemiBold.woff2" },
+      "control": { "file": "IBMPlexMono-Regular.woff2", "bold": "IBMPlexMono-SemiBold.woff2" }
+    },
+    {
+      "id": "candy",
+      "name": "Candy",
+      "listed": false,
+      "sample": "",
+      "display": { "file": "BricolageGrotesque.woff2", "axes": { "wght": 800 }, "followsSize": true },
+      "text": { "file": "Inter.woff2", "axes": { "wght": 400 }, "followsSize": true },
+      "numeric": { "file": "Inter.woff2", "axes": { "wght": 600 }, "followsSize": true, "tabular": true },
+      "control": { "file": "Inter.woff2", "axes": { "wght": 700 }, "followsSize": true }
+    }
+  ],
+  "postFonts": [
+    { "id": "x", "name": "𝕏 Default", "stack": null, "file": null },
+    { "id": "system", "name": "System", "stack": "-apple-system, system-ui, 'Segoe UI', Ubuntu, Cantarell, sans-serif", "file": null },
+    { "id": "inter", "name": "Inter", "stack": "TwitterChirp, -apple-system, system-ui, 'Segoe UI', sans-serif", "file": "Inter.woff2" },
+    {
+      "id": "atkinson",
+      "name": "Atkinson Hyperlegible Next",
+      "stack": "TwitterChirp, -apple-system, system-ui, 'Segoe UI', sans-serif",
+      "file": "AtkinsonHyperlegibleNext.woff2"
+    },
+    {
+      "id": "plexSans",
+      "name": "IBM Plex Sans",
+      "stack": "TwitterChirp, -apple-system, system-ui, 'Segoe UI', sans-serif",
+      "file": "IBMPlexSans.woff2"
+    },
+    { "id": "literata", "name": "Literata", "stack": "Georgia, 'Times New Roman', serif", "file": "Literata.woff2" },
+    { "id": "sourceSerif", "name": "Source Serif 4", "stack": "Georgia, 'Times New Roman', serif", "file": "SourceSerif4.woff2" },
+    {
+      "id": "plexMono",
+      "name": "IBM Plex Mono",
+      "stack": "ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace",
+      "file": "IBMPlexMono-Light.woff2",
+      "boldFile": "IBMPlexMono-SemiBold.woff2",
+      "sizeAdjust": 93
+    }
+  ],
+  "fonts": {
+    "SpaceGrotesk.woff2": { "family": "Space Grotesk", "weight": "300 700" },
+    "IBMPlexMono-Light.woff2": { "family": "IBM Plex Mono", "weight": "300" },
+    "IBMPlexMono-Regular.woff2": { "family": "IBM Plex Mono", "weight": "400" },
+    "IBMPlexMono-SemiBold.woff2": { "family": "IBM Plex Mono", "weight": "600" },
+    "IBMPlexSans.woff2": { "family": "IBM Plex Sans", "weight": "variable" },
+    "BricolageGrotesque.woff2": { "family": "Bricolage Grotesque", "weight": "variable" },
+    "AtkinsonHyperlegibleNext.woff2": { "family": "Atkinson Hyperlegible Next", "weight": "variable" },
+    "Newsreader.woff2": { "family": "Newsreader", "weight": "variable" },
+    "Inter.woff2": { "family": "Inter", "weight": "variable" },
+    "Fraunces.woff2": { "family": "Fraunces", "weight": "variable" },
+    "Literata.woff2": { "family": "Literata", "weight": "variable" },
+    "SourceSerif4.woff2": { "family": "Source Serif 4", "weight": "variable" }
+  },
+  "textures": {
+    "grain": {
+      "about": "Static paper grain behind title bars, toolbar, sheets, toasts and cards. One 180 px noise tile drawn at 90 px. Dark specks on light palettes, light specks on dark ones. Off with Increase Contrast.",
+      "tile": 90,
+      "noise": { "type": "fractalNoise", "baseFrequency": 0.85, "octaves": 2, "seed": 7 },
+      "onLight": {
+        "speck": "#000000",
+        "alphaSlope": 0.25,
+        "alphaOffset": -0.09,
+        "image": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .25 0 0 0 -.09'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"
+      },
+      "onDark": {
+        "speck": "#ffffff",
+        "alphaSlope": 0.1875,
+        "alphaOffset": -0.07,
+        "image": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 .1875 0 0 0 -.07'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"
+      }
+    },
+    "halftone": { "about": "Dot screen on title bars and toolbar (Acid).", "dot": "#ffffff17", "dotRadius": 0.8, "pitch": 6 },
+    "horizon": {
+      "about": "Active title bar of Sunset Strip: a brand wash fading to the right over 1 px horizon stripes.",
+      "wash": { "from": "brand/26", "to": "transparent", "end": 75 },
+      "stripe": "accent2/12",
+      "stripeHeight": 1,
+      "stripeGap": 4
+    },
+    "ruler": {
+      "about": "Ruler ticks along the bottom edge of title bars (Béton).",
+      "color": "fg",
+      "minor": { "every": 10, "height": 3 },
+      "major": { "every": 50, "height": 6 },
+      "width": 1
+    }
+  },
+  "chromeDefaults": {
+    "radius": { "control": 6, "card": 10, "pill": 999, "dot": 999 },
+    "rule": { "width": 1, "color": "rule" },
+    "title": { "case": "none", "tracking": 0, "color": "fg" },
+    "titleBar": {
+      "fill": "bg",
+      "fg": "text",
+      "ruleWidth": 1,
+      "ruleColor": "rule",
+      "separatorWidth": 1,
+      "separatorColor": "rule",
+      "texture": null,
+      "index": null,
+      "metrics": false
+    },
+    "marker": { "type": "line", "line": { "height": 2, "color": "brandText" } },
+    "dot": { "outline": null, "bead": false },
+    "pill": { "fill": "brand", "fg": "onBrand", "border": null, "shadow": null, "height": 16 },
+    "loading": { "style": "slide", "color": "brandText", "height": 2, "steps": null },
+    "toolbar": {
+      "fill": "bg",
+      "fg": "text",
+      "ruleWidth": 1,
+      "ruleColor": "rule",
+      "texture": null,
+      "button": { "shape": "control", "hoverFill": "fg/10", "hoverFg": "fg", "hoverOutline": null, "hoverShadow": null },
+      "readout": null
+    },
+    "progress": { "height": 4, "track": "fg/16", "fill": "brandText", "outline": null },
+    "sheet": {
+      "fill": "sheet",
+      "borderWidth": 1,
+      "borderColor": "border",
+      "shadow": [[0, 10, 30, 0, "#0000002e"]],
+      "accentEdge": null,
+      "heading": { "decoration": null, "size": null, "lineHeight": null, "tracking": null }
+    },
+    "toast": {
+      "fill": "sheet",
+      "fg": "fg",
+      "borderWidth": 1,
+      "borderColor": "border",
+      "shadow": [[0, 6, 18, 0, "#00000033"]],
+      "accentEdge": null,
+      "undo": { "color": "accent2", "underline": false }
+    },
+    "errorCard": { "fill": "bg", "borderWidth": 1, "borderColor": "border", "shadow": null, "titleColor": "error", "titlePrefix": null },
+    "chip": { "fg": "accent2", "border": "accent2", "borderWidth": 1, "fill": null },
+    "button": {
+      "style": "flat",
+      "case": "none",
+      "tracking": 0,
+      "weight": 600,
+      "size": 13,
+      "primary": { "fill": "brand", "fg": "onBrand", "borderWidth": 0, "borderColor": null, "shadow": null },
+      "secondary": { "fill": null, "fg": "fg", "borderWidth": 1, "borderColor": "border", "shadow": null },
+      "pressOffset": 0
+    },
+    "focusRing": { "color": "brandText", "width": 2 },
+    "motion": { "hoverMs": 120 }
+  }
+}

@@ -13,6 +13,14 @@
 
 @font-face {
   font-family: 'XDeck IBM Plex Mono';
+  src: url('fonts/IBMPlexMono-Light.woff2') format('woff2');
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'XDeck IBM Plex Mono';
   src: url('fonts/IBMPlexMono-Regular.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
@@ -117,6 +125,8 @@
   --display-variation: normal;
   --font-text: var(--font-ui);
   --font-num: var(--font-ui);
+  --num-figures: tabular-nums;
+  --font-control: var(--font-ui);
   color-scheme: light;
 }
 
@@ -162,7 +172,7 @@ button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 .title-bar:focus-visible {
-  outline: 2px solid var(--accent-text);
+  outline: 2px solid var(--focus-ring, var(--accent-text));
   outline-offset: 2px;
 }
 
@@ -343,7 +353,7 @@ button:disabled {
 }
 
 .title-bar .title-back:focus-visible {
-  outline: 2px solid var(--accent-text);
+  outline: 2px solid var(--focus-ring, var(--accent-text));
   outline-offset: -2px;
 }
 
@@ -1312,11 +1322,348 @@ kbd {
   color: var(--text-strong);
 }
 
-/* Themes: 4 cards per row, 112×76 each (a preview, then the name), the accent swatches, then the
-   Typography cards (3 per row) and the Post Font list. The sheet scrolls on short screens. */
+/* Skins: the skin cards (3 per row), the variant control, the effects, then Customize: the theme
+   cards (4 per row, 112×76 each), the accent swatches, the Typography cards (3 per row) and the
+   Post Font list. The body scrolls; Done stays at the bottom. */
 
-.sheet.themes {
+.sheet.skins {
   width: auto;
+  max-height: min(100%, 720px);
+  padding: 0;
+  overflow: hidden;
+  gap: 0;
+}
+
+.sheet.skins .sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 20px 20px 12px;
+  overflow-y: auto;
+}
+
+.sheet.skins .sheet-footer {
+  flex: none;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+}
+
+.skin-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.skin-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 152px);
+  gap: 12px;
+}
+
+.skin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 152px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-strong);
+}
+
+.skin-card:focus-visible {
+  outline: none;
+}
+
+.skin-card:focus-visible .skin-preview {
+  outline: 2px solid var(--focus-ring, var(--accent-text));
+  outline-offset: 3px;
+}
+
+/* The miniature: everything in it reads only the --pv-… variables of its own skin. */
+.skin-preview {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 86px;
+  overflow: hidden;
+  border-radius: var(--pv-radius-card);
+  background: var(--pv-wall);
+  box-shadow: inset 0 0 0 1px var(--border);
+  text-align: left;
+}
+
+.pv-bar {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--pv-rule);
+  background: var(--pv-bar);
+  color: var(--pv-bar-fg);
+}
+
+.pv-marker {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 2px;
+  background: var(--pv-marker);
+}
+
+.skin-preview[data-marker='doubleRule'] .pv-marker {
+  height: 4px;
+  border-top: 1px solid var(--pv-marker);
+  border-bottom: 1px solid var(--pv-marker);
+  background: none;
+}
+
+.skin-preview:is([data-marker='invert'], [data-marker='gel']) .pv-marker {
+  height: auto;
+  bottom: 0;
+}
+
+.skin-preview[data-marker='titleBlock'] .pv-marker {
+  display: none;
+}
+
+.pv-title {
+  position: relative;
+  overflow: hidden;
+  color: var(--pv-fg);
+  font-family: var(--pv-display);
+  font-size: 11px;
+  font-weight: var(--pv-display-weight);
+  font-variation-settings: var(--pv-display-variation);
+  text-transform: var(--pv-title-case);
+  white-space: nowrap;
+}
+
+.skin-preview[data-marker='prompt'] .pv-title::before {
+  content: '> ' / '';
+  color: var(--pv-marker);
+}
+
+.skin-preview:is([data-marker='invert'], [data-marker='gel']) .pv-title {
+  color: var(--pv-marker-fg);
+}
+
+.skin-preview[data-marker='titleBlock'] .pv-title {
+  padding: 0 5px;
+  border-radius: var(--pv-radius-pill);
+  background: var(--pv-marker);
+  color: var(--pv-marker-fg);
+}
+
+.pv-pill {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  min-width: 14px;
+  height: 13px;
+  padding: 0 4px;
+  border-radius: var(--pv-radius-pill);
+  background: var(--pv-pill);
+  color: var(--pv-pill-fg);
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.pv-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 8px;
+  background: var(--pv-bg);
+  color: var(--pv-fg);
+  font-family: var(--pv-post);
+  font-weight: var(--pv-post-weight);
+}
+
+.pv-line {
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pv-line.short {
+  color: var(--pv-text);
+  font-size: 10px;
+}
+
+.pv-button {
+  position: absolute;
+  right: 8px;
+  bottom: 7px;
+  padding: 1px 8px;
+  border-radius: var(--pv-radius);
+  background: var(--pv-button);
+  color: var(--pv-button-fg);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+/* The selected card: a 2 px ring and a checkmark (the accent can be the text color, as in Ink). */
+.skin-card[aria-checked='true'] .skin-preview {
+  box-shadow: 0 0 0 2px var(--accent-text);
+}
+
+.skin-card[aria-checked='true'] .skin-preview::after {
+  content: '✓' / '';
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent-text);
+  color: var(--sheet);
+  font: 700 11px/1 var(--font-ui);
+}
+
+.skin-name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font: 12px/14px var(--font-ui);
+}
+
+.skin-name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.customized-dot {
+  display: none;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-text);
+}
+
+.skin-card.customized .customized-dot {
+  display: inline-block;
+}
+
+.segmented {
+  display: inline-flex;
+  align-self: flex-start;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+
+.segment {
+  padding: 4px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text-strong);
+}
+
+.segment + .segment {
+  border-left: 1px solid var(--border);
+}
+
+.segment:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+.segment[aria-checked='true'] {
+  background: var(--text-strong);
+  color: var(--sheet);
+}
+
+.segment:focus-visible {
+  outline-offset: -3px;
+}
+
+.extras-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.extra-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.extra-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.extra-name {
+  color: var(--text-strong);
+}
+
+.switch.small {
+  width: 40px;
+  height: 22px;
+  border-radius: 11px;
+}
+
+.switch.small .knob {
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+}
+
+.switch.small[aria-checked='true'] .knob {
+  left: 21px;
+}
+
+.disclosure {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--text-strong);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.disclosure-arrow {
+  width: 0;
+  height: 0;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 6px solid currentColor;
+}
+
+.disclosure[aria-expanded='true'] .disclosure-arrow {
+  transform: rotate(90deg);
+}
+
+.customize {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.actions.start {
+  justify-content: flex-start;
 }
 
 .theme-grid {
@@ -1363,7 +1710,7 @@ kbd {
 }
 
 .theme-card:focus-visible .theme-preview {
-  outline: 2px solid var(--accent-text);
+  outline: 2px solid var(--focus-ring, var(--accent-text));
   outline-offset: 3px;
 }
 
@@ -1426,57 +1773,10 @@ kbd {
 }
 
 /*
- * Typography. <html> and each Typography card have data-typography; it sets the roles' fonts.
- * Small controls (buttons, menus, tooltips, the toolbar) keep the system font.
+ * Typography. The main process sets each role's font as custom properties (skins.ts
+ * typographyCssVars) on <html> and on each Typography card; :root above has the system font's.
+ * Menus and tooltips keep the system font.
  */
-[data-typography='system'] {
-  --font-display: var(--font-ui);
-  --display-weight: 600;
-  --display-variation: normal;
-  --font-text: var(--font-ui);
-  --font-num: var(--font-ui);
-}
-
-[data-typography='technical'] {
-  --font-display: 'XDeck Space Grotesk', var(--font-ui);
-  --display-weight: 600;
-  --display-variation: normal;
-  --font-text: var(--font-ui);
-  --font-num: 'XDeck IBM Plex Mono', ui-monospace, monospace;
-}
-
-[data-typography='plex'] {
-  --font-display: 'XDeck IBM Plex Sans', var(--font-ui);
-  --display-weight: 600;
-  --display-variation: normal;
-  --font-text: 'XDeck IBM Plex Sans', var(--font-ui);
-  --font-num: 'XDeck IBM Plex Mono', ui-monospace, monospace;
-}
-
-[data-typography='character'] {
-  --font-display: 'XDeck Bricolage Grotesque', var(--font-ui);
-  --display-weight: 650;
-  --display-variation: normal;
-  --font-text: 'XDeck Atkinson Hyperlegible Next', var(--font-ui);
-  --font-num: var(--font-ui);
-}
-
-[data-typography='editorial'] {
-  --font-display: 'XDeck Newsreader', var(--font-ui);
-  --display-weight: 600;
-  --display-variation: normal;
-  --font-text: 'XDeck Inter', var(--font-ui);
-  --font-num: var(--font-ui);
-}
-
-[data-typography='softSerif'] {
-  --font-display: 'XDeck Fraunces', var(--font-ui);
-  --display-weight: 600;
-  --display-variation: 'SOFT' 50, 'WONK' 0;
-  --font-text: 'XDeck Atkinson Hyperlegible Next', var(--font-ui);
-  --font-num: var(--font-ui);
-}
-
 /* Display: column titles, sheet and screen headings, card titles, the Undo toast. Same sizes;
    the optical size follows the size (font-optical-sizing is auto). */
 :root:not([data-typography='system'])
@@ -1492,10 +1792,15 @@ kbd {
   font-family: var(--font-text);
 }
 
-/* Numeric: a monospaced font where the route has one; otherwise the system font's tabular digits. */
-:root:is([data-typography='technical'], [data-typography='plex'])
-  :is(.title-bar .unread-pill, .zoom-level, .notice-detail) {
+/* Numeric: the piece's numeric font where it has one; otherwise the system font's tabular digits. */
+:root[data-has-numeric] :is(.title-bar .unread-pill, .zoom-level, .notice-detail, .title-index, .title-metrics) {
   font-family: var(--font-num);
+  font-variant-numeric: var(--num-figures);
+}
+
+/* Control: buttons, chips and the toolbar's labels, where the piece has a control font. */
+:root[data-has-control] :is(button, .sign-in-chip, #toolbar, .chip) {
+  font-family: var(--font-control);
 }
 
 /* Both as wide as the theme cards: they take no room of their own when the sheet sizes itself. */
@@ -1535,7 +1840,7 @@ kbd {
 }
 
 .typography-card:focus-visible {
-  outline: 2px solid var(--accent-text);
+  outline: 2px solid var(--focus-ring, var(--accent-text));
   outline-offset: 3px;
 }
 
@@ -1592,7 +1897,7 @@ kbd {
 }
 
 .post-font-row:focus-visible {
-  outline: 2px solid var(--accent-text);
+  outline: 2px solid var(--focus-ring, var(--accent-text));
   outline-offset: 2px;
 }
 
@@ -1603,31 +1908,8 @@ kbd {
   white-space: nowrap;
 }
 
-/* Each name in its own font, as 𝕏's pages will show it. */
-.post-font-row[data-post-font='x'] {
-  font-family: TwitterChirp, var(--font-ui);
-}
-
-.post-font-row[data-post-font='system'] {
-  font-family: var(--font-ui);
-}
-
-.post-font-row[data-post-font='inter'] {
-  font-family: 'XDeck Inter', var(--font-ui);
-}
-
-.post-font-row[data-post-font='atkinson'] {
-  font-family: 'XDeck Atkinson Hyperlegible Next', var(--font-ui);
-}
-
-.post-font-row[data-post-font='plexSans'] {
-  font-family: 'XDeck IBM Plex Sans', var(--font-ui);
-}
-
-.post-font-row[data-post-font='literata'] {
-  font-family: 'XDeck Literata', Georgia, serif;
-}
-
-.post-font-row[data-post-font='sourceSerif'] {
-  font-family: 'XDeck Source Serif 4', Georgia, serif;
+/* Each name in its own font, as 𝕏's pages will show it (skins.ts postFontCss). */
+.post-font-row {
+  font-family: var(--post-family, var(--font-ui));
+  font-weight: var(--post-weight, inherit);
 }

@@ -2,6 +2,23 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.14.0
+
+### Added
+- **Skins.** The toolbar's palette button is now **Skins** (View → Skin on macOS): one click changes colors, type, borders, title bars, the toolbar, sheets and a few effects inside 𝕏's pages.
+  - **Broadsheet Ink** (Day, Night): a morning paper with serif headlines, a fine paper grain, underlined links and, optionally, photos and videos in grayscale (on by default).
+  - **Broadsheet Color** (Day, Night): ivory paper with vermilion and navy, and the same grain.
+  - **Neon Drift** (Sunset Strip, Acid): coral-to-gold gradients on aubergine, or acid lime and ultraviolet on graphite. Optional scanlines.
+  - **Root** (Green, Amber): a terminal in IBM Plex Mono, with a `> title ▮` prompt on the active column, phosphor names and a lighter post text.
+  - **Monolith** (Slab, Béton, Candy Block): a black slab with huge column numbers, raw concrete with a ruler and coordinates, or neo-brutalist candy colors with hard shadows.
+  - **Glasshouse** (Day, Night): translucent glass bars over an aurora, gel buttons and glowing orbs. Falls back to opaque glass with Reduce Transparency or Increase Contrast.
+- **Customize** in the Skins sheet keeps the theme, accent, typography and post font pickers. Each skin remembers your changes; **Reset** goes back to the skin's own.
+- Day/Night skins follow the light or dark mode, including Match System.
+
+### Changed
+- Your current theme, accent, typography and post font move into the **𝕏 Default** skin, so nothing changes until you pick another skin.
+- Skins respect Reduce Motion (no shimmer or moving bars) and Increase Contrast (no textures or glows).
+
 ## 1.13.0
 
 ### Added

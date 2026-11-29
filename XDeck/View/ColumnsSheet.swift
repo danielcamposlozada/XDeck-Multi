@@ -142,8 +142,7 @@ struct ColumnsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Columns")
-                .font(typography.display(size: 17, fallback: .title2.bold()))
+            SkinHeading("Columns", size: 17, fallback: .title2.bold())
 
             List {
                 ForEach(columns) { column in
@@ -200,6 +199,7 @@ struct ColumnsSheet: View {
                     Spacer()
                     Button("Add Column", action: addColumn)
                         .disabled(!canAddColumn)
+                        .skinButton(.secondary)
                 }
             }
 
@@ -209,12 +209,14 @@ struct ColumnsSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .skinButton(.secondary)
                 Button("Save") {
                     onSave(columns)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(columns.isEmpty)
+                .skinButton(.primary)
             }
         }
         .padding(20)
@@ -247,7 +249,7 @@ struct ColumnsSheet: View {
             HStack(spacing: 5) {
                 // Decorative: the account text next to it names the account.
                 if let hex = accountColors[column.accountKey] {
-                    AccountDot(color: Color(hex: hex))
+                    SkinAccountDot(color: Color(hex: hex))
                 }
                 if let account = column.account, !column.accountKey.isEmpty {
                     Text(account)

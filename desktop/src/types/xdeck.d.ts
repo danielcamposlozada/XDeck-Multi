@@ -20,40 +20,89 @@ declare namespace XDeckIpc {
   type ThemeId = 'x' | 'nord' | 'dracula' | 'solarizedDark' | 'solarizedLight' | 'sepia' | 'highContrast'
     | 'catppuccinMocha' | 'catppuccinLatte' | 'tokyoNight' | 'gruvboxDark' | 'gruvboxLight' | 'rosePine' | 'oneDark' | 'everforest';
 
-  type TypographyId = 'system' | 'technical' | 'plex' | 'character' | 'editorial' | 'softSerif';
-  type PostFontId = 'x' | 'system' | 'inter' | 'atkinson' | 'plexSans' | 'literata' | 'sourceSerif';
+  /** A Typography piece or a Post Font of shared/skins.json. */
+  type TypographyId = string;
+  type PostFontId = string;
 
-  /** A card of the Themes sheet: the theme's name and its preview's colors. */
+  /** A card of the theme grid: the theme's name and its preview's colors. */
   interface ThemeCard {
-    id: ThemeId;
+    id: string;
     name: string;
     bg: string;
     fg: string;
     brand: string;
   }
 
-  /** The Themes sheet, while it is open. */
-  interface ThemesSheet {
-    cards: ThemeCard[];
-    theme: ThemeId;
-    /** null is Theme Default. */
+  /**
+   * How the host page paints the current skin and typography: data attributes on <html> and CSS
+   * custom properties (skins.css reads them). Skin "none" has no variables, so 1.13.0's look stays.
+   */
+  interface HostLook {
+    skin: string;
+    variant: string;
+    /** The extras that are on. */
+    extras: string[];
+    typography: string;
+    /** The typography has a numeric or a control face (else those keep the system font). */
+    hasNumeric: boolean;
+    hasControl: boolean;
+    /** Chrome words skins.css switches on: marker.type, loading.style, button.style, sheet.heading.decoration. */
+    marker: string;
+    loading: string;
+    button: string;
+    heading: string;
+    /** The decorative column index before the icon, and Béton's column metrics. */
+    index: 'numeral' | 'coordinate' | null;
+    metrics: boolean;
+    vars: Record<string, string>;
+  }
+
+  /** A skin card of the Skins sheet. */
+  interface SkinCard {
+    id: string;
+    name: string;
+    description: string;
+    isCustomized: boolean;
+    /** The miniature's colors and fonts, as CSS variables (--pv-…). */
+    preview: Record<string, string>;
+  }
+
+  /** The Skins sheet, while it is open. */
+  interface SkinsSheet {
+    cards: SkinCard[];
+    skin: string;
+    skinName: string;
+    variants: { id: string; name: string }[];
+    variant: string;
+    /** Day/Night variants follow Appearance; disabled while a theme sets the mode. */
+    variantsFollowAppearance: boolean;
+    variantsDisabled: boolean;
+    extras: { id: string; name: string; hint: string; isOn: boolean }[];
+    themes: ThemeCard[];
+    theme: string;
+    /** null is Skin Default. */
     accent: string | null;
-    /** The accent swatches after Theme Default. */
+    /** The skin's own accent, for the Skin Default swatch. */
+    skinBrand: string;
     accents: { name: string; color: string }[];
-    /** The app's fonts (Typography cards, drawn in their own fonts by host.css). */
-    typographies: { id: TypographyId; name: string }[];
-    /** The font of 𝕏's pages (Post Font list, each name in its own font). */
-    postFonts: { id: PostFontId; name: string }[];
-    postFont: PostFontId;
+    /** Typography cards, each with the CSS variables that draw it in its fonts. */
+    typographies: { id: string; name: string; vars: Record<string, string> }[];
+    /** The checked Typography card; null when the variant's own unlisted piece is in use ("Skin Default"). */
+    typography: string | null;
+    /** Shown first when the skin's own piece isn't listed. */
+    defaultTypography: { name: string; vars: Record<string, string> } | null;
+    postFonts: { id: string; name: string; family: string; weight: string }[];
+    postFont: string;
+    canReset: boolean;
   }
 
   type HostState =
-    | { mode: 'loading'; background: string; typography: TypographyId }
+    | { mode: 'loading'; background: string; look: HostLook }
     | {
         mode: 'login';
         background: string;
-        /** The app's own fonts (Typography): host.css switches them with data-typography on <html>. */
-        typography: TypographyId;
+        /** The skin and the app's own fonts. */
+        look: HostLook;
         isDarkMode: boolean;
         /**
          * The app's own accent (the chosen one, else the theme's) for fills, the text color on it,
@@ -72,14 +121,14 @@ declare namespace XDeckIpc {
     | {
         mode: 'deck';
         background: string;
-        typography: TypographyId;
+        look: HostLook;
         isDarkMode: boolean;
         isDarkModeUpdating: boolean;
         /** Light, Dark or Match System (the switch's right-click menu). */
         appearance: 'light' | 'dark' | 'system';
         /**
-         * The theme that sets 𝕏's mode, by name ("Nord"); the switch and its menu are disabled
-         * meanwhile. null with 𝕏 Default.
+         * What sets 𝕏's mode ("Nord theme", "Slab variant"); the switch and its menu are disabled
+         * meanwhile. null when Appearance does.
          */
         themeLock: string | null;
         /**
@@ -90,8 +139,8 @@ declare namespace XDeckIpc {
         accent: string;
         onAccent: string;
         accentText: string;
-        /** The Themes sheet, while it is open. */
-        themes: ThemesSheet | null;
+        /** The Skins sheet, while it is open. */
+        skins: SkinsSheet | null;
         hideAds: boolean;
         /** Total width of the columns, in CSS pixels of the host page. */
         contentWidth: number;
@@ -122,7 +171,7 @@ declare namespace XDeckIpc {
         badge: string;
         version: VersionInfo;
       }
-    | { mode: 'error'; background: string; typography: TypographyId; message: string; settingsPath: string };
+    | { mode: 'error'; background: string; look: HostLook; message: string; settingsPath: string };
 
   type ColumnIcon =
     | 'forYou'
@@ -263,12 +312,19 @@ declare namespace XDeckIpc {
     | { type: 'columns-open' }
     | { type: 'shortcuts-open' }
     | { type: 'shortcuts-close' }
-    | { type: 'themes-open' }
-    | { type: 'themes-close' }
-    | { type: 'set-theme'; theme: ThemeId }
-    /** null is Theme Default. */
+    | { type: 'skins-open' }
+    | { type: 'skins-close' }
+    | { type: 'set-skin'; skin: string }
+    /** A locked skin stores it; Day/Night set Appearance. */
+    | { type: 'set-variant'; variant: string }
+    | { type: 'set-extra'; extra: string; isOn: boolean }
+    /** Deletes the current skin's customization. */
+    | { type: 'reset-skin' }
+    | { type: 'set-theme'; theme: string }
+    /** null is Skin Default. */
     | { type: 'set-accent'; accent: string | null }
-    | { type: 'set-typography'; typography: TypographyId }
+    /** null is Skin Default (the variant's own piece). */
+    | { type: 'set-typography'; typography: TypographyId | null }
     | { type: 'set-post-font'; postFont: PostFontId }
     | { type: 'columns-cancel' }
     | { type: 'rename-cancel' }

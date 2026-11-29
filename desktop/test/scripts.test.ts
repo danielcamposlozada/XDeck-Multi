@@ -19,9 +19,8 @@ const column: ColumnScriptOptions = {
   isXColumn: true,
   showsSideHeader: false,
   hideAds: false,
-  theme: 'x',
-  accent: null,
-  isDarkMode: false,
+  themeCall: "window.__xdeckSetTheme && window.__xdeckSetTheme('x', '#d9f46a', '#5a6b00');",
+  skinCall: 'window.__xdeckSetSkin && window.__xdeckSetSkin(null, []);',
   postFontCall: 'window.__xdeckSetPostFont && window.__xdeckSetPostFont(null, null);',
   skeletonCall: "window.__xdeckSkeleton && window.__xdeckSkeleton('timeline', '#ffffff', '#0f1419', 0.12);",
 };
@@ -36,6 +35,7 @@ describe('columnScripts', () => {
       'hideBottomBar',
       'videoDownload',
       'applyTheme',
+      'applySkin',
       'applyPostFont',
       'hideSideHeader',
       'hidePostArea',
@@ -45,7 +45,7 @@ describe('columnScripts', () => {
       columnScripts({ ...column, type: 'forYou', showsSideHeader: true, hideAds: true }).map(
         (script) => script.name,
       ),
-    ).toEqual(['skeleton', 'global', 'detectMediaOverlay', 'findThemeColor', 'hideBottomBar', 'videoDownload', 'applyTheme', 'applyPostFont', 'hideAds', 'clickForYouTab']);
+    ).toEqual(['skeleton', 'global', 'detectMediaOverlay', 'findThemeColor', 'hideBottomBar', 'videoDownload', 'applyTheme', 'applySkin', 'applyPostFont', 'hideAds', 'clickForYouTab']);
     expect(columnScripts({ ...column, type: 'custom', isXColumn: false }).map((script) => script.name)).toEqual([
       'skeleton',
       'global',
@@ -66,8 +66,8 @@ describe('buildPageScript', () => {
     expect(script).toContain('body: "2"');
     expect(script).not.toContain('__COLUMN_ID__');
     // The theme at document start, and right after it, the call that sets it.
-    const themed = buildPageScript(library, columnScripts({ ...column, theme: 'nord', accent: '#ffd400' }));
     const call = "window.__xdeckSetTheme && window.__xdeckSetTheme('nord', '#ffd400', null);";
+    const themed = buildPageScript(library, columnScripts({ ...column, themeCall: call }));
     expect(themed.indexOf('window.__xdeckSetTheme = ')).toBeLessThan(themed.indexOf(call));
     expect(themed.indexOf(call)).toBeLessThan(themed.indexOf('const __xdeckOnLoad'));
     // 𝕏 Default gets the lime, with the darker lime for links on its light page.
@@ -78,6 +78,10 @@ describe('buildPageScript', () => {
     // Post Font too, at document start.
     expect(script.indexOf('window.__xdeckSetPostFont = ')).toBeLessThan(script.indexOf(column.postFontCall));
     expect(script.indexOf(column.postFontCall)).toBeLessThan(onLoad);
+    // The skin's treatment right after the theme, before Post Font.
+    expect(script.indexOf('window.__xdeckSetSkin = ')).toBeGreaterThan(script.indexOf(column.themeCall));
+    expect(script.indexOf(column.skinCall)).toBeGreaterThan(script.indexOf('window.__xdeckSetSkin = '));
+    expect(script.indexOf(column.skinCall)).toBeLessThan(script.indexOf('window.__xdeckSetPostFont = '));
   });
 
   it('is valid JavaScript', () => {
@@ -99,7 +103,7 @@ describe('buildPageScript', () => {
         }
       },
     });
-    const script = buildPageScript(library, [{ name: 'applyTheme', theme: 'nord', accent: null, isDarkMode: true }]);
+    const script = buildPageScript(library, [{ name: 'applyTheme', call: "window.__xdeckSetTheme && window.__xdeckSetTheme('nord', null, null);" }]);
     expect(() => {
       new Script(script).runInContext(context);
     }).not.toThrow();

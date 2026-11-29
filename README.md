@@ -36,12 +36,28 @@
 - Unread counts: a pill in your accent color on each account's Notifications column (or its first column) and the total on the Dock or taskbar icon. Turn it off with **Show Unread Counts**.
 - **Auto Refresh** per column (right-click its title bar): every 1, 5 or 15 minutes, only while you're not reading or writing in it.
 - Light, Dark or **Match System**: right-click the dark mode switch.
-- **Themes** (palette button in the toolbar, or View → Theme on macOS): Nord, Dracula, Solarized Dark and Light, Sepia, High Contrast, Catppuccin Mocha and Latte, Tokyo Night, Gruvbox Dark and Light, Rosé Pine, One Dark and Everforest, plus an accent color of your choice (lime by default, or 𝕏 Blue and five more). They recolor 𝕏's pages and the app's own bars, and keep links readable on light pages.
+- **Themes** (in **Skins → Customize**): Nord, Dracula, Solarized Dark and Light, Sepia, High Contrast, Catppuccin Mocha and Latte, Tokyo Night, Gruvbox Dark and Light, Rosé Pine, One Dark and Everforest, plus an accent color of your choice (lime by default, or 𝕏 Blue and five more). They recolor 𝕏's pages and the app's own bars, and keep links readable on light pages.
 - **Typography** for the app's titles, sheets and numbers (System, Technical, Plex, Character, Editorial, Soft Serif) and a **Post Font** for 𝕏's pages (Inter, Atkinson Hyperlegible Next, IBM Plex Sans, Literata, Source Serif 4 or the system font). All fonts ship with the app under the SIL Open Font License.
 - Right-click a link to a profile or post: **Open Link in New Column**, **Open Link in Column ▸** or **Open Link in Browser**.
 - Columns show an outline of their posts while they load, then fade in once 𝕏 has drawn them.
 - Removed a column by mistake? Click **Undo** in the notice that shows for a few seconds.
 - Opening a photo or video expands that column to the full window.
+
+### Skins
+Change the whole look in one click: colors, type, borders, title bars and a few effects inside 𝕏's pages. Open **Skins** in the toolbar (View → Skin on macOS).
+
+![The six skins side by side: Broadsheet Ink, Broadsheet Color, Neon Drift, Root, Monolith and Glasshouse](.github/assets/skins/all-skins.jpg)
+
+| Skin | Look | Variants |
+|---|---|---|
+| **Broadsheet Ink** | A morning paper: ink on paper, serif headlines, a fine paper grain. Photos and videos in grayscale (optional) | Day, Night |
+| **Broadsheet Color** | The weekend edition: ivory paper, vermilion and navy | Day, Night |
+| **Neon Drift** | Night city: coral-to-gold gradients, or acid lime and ultraviolet | Sunset Strip, Acid |
+| **Root** | A terminal: IBM Plex Mono everywhere, a `>` prompt on the active column | Green, Amber |
+| **Monolith** | Brutalist: black slab with huge column numbers, raw concrete with a ruler, or candy colors with hard shadows | Slab, Béton, Candy Block |
+| **Glasshouse** | Early-2000s glass: translucent bars over an aurora, gel buttons and glowing orbs | Day, Night |
+
+Day/Night skins follow the app's light or dark mode. Each skin remembers what you change under **Customize** (theme, accent, typography and post font), and **𝕏 Default** keeps the look you had before.
 
 ### Multiple accounts
 - Each column can use a different 𝕏 account.
@@ -58,6 +74,15 @@
 - 𝕏's mobile navigation bar is hidden, so narrow columns show only posts.
 
 ## Gallery
+
+#### Skins
+![The Skins sheet with the six skins, Root selected, its variants and effects](.github/assets/skins/skins-sheet.jpg)
+
+| | |
+|---|---|
+| ![Broadsheet Ink](.github/assets/skins/broadsheet-ink.jpg) **Broadsheet Ink** | ![Broadsheet Color](.github/assets/skins/broadsheet-color.jpg) **Broadsheet Color** |
+| ![Neon Drift, Sunset Strip](.github/assets/skins/neon-drift.jpg) **Neon Drift** | ![Root, Green](.github/assets/skins/root.jpg) **Root** |
+| ![Monolith, Slab](.github/assets/skins/monolith.jpg) **Monolith** | ![Glasshouse, Day](.github/assets/skins/glasshouse.jpg) **Glasshouse** |
 
 #### Add and reorder columns
 ![The Columns window, with the list of columns and the form to add one](.github/assets/columns-sheet.png)

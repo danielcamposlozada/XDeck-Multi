@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWindow.allowsAutomaticWindowTabbing = false
         // Before any view asks for them (the Typography and Post Font settings).
         BundledFonts.register()
+        // Before any view reads the skin settings: the choices from before skins move into 𝕏 Default.
+        SkinSettings.migrateIfNeeded()
         let defaults = UserDefaults.standard
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("NSWindow Frame ") {
             defaults.removeObject(forKey: key)
@@ -64,10 +66,15 @@ final class DeckCommands: ObservableObject {
         case setAutoRefresh(AppConfig.Column.Refresh?)
         case setShowUnreadCounts(Bool)
         case setAppearance(AppearanceMode)
-        case setTheme(String)
+        case setSkin(String)
+        case setVariant(String)
+        case setExtra(String, Bool)
+        case resetSkin
+        /// nil: Skin Default, in these four.
+        case setTheme(String?)
         case setAccent(String?)
-        case setTypography(String)
-        case setPostFont(String)
+        case setTypography(String?)
+        case setPostFont(String?)
     }
 
     struct State: Equatable {
@@ -92,13 +99,19 @@ final class DeckCommands: ObservableObject {
         var appearanceMode: AppearanceMode = .system
         /// Whether the pages are still switching to the last light or dark chosen.
         var isAppearanceUpdating = false
-        var themeID = DeckTheme.x.id
-        /// The chosen accent; nil for the theme's own.
+        var skinID = "none"
+        var variantID = "default"
+        /// The current skin's extras and whether each is on.
+        var extras: [String: Bool] = [:]
+        /// Whether the current skin has a customization (Reset to Skin Defaults).
+        var isCustomized = false
+        /// The current skin's customization; nil fields are Skin Default.
+        var themeID: String? = nil
         var accentHex: String? = nil
-        /// The theme that sets 𝕏's light or dark mode, if one is on; Appearance can't change then.
-        var appearanceThemeName: String? = nil
-        var typographyID = DeckTypography.system.id
-        var postFontID = PostFont.x.id
+        var typographyID: String? = nil
+        var postFontID: String? = nil
+        /// What sets 𝕏's light or dark mode ("Nord theme"), if anything; Appearance can't change then.
+        var appearanceLockName: String? = nil
     }
 
     @Published var state = State()
@@ -152,6 +165,7 @@ struct DeckMenuCommands: Commands {
             Divider()
             showUnreadCountsItem
             appearanceMenu
+            skinMenu
             themeMenu
             accentMenu
             typographyMenu
@@ -240,13 +254,15 @@ extension DeckMenuCommands {
                 ))
             }
         }
-        .disabled(!state.hasDeck || state.isAppearanceUpdating || state.appearanceThemeName != nil)
-        .help(state.appearanceThemeName.map { "Set by the \($0) theme" } ?? "")
+        .disabled(!state.hasDeck || state.isAppearanceUpdating || state.appearanceLockName != nil)
+        .help(state.appearanceLockName.map { "Set by the \($0)" } ?? "")
     }
 
     private var themeMenu: some View {
         let state = deck.state
         return Menu("Theme") {
+            skinDefaultItem(isOn: state.themeID == nil) { deck.send(.setTheme(nil)) }
+            Divider()
             ForEach(DeckTheme.all) { theme in
                 Toggle(theme.name, isOn: Binding(
                     get: { state.themeID == theme.id },
@@ -255,6 +271,48 @@ extension DeckMenuCommands {
             }
         }
         .disabled(!state.hasDeck)
+    }
+
+    /// Skin ▸: the skins, the current one's variants and extras, and Reset to Skin Defaults.
+    private var skinMenu: some View {
+        let state = deck.state
+        let catalog = SkinCatalog.shared
+        let skin = catalog.skin(state.skinID) ?? catalog.noneSkin
+        return Menu("Skin") {
+            ForEach(catalog.skins) { item in
+                Toggle(item.name, isOn: Binding(
+                    get: { state.skinID == item.id },
+                    set: { _ in deck.send(.setSkin(item.id)) }
+                ))
+            }
+            if skin.variants.count > 1 {
+                Divider()
+                ForEach(skin.variants) { variant in
+                    Toggle(variant.name, isOn: Binding(
+                        get: { state.variantID == variant.id },
+                        set: { _ in deck.send(.setVariant(variant.id)) }
+                    ))
+                    .disabled(skin.followsAppearance && (state.isAppearanceUpdating || state.appearanceLockName != nil))
+                }
+            }
+            if !skin.extras.isEmpty {
+                Divider()
+                ForEach(skin.extras, id: \.id) { extra in
+                    Toggle(catalog.extras[extra.id]?.name ?? extra.id, isOn: Binding(
+                        get: { state.extras[extra.id] ?? extra.isOn },
+                        set: { deck.send(.setExtra(extra.id, $0)) }
+                    ))
+                }
+            }
+            Divider()
+            Button("Reset to Skin Defaults") { deck.send(.resetSkin) }
+                .disabled(!state.isCustomized)
+        }
+        .disabled(!state.hasDeck)
+    }
+
+    private func skinDefaultItem(isOn: Bool, action: @escaping () -> Void) -> some View {
+        Toggle("Skin Default", isOn: Binding(get: { isOn }, set: { _ in action() }))
     }
 
     private var accentMenu: some View {
@@ -273,6 +331,8 @@ extension DeckMenuCommands {
     private var typographyMenu: some View {
         let state = deck.state
         return Menu("Typography") {
+            skinDefaultItem(isOn: state.typographyID == nil) { deck.send(.setTypography(nil)) }
+            Divider()
             ForEach(DeckTypography.all) { typography in
                 Toggle(typography.name, isOn: Binding(
                     get: { state.typographyID == typography.id },
@@ -286,6 +346,8 @@ extension DeckMenuCommands {
     private var postFontMenu: some View {
         let state = deck.state
         return Menu("Post Font") {
+            skinDefaultItem(isOn: state.postFontID == nil) { deck.send(.setPostFont(nil)) }
+            Divider()
             ForEach(PostFont.all) { font in
                 Toggle(font.name, isOn: Binding(
                     get: { state.postFontID == font.id },
@@ -342,11 +404,13 @@ private struct ColumnNumberShortcut: ViewModifier {
 
 /// Shown when settings.json can't be read, with a way to go fix it.
 struct ConfigErrorView: View {
-    @AppStorage(DeckTypography.storageKey) private var typographyID = DeckTypography.system.id
+    @AppStorage(SkinSettings.skinKey) private var skinID = "none"
+    @AppStorage(SkinSettings.customKey) private var skinCustomJSON = "{}"
 
     var body: some View {
-        let typography = DeckTypography.named(typographyID)
-        return content(typography)
+        let look = DeckLook.resolve(
+            skinID: skinID, custom: SkinSettings.decode(skinCustomJSON), isDarkMode: AppearanceMode.systemIsDark)
+        return content(look.typography)
     }
 
     private func content(_ typography: DeckTypography) -> some View {
