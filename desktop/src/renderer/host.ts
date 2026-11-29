@@ -47,6 +47,7 @@ const ICONS: Readonly<Record<string, string>> = {
   settings: `<g ${STROKE}><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></g>`,
   remove: `<g ${STROKE}><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></g>`,
   up: `<path ${STROKE} d="m6 15 6-6 6 6"/>`,
+  back: `<path ${STROKE} d="M15 5 8 12l7 7"/>`,
   down: `<path ${STROKE} d="m6 9 6 6 6-6"/>`,
   addAccount: `<g ${STROKE}><circle cx="10" cy="8" r="4"/><path d="M2 21a8 8 0 0 1 13-6.2M19 15v6M16 18h6"/></g>`,
   close: `<path ${STROKE} d="M6 6l12 12M18 6 6 18"/>`,
@@ -182,7 +183,9 @@ function renderTitleBars(columns: readonly XDeckIpc.ColumnInfo[]): void {
   }
   for (const info of columns) {
     const bar = titleBarFor(info);
-    const children = [iconElement('grip', 'grip'), iconElement(info.icon, 'type-icon')];
+    const children: HTMLElement[] = [];
+    if (info.canGoBack) children.push(backButton(info));
+    children.push(iconElement('grip', 'grip'), iconElement(info.icon, 'type-icon'));
     const title = document.createElement('span');
     title.className = 'title';
     title.textContent = info.title;
@@ -205,6 +208,25 @@ function renderTitleBars(columns: readonly XDeckIpc.ColumnInfo[]): void {
       bar.style.width = `${info.width}px`;
     }
   }
+}
+
+/** Takes the column back a page, like a browser's Back button: out of a search, a post or a profile. */
+function backButton(info: XDeckIpc.ColumnInfo): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'title-back';
+  button.title = 'Back';
+  button.setAttribute('aria-label', `Back, in ${info.title}`);
+  button.append(iconElement('back', 'back-icon'));
+  // A press on the button isn't the start of a drag.
+  button.addEventListener('pointerdown', (event) => {
+    event.stopPropagation();
+  });
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    window.xdeckHost.send({ type: 'column-back', id: info.id });
+  });
+  return button;
 }
 
 // MARK: Dragging a column

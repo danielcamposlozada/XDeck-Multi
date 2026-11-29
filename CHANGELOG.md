@@ -2,6 +2,11 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.4.2
+
+### Added
+- **Back button on each column.** After a search, a post or a profile, a ‹ button appears on the column's title bar and takes it back a page, so you can return to the search box. Right-click the title bar for **Back** and **Back to** the column's own page. A refresh starts each column over, without the Back button.
+
 ## 1.4.1
 
 ### Changed

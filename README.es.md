@@ -27,6 +27,7 @@
 - Columnas de búsqueda: escribí algo como `from:NASA` al agregar una columna y muestra los posts más recientes.
 - Botón **Columns**: agregá, quitá y reordená columnas. Los cambios se ven al instante.
 - Arrastrá una columna por su barra de título para moverla directo en la ventana: la columna entera sigue al cursor y las demás se corren. Con clic derecho en la barra de título la movés un lugar. Ninguna página se recarga mientras acomodás.
+- Cuando una columna sale de su página (una búsqueda, un post, un perfil), un botón ‹ en su barra de título la lleva una página atrás. Con clic derecho en la barra de título volvés a la página propia de la columna.
 - Una barra de título en cada columna con su tipo y su cuenta.
 - Al abrir una foto o un video, esa columna ocupa toda la ventana.
 
