@@ -2,6 +2,11 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.14.1
+
+### Fixed
+- The Windows build of 1.14.0 didn't finish because of a test that read a file with Windows line endings; 1.14.1 is the same release with that fixed.
+
 ## 1.14.0
 
 ### Added
