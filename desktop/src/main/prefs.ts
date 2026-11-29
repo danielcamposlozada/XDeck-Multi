@@ -1,13 +1,7 @@
 // The app's own preferences (the macOS edition keeps them in @AppStorage).
 import { DEFAULT_THEME_ID, isThemeId, normalizeAccent, type ThemeId } from './themes';
-import {
-  DEFAULT_POST_FONT_ID,
-  DEFAULT_TYPOGRAPHY_ID,
-  isPostFontId,
-  isTypographyId,
-  type PostFontId,
-  type TypographyId,
-} from './typography';
+import type { SkinCustom } from './skins';
+import { DEFAULT_POST_FONT_ID, DEFAULT_TYPOGRAPHY_ID, isLegacyPostFontId, isLegacyTypographyId } from './typography';
 
 /** Light, Dark, or Match System (follows the system's appearance). */
 export type Appearance = 'light' | 'dark' | 'system';
@@ -24,14 +18,19 @@ export interface Prefs {
   hideAds: boolean;
   /** The unread counts on the title bars and the taskbar (on by default). */
   showUnreadCounts: boolean;
-  /** The Themes sheet's theme ("x" is 𝕏's own look). */
+  /** The skin (skins.json); "none" is 𝕏 Default. */
+  skin: string;
+  /**
+   * Each skin's customization (variant, theme, accent, typography, post font, extras). null until
+   * the migration has run (skins.ts migrateSkinPrefs), which moves the four legacy fields below
+   * into the 𝕏 Default skin; from then on it is never null.
+   */
+  skinCustom: SkinCustom | null;
+  /** Legacy (1.13.0): read once by the migration, then kept as they were so a downgrade still works. */
   theme: ThemeId;
-  /** The accent, '#rrggbb'; null for the theme's own. */
   accentColor: string | null;
-  /** The app's own fonts (Typography in the Themes sheet). */
-  typography: TypographyId;
-  /** The font of 𝕏's pages ("x" is 𝕏's own). */
-  postFont: PostFontId;
+  typography: string;
+  postFont: string;
   /** Where the window was when the app last quit; absent on the first launch. */
   window?: WindowState;
   /** The active column's place in the row, to make it active again at the next launch. */
@@ -68,6 +67,8 @@ export const DEFAULT_PREFS: Readonly<Prefs> = {
   accentColor: null,
   typography: DEFAULT_TYPOGRAPHY_ID,
   postFont: DEFAULT_POST_FONT_ID,
+  skin: 'none',
+  skinCustom: null,
 };
 
 export const ZOOM_STEP = 0.1;
@@ -104,8 +105,14 @@ export function parsePrefs(text: string | null): Prefs {
   if (typeof record.showUnreadCounts === 'boolean') prefs.showUnreadCounts = record.showUnreadCounts;
   if (isThemeId(record.theme)) prefs.theme = record.theme;
   prefs.accentColor = normalizeAccent(record.accentColor);
-  if (isTypographyId(record.typography)) prefs.typography = record.typography;
-  if (isPostFontId(record.postFont)) prefs.postFont = record.postFont;
+  if (isLegacyTypographyId(record.typography)) prefs.typography = record.typography;
+  if (isLegacyPostFontId(record.postFont)) prefs.postFont = record.postFont;
+  // Checked against skins.json once it's loaded (migrateSkinPrefs).
+  if (typeof record.skin === 'string') prefs.skin = record.skin;
+  const { skinCustom } = record;
+  if (typeof skinCustom === 'object' && skinCustom !== null && !Array.isArray(skinCustom)) {
+    prefs.skinCustom = skinCustom as SkinCustom;
+  }
   const window = parseWindowState(record.window);
   if (window !== null) prefs.window = window;
   const index = record.activeColumnIndex;

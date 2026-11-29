@@ -17,29 +17,43 @@ import {
   themeCallScript,
   themeCards,
 } from '../src/main/themes';
+import { loadSkinData } from '../src/main/skins';
 
 const applyTheme = readFileSync(join(__dirname, '..', '..', 'shared', 'scripts', 'applyTheme.js'), 'utf8');
 
-/** The themes applyTheme.js defines, with the colors the app shows for them. */
-function pageThemes(): Map<string, { bg: string; fg: string; brand: string }> {
+const data = loadSkinData(join(__dirname, '..', '..', 'shared', 'skins.json'));
+const KEYS = ['bg', 'bg2', 'bg3', 'fg', 'fg2', 'fg3', 'brand', 'brandHover', 'brandPressed', 'onBrand', 'border'] as const;
+
+/** The palette records applyTheme.js defines, with every color. */
+function pageThemes(): Map<string, Record<string, string>> {
   const block = /const themes = \{([\s\S]*?)\n {4}\};/.exec(applyTheme)?.[1] ?? '';
-  const themes = new Map<string, { bg: string; fg: string; brand: string }>();
+  const themes = new Map<string, Record<string, string>>();
   for (const match of block.matchAll(/(\w+): \{([^}]*)\}/g)) {
     const [, id = '', body = ''] = match;
     const color = (key: string): string => new RegExp(`\\b${key}: '(#[0-9a-f]{6})'`).exec(body)?.[1] ?? '';
-    themes.set(id, { bg: color('bg'), fg: color('fg'), brand: color('brand') });
+    themes.set(id, Object.fromEntries(KEYS.map((key) => [key, color(key)])));
   }
   return themes;
 }
 
 describe('themes', () => {
-  it('match shared/scripts/applyTheme.js', () => {
+  it('match shared/scripts/applyTheme.js: the 14 classic themes, then the 13 skin palettes', () => {
     const page = pageThemes();
-    expect(page.size).toBe(14);
+    expect(page.size).toBe(27);
     const native = THEMES.filter((theme) => theme.id !== 'x');
-    expect(native.map((theme) => theme.id)).toEqual([...page.keys()]);
+    expect(native).toHaveLength(14);
+    const palettes = Object.entries(data.palettes);
+    expect(palettes).toHaveLength(13);
+    expect([...native.map((theme) => theme.id), ...palettes.map(([id]) => id)]).toEqual([...page.keys()]);
     for (const theme of native) {
-      expect({ bg: theme.bg, fg: theme.fg, brand: theme.brand }).toEqual(page.get(theme.id));
+      expect({ bg: theme.bg, fg: theme.fg, brand: theme.brand }).toEqual({
+        bg: page.get(theme.id)?.bg,
+        fg: page.get(theme.id)?.fg,
+        brand: page.get(theme.id)?.brand,
+      });
+    }
+    for (const [id, palette] of palettes) {
+      expect(Object.fromEntries(KEYS.map((key) => [key, palette[key]])), id).toEqual(page.get(id));
     }
     expect(THEMES[0]).toMatchObject({ id: 'x', name: '𝕏 Default', isDark: null, brand: LIME });
   });

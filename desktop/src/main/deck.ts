@@ -87,28 +87,32 @@ import {
 } from './scripts';
 import { skeletonCallScript, skeletonDelay, skeletonKind } from './skeleton';
 import {
-  ACCENTS,
-  accentTextOn,
-  effectiveAccent,
-  isThemeId,
-  normalizeAccent,
-  pageColors,
-  textOnAccent,
-  themeById,
-  themeCallScript,
-  themeCards,
-  type ThemeId,
-} from './themes';
-import {
-  POST_FONTS,
-  TYPOGRAPHIES,
+  chromeAt,
+  chromeCssVars,
+  chromeWord,
+  isCustomized,
+  isLookThemeId,
+  isListedTypography,
   isPostFontId,
-  isTypographyId,
-  postFontCallScript,
-  type FontLoader,
-  type PostFontId,
-  type TypographyId,
-} from './typography';
+  isSkinId,
+  lookSkinCallScript,
+  lookThemeCallScript,
+  postFontCss,
+  resolveLook,
+  skinById,
+  skinPreview,
+  themeChoices,
+  typographyById,
+  typographyCssVars,
+  withCustomization,
+  withExtra,
+  withoutKeys,
+  type CustomizationField,
+  type Look,
+  type SkinData,
+} from './skins';
+import { ACCENTS, accentTextOn, normalizeAccent, textOnAccent } from './themes';
+import { postFontCallScript, type FontLoader } from './typography';
 import { badgeText, parseUnreadCount, unreadPillIndices, unreadText, type UnreadCount } from './unread';
 import {
   LATEST_RELEASE_URL,
@@ -148,6 +152,9 @@ const AUTO_REFRESH_CHECK_TIMEOUT_MS = 5000;
 const AUTO_REFRESH_CHECK =
   "(() => { const element = document.activeElement; const isEditing = element !== null && (element.matches('input, textarea, [contenteditable]') || element.isContentEditable); return window.scrollY < 5 && !isEditing; })()";
 
+/** XDECK_CAPTURE_DIR (development only, main.ts): the views are captured and the app quits. */
+const IS_CAPTURING = !app.isPackaged && process.env.XDECK_CAPTURE_DIR !== undefined;
+
 export interface DeckOptions {
   /** settings.json, or the reason it couldn't be loaded. */
   config: AppConfig | { error: string };
@@ -156,6 +163,8 @@ export interface DeckOptions {
   library: ScriptLibrary;
   /** The fonts of Post Font, as data: URLs (typography.ts). */
   loadFont: FontLoader;
+  /** shared/skins.json (skins.ts). */
+  skins: SkinData;
   prefsPath: string;
   prefs: Prefs;
   userAgent: string;
@@ -271,7 +280,7 @@ export class Deck {
   /** The column whose Rename sheet is open. */
   private renamingColumnId: number | null = null;
   private isShortcutsOpen = false;
-  private isThemesOpen = false;
+  private isSkinsOpen = false;
   /**
    * The Go to Column or Search sheet (Ctrl+K), while it is open, and the page that had the keyboard
    * before (null when it was the host page), which gets it back on Cancel.
@@ -338,6 +347,8 @@ export class Deck {
     this.host = new WebContentsView({
       webPreferences: {
         preload: join(options.distDirectory, 'preload', 'host.js'),
+        // Captures (development) keep drawing while the window is hidden or the screen is locked.
+        backgroundThrottling: !IS_CAPTURING,
         contextIsolation: true,
         sandbox: true,
         nodeIntegration: false,
@@ -508,6 +519,12 @@ export class Deck {
       if (entry !== undefined) {
         this.activeColumnId = entry.id;
         if (index !== 0) this.revealColumnId = entry.id;
+      }
+      // Development aid (README): open the Skins sheet right away, for captures.
+      if (!app.isPackaged && process.env.XDECK_OPEN_SHEET === 'skins') {
+        setTimeout(() => {
+          this.openSkins();
+        }, 0);
       }
     }
     if (this.activeColumnId === null || this.entryById(this.activeColumnId) === undefined) {
@@ -835,7 +852,7 @@ export class Deck {
     return (
       this.columnsDraft !== null ||
       this.isShortcutsOpen ||
-      this.isThemesOpen ||
+      this.isSkinsOpen ||
       this.renamingColumnId !== null ||
       this.quickSearch !== null
     );
@@ -925,6 +942,7 @@ export class Deck {
       webPreferences: {
         session: this.prepareSession(partitionFor(key)),
         preload: join(this.options.distDirectory, 'preload', 'column.js'),
+        backgroundThrottling: !IS_CAPTURING,
         contextIsolation: true,
         sandbox: true,
         nodeIntegration: false,
@@ -1240,13 +1258,13 @@ export class Deck {
     const background = this.background;
     switch (this.mode) {
       case 'loading':
-        return { mode: 'loading', background, typography: prefs.typography };
+        return { mode: 'loading', background, look: this.hostLook() };
       case 'error': {
         const message = 'error' in this.options.config ? this.options.config.error : '';
         return {
           mode: 'error',
           background,
-          typography: prefs.typography,
+          look: this.hostLook(),
           message,
           settingsPath: this.options.settingsPath,
         };
@@ -1261,8 +1279,8 @@ export class Deck {
         return {
           mode: 'login',
           background,
-          typography: prefs.typography,
-          isDarkMode: prefs.isDarkMode,
+          look: this.hostLook(),
+          isDarkMode: this.look().isDark,
           ...this.accentState(),
           accountLabel: key === '' ? null : key,
           progress:
@@ -1280,23 +1298,13 @@ export class Deck {
         return {
           mode: 'deck',
           background,
-          typography: prefs.typography,
+          look: this.hostLook(),
           isDarkMode: prefs.isDarkMode,
           isDarkModeUpdating: this.isDarkModeUpdating,
           appearance: prefs.appearance,
           themeLock: this.themeLock(),
           ...this.accentState(),
-          themes: this.isThemesOpen
-            ? {
-                cards: themeCards(prefs.isDarkMode),
-                theme: prefs.theme,
-                accent: prefs.accentColor,
-                accents: ACCENTS.map((accent) => ({ ...accent })),
-                typographies: TYPOGRAPHIES.map((typography) => ({ ...typography })),
-                postFonts: POST_FONTS.map(({ id, name }) => ({ id, name })),
-                postFont: prefs.postFont,
-              }
-            : null,
+          skins: this.isSkinsOpen ? this.skinsSheet() : null,
           hideAds: prefs.hideAds,
           contentWidth: layout.contentWidth,
           gutter: hasDividers(layout) ? COLUMN_GUTTER : 0,
@@ -1467,25 +1475,39 @@ export class Deck {
         this.sendState();
         this.layoutViews();
         break;
-      case 'themes-open':
-        this.openThemes();
+      case 'skins-open':
+        this.openSkins();
         break;
-      case 'themes-close':
-        this.isThemesOpen = false;
+      case 'skins-close':
+        this.isSkinsOpen = false;
         this.sendState();
         this.layoutViews();
         break;
+      case 'set-skin':
+        if (isSkinId(this.options.skins, action.skin)) this.setSkin(action.skin);
+        break;
+      case 'set-variant':
+        if (typeof action.variant === 'string') this.setVariant(action.variant);
+        break;
+      case 'set-extra':
+        if (typeof action.extra === 'string' && typeof action.isOn === 'boolean') this.setExtra(action.extra, action.isOn);
+        break;
+      case 'reset-skin':
+        this.resetSkin();
+        break;
       case 'set-theme':
-        if (isThemeId(action.theme)) this.setTheme(action.theme);
+        if (isLookThemeId(this.options.skins, action.theme)) this.customize('theme', action.theme);
         break;
       case 'set-accent':
-        this.setAccent(action.accent === null ? null : normalizeAccent(action.accent));
+        this.customize('accent', action.accent === null ? null : normalizeAccent(action.accent));
         break;
       case 'set-typography':
-        if (isTypographyId(action.typography)) this.setTypography(action.typography);
+        if (action.typography === null || isListedTypography(this.options.skins, action.typography)) {
+          this.customize('typography', action.typography);
+        }
         break;
       case 'set-post-font':
-        if (isPostFontId(action.postFont)) this.setPostFont(action.postFont);
+        if (isPostFontId(this.options.skins, action.postFont)) this.customize('postFont', action.postFont);
         break;
       case 'columns-cancel':
         this.closeColumnsDialog();
@@ -2081,7 +2103,7 @@ export class Deck {
       error: null,
     };
     this.isShortcutsOpen = false;
-    this.isThemesOpen = false;
+    this.isSkinsOpen = false;
     // Opened with Ctrl+E from a page, the keyboard has to move to the dialog.
     this.host.webContents.focus();
     this.sendState();
@@ -2096,9 +2118,9 @@ export class Deck {
     this.layoutViews();
   }
 
-  private openThemes(): void {
+  private openSkins(): void {
     if (this.mode !== 'deck' || this.isSheetOpen) return;
-    this.isThemesOpen = true;
+    this.isSkinsOpen = true;
     this.host.webContents.focus();
     this.sendState();
     this.layoutViews();
@@ -2314,10 +2336,7 @@ export class Deck {
         isXColumn: isXColumn(column),
         showsSideHeader: sideHeaderColumnIndices(config).has(index),
         hideAds: prefs.hideAds,
-        theme: prefs.theme,
-        accent: prefs.accentColor,
-        isDarkMode: prefs.isDarkMode,
-        postFontCall: postFontCallScript(prefs.postFont, this.options.loadFont),
+        ...this.lookCalls(this.look()),
         skeletonCall: this.skeletonCall(column, index),
       }),
     );
@@ -2329,7 +2348,7 @@ export class Deck {
    * Open Link in Column). Never on the login screen.
    */
   private skeletonCall(column: Column, index: number): string | null {
-    const { bg, fg } = pageColors(this.options.prefs.theme, this.options.prefs.isDarkMode);
+    const { bg, fg } = this.look().colors;
     return skeletonCallScript(skeletonKind(column), bg, fg, skeletonDelay(index));
   }
 
@@ -2356,12 +2375,13 @@ export class Deck {
         const wasDarkMode = this.options.prefs.isDarkMode;
         this.setBackground(color);
         const { prefs } = this.options;
-        const theme = themeById(prefs.theme);
-        if (theme.bg === null) {
+        const before = this.look();
+        const themeBg = before.themeBg;
+        if (themeBg === null) {
           prefs.isDarkMode = isDarkThemeColor(color);
           // Changed in 𝕏's own settings: Light or Dark follows it (Match System stays).
           if (prefs.appearance !== 'system') prefs.appearance = prefs.isDarkMode ? 'dark' : 'light';
-        } else if (color !== theme.bg.toUpperCase()) {
+        } else if (color !== themeBg.toUpperCase()) {
           // While a theme is on, applyTheme.js gives 𝕏's theme color the theme's background, which
           // says nothing about 𝕏's mode; any other color is 𝕏's own (a page without the theme).
           // The Appearance setting stays as it was.
@@ -2369,9 +2389,9 @@ export class Deck {
         }
         if (changed) this.savePrefs();
         if (prefs.isDarkMode !== wasDarkMode) {
-          // 𝕏's mode changed in place: links in the accent are picked against the new background.
-          this.broadcast(themeCallScript(prefs.theme, prefs.accentColor, prefs.isDarkMode), true);
-          this.updatePageBackgrounds();
+          // 𝕏's mode changed in place: links in the accent are picked against the new background,
+          // and a Day/Night skin takes the variant for the new mode.
+          this.applyLookChange(before, this.look());
         }
         if (info.kind === 'column') this.setDarkModeUpdating(false);
         // Every X column reports the theme, so only redraw when something changed.
@@ -2453,7 +2473,7 @@ export class Deck {
    * the skeleton's), so a load never flashes white or another theme's color.
    */
   private pageBackground(): string {
-    return pageColors(this.options.prefs.theme, this.options.prefs.isDarkMode).bg;
+    return this.look().colors.bg;
   }
 
   private updatePageBackgrounds(): void {
@@ -2552,7 +2572,7 @@ export class Deck {
     const isDark =
       this.isRestoringAppearance && prefs.appearance !== 'system'
         ? prefs.appearance === 'dark'
-        : themeById(prefs.theme).isDark;
+        : (this.look().modeLock?.isDark ?? null);
     if (isDark === null) {
       // Match System (with appliedSystemDark reset, when 𝕏 Default just replaced a theme).
       this.isRestoringAppearance = false;
@@ -2567,15 +2587,14 @@ export class Deck {
     this.isRestoringAppearance = false;
   }
 
-  /** The theme that sets 𝕏's mode, by name; null with 𝕏 Default. */
+  /** What sets 𝕏's mode ("Nord theme", "Slab variant"); null when Appearance does. */
   private themeLock(): string | null {
-    const theme = themeById(this.options.prefs.theme);
-    return theme.isDark === null ? null : theme.name;
+    return this.look().modeLock?.label ?? null;
   }
 
   /** What the window shows until the page reports its color: the theme's background, or 𝕏's for the mode. */
   private placeholderBackground(isDarkMode: boolean): string {
-    const { bg } = themeById(this.options.prefs.theme);
+    const bg = this.look(isDarkMode).themeBg;
     return bg === null ? defaultBackground(isDarkMode) : bg.toUpperCase();
   }
 
@@ -2584,59 +2603,173 @@ export class Deck {
    * `accentText`, the accent made readable on the app's background when it's too light (lime on white).
    */
   private accentState(): { accent: string; onAccent: string; accentText: string } {
-    const accent = effectiveAccent(this.options.prefs.theme, this.options.prefs.accentColor);
+    const look = this.look();
+    if (look.skin.id !== 'none') {
+      return { accent: look.colors.brand, onAccent: look.colors.onBrand, accentText: look.colors.brandText };
+    }
+    const accent = look.colors.brand;
     // 𝕏 can report '#FFF'.
     const background = this.background.replace(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i, '#$1$1$2$2$3$3');
     return { accent, onAccent: textOnAccent(accent), accentText: accentTextOn(accent, background) ?? accent };
   }
 
-  /** Every 𝕏 column changes in place; only a theme for 𝕏's other mode reloads them (dark-mode path). */
-  private setTheme(id: ThemeId): void {
-    const { prefs } = this.options;
-    if (this.mode !== 'deck' || prefs.theme === id) return;
-    const wasThemed = themeById(prefs.theme).isDark !== null;
-    prefs.theme = id;
-    this.savePrefs();
-    this.broadcast(themeCallScript(id, prefs.accentColor, prefs.isDarkMode), true);
+  // MARK: Skins
+
+  /** The current skin's look, for 𝕏's mode now (or the one given). */
+  private look(isDarkMode = this.options.prefs.isDarkMode): Look {
+    const { prefs, skins } = this.options;
+    return resolveLook(skins, prefs.skin, prefs.skinCustom ?? {}, isDarkMode);
+  }
+
+  /** The calls that set a look in 𝕏's pages: theme and accent, page treatment, post font. */
+  private lookCalls(look: Look): { themeCall: string; skinCall: string; postFontCall: string } {
+    const { skins, loadFont } = this.options;
+    return {
+      themeCall: lookThemeCallScript(skins, look),
+      skinCall: lookSkinCallScript(skins, look),
+      postFontCall: postFontCallScript(skins.postFonts, look.postFontId, loadFont),
+    };
+  }
+
+  private hostLook(): XDeckIpc.HostLook {
+    const { skins } = this.options;
+    const look = this.look();
+    const piece = typographyById(skins, look.typographyId);
+    const index = chromeWord(look, 'titleBar.index.type', '');
+    return {
+      skin: look.skin.id,
+      variant: look.variant.id,
+      extras: Object.entries(look.extras).flatMap(([id, isOn]) => (isOn ? [id] : [])),
+      typography: piece.id,
+      hasNumeric: piece.numeric !== null,
+      hasControl: piece.control !== null,
+      marker: chromeWord(look, 'marker.type', 'line'),
+      loading: chromeWord(look, 'loading.style', 'slide'),
+      button: chromeWord(look, 'button.style', 'flat'),
+      heading: chromeWord(look, 'sheet.heading.decoration', 'none'),
+      index: index === 'numeral' || index === 'coordinate' ? index : null,
+      metrics: chromeAt(look.chrome, 'titleBar.metrics') === true,
+      vars: { ...typographyCssVars(skins, piece), ...chromeCssVars(skins, look) },
+    };
+  }
+
+  private skinsSheet(): XDeckIpc.SkinsSheet {
+    const { skins, prefs } = this.options;
+    const look = this.look();
+    const custom = prefs.skinCustom ?? {};
+    const skin = look.skin;
+    const ownPiece = typographyById(skins, look.custom.typography ?? look.variant.typography ?? skin.typography);
+    const brandLook = resolveLook(skins, skin.id, { [skin.id]: withoutKeys(look.custom, ['accent']) }, prefs.isDarkMode);
+    return {
+      cards: skins.skins.map((item) => ({
+        id: item.id,
+        name: item.name,
+        description: item.description,
+        isCustomized: isCustomized(custom, item.id),
+        preview: skinPreview(skins, item, custom, prefs.isDarkMode),
+      })),
+      skin: skin.id,
+      skinName: skin.name,
+      variants: skin.variants.map(({ id, name }) => ({ id, name })),
+      variant: look.variant.id,
+      variantsFollowAppearance: skin.appearance === 'follows',
+      variantsDisabled: skin.appearance === 'follows' && (look.modeLock !== null || this.isDarkModeUpdating),
+      extras: skin.extras.map(({ id }) => ({
+        id,
+        name: skins.extras[id]?.name ?? id,
+        hint: skins.extras[id]?.hint ?? '',
+        isOn: look.extras[id] === true,
+      })),
+      themes: themeChoices(skins, skin, prefs.isDarkMode),
+      theme: look.themeId,
+      accent: look.accent,
+      skinBrand: brandLook.colors.brand,
+      accents: ACCENTS.map((accent) => ({ ...accent })),
+      typographies: skins.typography
+        .filter((piece) => piece.listed)
+        .map((piece) => ({ id: piece.id, name: piece.name, vars: typographyCssVars(skins, piece) })),
+      typography: ownPiece.listed ? look.typographyId : null,
+      defaultTypography: ownPiece.listed ? null : { name: 'Skin Default', vars: typographyCssVars(skins, ownPiece) },
+      postFonts: skins.postFonts.map((font) => ({ id: font.id, name: font.name, ...postFontCss(skins, font) })),
+      postFont: look.postFontId,
+      canReset: isCustomized(custom, skin.id),
+    };
+  }
+
+  /**
+   * Applies what changed between two looks, in place: the theme and accent, the page treatment
+   * and the post font in every 𝕏 page, the views' background, the host page, and 𝕏's mode when
+   * the new look sets another one (the dark-mode path, which reloads the pages).
+   */
+  private applyLookChange(before: Look, after: Look): void {
+    const was = this.lookCalls(before);
+    const now = this.lookCalls(after);
+    if (now.themeCall !== was.themeCall) this.broadcast(now.themeCall, true);
+    if (now.skinCall !== was.skinCall) this.broadcast(now.skinCall, true);
+    if (now.postFontCall !== was.postFontCall) this.broadcast(now.postFontCall, true);
     this.updatePageBackgrounds();
-    if (themeById(id).isDark === null) {
-      if (wasThemed) {
+    if (after.modeLock === null) {
+      if (before.modeLock !== null) {
+        // Appearance gets 𝕏's mode back.
         this.isRestoringAppearance = true;
         this.appliedSystemDark = null;
       }
     } else {
       this.isRestoringAppearance = false;
     }
-    this.applyMode();
+    if ((before.modeLock?.isDark ?? null) !== (after.modeLock?.isDark ?? null)) this.applyMode();
+  }
+
+  /** Changes the skin preferences with `change`, saves them and applies the difference. */
+  private changeLook(change: () => void): void {
+    if (this.mode !== 'deck') return;
+    const before = this.look();
+    change();
+    this.savePrefs();
+    this.applyLookChange(before, this.look());
     this.sendState();
   }
 
-  private setAccent(accent: string | null): void {
-    const { prefs } = this.options;
-    if (this.mode !== 'deck' || prefs.accentColor === accent) return;
-    prefs.accentColor = accent;
-    this.savePrefs();
-    this.broadcast(themeCallScript(prefs.theme, accent, prefs.isDarkMode), true);
-    this.sendState();
+  private setSkin(id: string): void {
+    if (this.options.prefs.skin === id) return;
+    this.changeLook(() => {
+      this.options.prefs.skin = id;
+    });
   }
 
-  /** The app's own fonts: only the host page changes (host.css, data-typography). */
-  private setTypography(id: TypographyId): void {
-    const { prefs } = this.options;
-    if (prefs.typography === id) return;
-    prefs.typography = id;
-    this.savePrefs();
-    this.sendState();
+  /** A locked skin stores its variant; a Day/Night one sets Appearance to Light or Dark. */
+  private setVariant(id: string): void {
+    const look = this.look();
+    const variant = look.skin.variants.find((item) => item.id === id);
+    if (variant === undefined || variant.id === look.variant.id) return;
+    if (look.skin.appearance === 'follows') {
+      if (variant.isDark !== null) this.setAppearance(variant.isDark ? 'dark' : 'light');
+      return;
+    }
+    this.customize('variant', id);
   }
 
-  /** 𝕏's font, in place in every 𝕏 column (no reload). */
-  private setPostFont(id: PostFontId): void {
+  private customize(field: CustomizationField, value: string | null): void {
+    const { prefs, skins } = this.options;
+    this.changeLook(() => {
+      prefs.skinCustom = withCustomization(skins, prefs.skinCustom ?? {}, prefs.skin, prefs.isDarkMode, field, value);
+    });
+  }
+
+  private setExtra(id: string, isOn: boolean): void {
+    const { prefs, skins } = this.options;
+    this.changeLook(() => {
+      prefs.skinCustom = withExtra(skins, prefs.skinCustom ?? {}, prefs.skin, id, isOn);
+    });
+  }
+
+  /** Reset to Skin Defaults: deletes the current skin's customization (the others stay). */
+  private resetSkin(): void {
     const { prefs } = this.options;
-    if (this.mode !== 'deck' || prefs.postFont === id) return;
-    prefs.postFont = id;
-    this.savePrefs();
-    this.broadcast(postFontCallScript(id, this.options.loadFont), true);
-    this.sendState();
+    const skin = skinById(this.options.skins, prefs.skin).id;
+    this.changeLook(() => {
+      prefs.skinCustom = withoutKeys(prefs.skinCustom ?? {}, [skin]);
+    });
   }
 
   /**
@@ -2789,7 +2922,21 @@ export class Deck {
     const written: string[] = [];
     for (const [name, view] of targets) {
       if (!view.getVisible()) continue;
-      const image = await view.webContents.capturePage();
+      let image: Electron.NativeImage;
+      try {
+        image = await view.webContents.capturePage();
+      } catch {
+        // Without a display surface (a locked screen), the page draws itself through DevTools.
+        try {
+          const contents = view.webContents;
+          if (!contents.debugger.isAttached()) contents.debugger.attach('1.3');
+          const shot = (await contents.debugger.sendCommand('Page.captureScreenshot', { format: 'png' })) as { data: string };
+          image = nativeImage.createFromBuffer(Buffer.from(shot.data, 'base64'));
+        } catch (error) {
+          console.log(`${name}: not captured (${(error as Error).message})`);
+          continue;
+        }
+      }
       const path = join(directory, `${name}.png`);
       writeFileSync(path, image.toPNG());
       const { x, y, width, height } = view.getBounds();

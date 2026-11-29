@@ -110,7 +110,7 @@ export function contrastRatio(a: string, b: string): number {
 }
 
 /** `hex` mixed with `target` by `amount` (0…1), as '#rrggbb'. */
-function mix(hex: string, target: string, amount: number): string {
+export function mixColors(hex: string, target: string, amount: number): string {
   const from = channels(hex);
   const to = channels(target);
   return `#${from
@@ -128,7 +128,7 @@ export function readableText(accent: string, bg: string): string {
   if (color === LIME && contrastRatio(LIME_TEXT, background) >= 4.5) return LIME_TEXT;
   const target = contrastRatio('#000000', background) >= contrastRatio('#ffffff', background) ? '#000000' : '#ffffff';
   for (let step = 1; step <= 20; step += 1) {
-    const candidate = mix(color, target, step * 0.05);
+    const candidate = mixColors(color, target, step * 0.05);
     if (contrastRatio(candidate, background) >= 4.5) return candidate;
   }
   return target;

@@ -55,6 +55,9 @@ struct WebViewConfigurations {
         /// The loading skeleton (shared/scripts/skeleton.js) and, right after it, its generated call.
         case skeleton
         case showSkeleton(kind: SkeletonKind, background: String, foreground: String, delay: Double)
+        case applySkin
+        /// The generated call that picks the skin's page treatment; goes right after `applySkin`.
+        case setSkin(treatment: String?, flags: [String])
         case applyPostFont
         /// The generated call that picks the Post Font; goes right after `applyPostFont`.
         case setPostFont(id: String)
@@ -81,6 +84,9 @@ struct WebViewConfigurations {
             case .showSkeleton(let kind, let background, let foreground, let delay):
                 return WebViewConfigurations.showSkeletonScript(
                     kind: kind, background: background, foreground: foreground, delay: delay)
+            case .applySkin: return WebViewConfigurations.applySkin
+            case .setSkin(let treatment, let flags):
+                return WebViewConfigurations.setSkinScript(treatment: treatment, flags: flags)
             case .applyPostFont: return WebViewConfigurations.applyPostFont
             case .setPostFont(let id): return WebViewConfigurations.setPostFontScript(id: id)
             case .contextLink: return WebViewConfigurations.contextLink
@@ -91,7 +97,7 @@ struct WebViewConfigurations {
             switch self {
             case .findUserName, .findThemeColor, .clickForYouTab, .clickFollowingTab, .hideSideHeader, .hidePostArea, .hideAds, .hideBottomBar:
                 return true
-            case .global, .detectMediaOverlay, .videoDownload, .applyTheme, .setTheme, .applyPostFont, .setPostFont,
+            case .global, .detectMediaOverlay, .videoDownload, .applyTheme, .setTheme, .applySkin, .setSkin, .applyPostFont, .setPostFont,
                  .contextLink, .skeleton, .showSkeleton:
                 return false
             }
@@ -320,6 +326,59 @@ struct WebViewConfigurations {
                 everforest: {
                     bg: '#2d353b', bg2: '#343f44', bg3: '#3d484d', fg: '#d3c6aa', fg2: '#b9b096', fg3: '#939f91',
                     brand: '#a7c080', brandHover: '#b5cb93', brandPressed: '#93ab6d', onBrand: '#2d353b', border: '#475258',
+                },
+                // The palettes of the skins' variants (shared/skins.json has the same colors).
+                broadsheetInk: {
+                    bg: '#f5f3ee', bg2: '#eae7e0', bg3: '#dedad1', fg: '#111111', fg2: '#45423d', fg3: '#5f5b54',
+                    brand: '#111111', brandHover: '#2b2b2b', brandPressed: '#000000', onBrand: '#f5f3ee', border: '#c9c4b8',
+                },
+                broadsheetInkNight: {
+                    bg: '#0f0f0e', bg2: '#1a1a18', bg3: '#262624', fg: '#f2efe8', fg2: '#bdb9b0', fg3: '#96928a',
+                    brand: '#f2efe8', brandHover: '#ffffff', brandPressed: '#d6d2c9', onBrand: '#0f0f0e', border: '#3b3b37',
+                },
+                broadsheetColor: {
+                    bg: '#faf5ea', bg2: '#f1e9d8', bg3: '#e6dcc6', fg: '#1a2433', fg2: '#465264', fg3: '#545e6e',
+                    brand: '#a8201a', brandHover: '#bf2a22', brandPressed: '#8c1812', onBrand: '#fff8ee', border: '#d8ccb2',
+                },
+                broadsheetColorNight: {
+                    bg: '#17130f', bg2: '#221c16', bg3: '#2e261e', fg: '#f1e8d8', fg2: '#c2b6a2', fg3: '#998d7a',
+                    brand: '#ff8f7a', brandHover: '#ffa391', brandPressed: '#e87a66', onBrand: '#17130f', border: '#43382b',
+                },
+                sunsetStrip: {
+                    bg: '#190d1f', bg2: '#24132c', bg3: '#311b3b', fg: '#fff0ea', fg2: '#d3b6c6', fg3: '#a98a9f',
+                    brand: '#ff7d66', brandHover: '#ff957f', brandPressed: '#ea6a54', onBrand: '#2a0a0a', border: '#4d2c59',
+                },
+                acid: {
+                    bg: '#0b0d10', bg2: '#14171c', bg3: '#1e232a', fg: '#f1f4f6', fg2: '#b3bcc6', fg3: '#8a94a0',
+                    brand: '#c8ff3e', brandHover: '#d6ff6e', brandPressed: '#aee02a', onBrand: '#111a00', border: '#2f363f',
+                },
+                rootGreen: {
+                    bg: '#050a06', bg2: '#0b150d', bg3: '#122216', fg: '#b9f5c5', fg2: '#7fd494', fg3: '#58a86c',
+                    brand: '#39ff6a', brandHover: '#6bff8f', brandPressed: '#22d94f', onBrand: '#031006', border: '#1f4a2a',
+                },
+                rootAmber: {
+                    bg: '#0a0700', bg2: '#151004', bg3: '#231a08', fg: '#ffdf9e', fg2: '#dba94a', fg3: '#b08535',
+                    brand: '#ffb000', brandHover: '#ffc23d', brandPressed: '#db9700', onBrand: '#140d00', border: '#4d3a10',
+                },
+                slab: {
+                    bg: '#050505', bg2: '#111111', bg3: '#1f1f1f', fg: '#ffffff', fg2: '#c9c9c9', fg3: '#999999',
+                    brand: '#ff5630', brandHover: '#ff7757', brandPressed: '#e8431f', onBrand: '#0a0a0a', border: '#3d3d3d',
+                },
+                beton: {
+                    bg: '#d2d3d2', bg2: '#c2c4c3', bg3: '#b1b3b2', fg: '#0b0b0b', fg2: '#2e3030', fg3: '#3f4242',
+                    brand: '#8f2b00', brandHover: '#a63300', brandPressed: '#752300', onBrand: '#ffffff', border: '#8e9190',
+                },
+                candyBlock: {
+                    bg: '#f3eeff', bg2: '#e6defc', bg3: '#d8cdf7', fg: '#0d0d0d', fg2: '#3a3644', fg3: '#524d5e',
+                    brand: '#5a23e0', brandHover: '#6b38e8', brandPressed: '#4a1bc0', onBrand: '#ffffff', border: '#0d0d0d',
+                },
+                glasshouse: {
+                    bg: '#eef7ff', bg2: '#dcedfb', bg3: '#c6e0f6', fg: '#0a2540', fg2: '#33506b', fg3: '#3f5871',
+                    brand: '#0858b0', brandHover: '#0a66c8', brandPressed: '#064a94', onBrand: '#ffffff', border: '#a7c9e8',
+                },
+                glasshouseNight: {
+                    bg: '#071626', bg2: '#0e2540', bg3: '#173657', fg: '#eaf6ff', fg2: '#a9c6e0', fg3: '#8fb0d0',
+                    brand: '#5cc8ff', brandHover: '#80d5ff', brandPressed: '#3fb3ee', onBrand: '#04213a', border: '#24486f',
                 },
             };
 
@@ -601,14 +660,17 @@ struct WebViewConfigurations {
             // Sets the font of 𝕏's pages (Post Font). stack: a CSS font-family list, or null for 𝕏's own
             // font. src: a data: URL with the woff2 of a font the app brings (it goes first in the list as
             // 'XDeck Post'), or null for one the system has. 𝕏's policy allows fonts from data: URLs.
+            // boldSrc (optional): a second data: URL for a family that comes as static files; src then covers
+            // weights 100 to 500 and boldSrc 600 to 900. sizeAdjust (optional): a percentage (50 to 150) the
+            // lighter face is drawn at, without changing 𝕏's font sizes or line heights.
             // SVG text (𝕏's icons) keeps its own font.
-            window.__xdeckSetPostFont = (stack, src) => {
+            window.__xdeckSetPostFont = (stack, src, boldSrc, sizeAdjust) => {
                 if (!document.documentElement) {
                     // Too early for any element: try again once the root exists.
                     new MutationObserver((records, observer) => {
                         if (!document.documentElement) return;
                         observer.disconnect();
-                        window.__xdeckSetPostFont(stack, src);
+                        window.__xdeckSetPostFont(stack, src, boldSrc, sizeAdjust);
                     }).observe(document, { childList: true });
                     return;
                 }
@@ -622,15 +684,181 @@ struct WebViewConfigurations {
                     style.textContent = '';
                     return;
                 }
-                const face = src
-                    ? "@font-face { font-family: 'XDeck Post'; src: url(" + src + ") format('woff2');"
-                        + ' font-weight: 100 900; font-style: normal; font-display: swap; } '
-                    : '';
+                const size = Number(sizeAdjust);
+                const adjust = size >= 50 && size <= 150 ? ' size-adjust: ' + size + '%;' : '';
+                const faceOf = (url, weights, extra) => "@font-face { font-family: 'XDeck Post'; src: url(" + url + ") format('woff2');"
+                    + ' font-weight: ' + weights + '; font-style: normal; font-display: swap;' + extra + ' } ';
+                const face = !src
+                    ? ''
+                    : boldSrc
+                        ? faceOf(src, '100 500', adjust) + faceOf(boldSrc, '600 900', '')
+                        : faceOf(src, '100 900', adjust);
                 const family = (src ? "'XDeck Post', " : '') + stack;
                 style.textContent = face + 'body, body *:not(svg):not(svg *) { font-family: ' + family + ' !important; }';
             };
         })();
         """
+
+    // A skin's treatment of 𝕏's pages (radius, shadows, focus ring, optional effects). Runs at
+    // document start; the generated setSkinScript call right after it picks the treatment
+    // (shared/scripts/applySkin.js).
+    private static let applySkin: String = """
+        (() => {
+            if (window.__xdeckSetSkin) return;
+            // A skin's treatment of 𝕏's pages, on top of its palette (applyTheme.js) and its font
+            // (applyPostFont.js): corner radius, shadows, focus ring and a few optional effects. Paint only,
+            // through 𝕏's own --x-… tokens where there is one; no sizes, positions or fonts change, nothing
+            // moves, and no filter touches the page's root. Colors come from the tokens, so they follow
+            // whatever palette and accent are on.
+            const fg = 'var(--x-fg-primary)';
+            const brand = 'var(--x-fg-brand)';
+            const outline = (color) => '0 0 0 1px ' + color;
+            const tint = (percent) => 'color-mix(in srgb, ' + brand + ' ' + percent + '%, transparent)';
+            const all = (shadow) => [shadow, shadow, shadow, shadow, shadow];
+            const soft = (color) => [null, '0 6px 16px ' + color, '0 12px 32px ' + color, '0 12px 32px ' + color, '0 12px 32px ' + color];
+            const neon = outline(tint(40)) + ', 0 8px 32px rgb(0 0 0 / 67%)';
+            // radius: what 𝕏's corner radii are multiplied by (none: 𝕏's own). shadows: 𝕏's small, medium,
+            // large, popup and toast shadows (null: 𝕏's own); nightShadows replaces them on a dark page.
+            // ring: the focus ring. media: the border of photos and videos. names: Root's post header.
+            const skins = {
+                broadsheetInk: { radius: 0.25, shadows: ['none', 'none', outline(fg), outline(fg), outline(fg)], ring: fg, media: 'var(--x-fg-tertiary)' },
+                broadsheetColor: { radius: 0.5, ring: brand },
+                sunsetStrip: { shadows: [null, null, null, neon, neon], ring: brand },
+                acid: { radius: 0, shadows: [null, null, '4px 4px 0 ' + tint(55), '4px 4px 0 ' + tint(55), '4px 4px 0 ' + tint(55)], ring: brand },
+                root: { radius: 0, shadows: all(outline(brand)), ring: brand, media: 'var(--x-border-normal)', names: true },
+                slab: { radius: 0, shadows: all(outline(fg) + ', 4px 4px 0 ' + brand), ring: fg },
+                beton: { radius: 0, shadows: all(outline(fg)), ring: fg },
+                candyBlock: { shadows: all('0 0 0 2px ' + fg + ', 4px 4px 0 2px ' + fg), ring: brand, media: fg },
+                glasshouse: { radius: 1.25, shadows: soft('rgb(14 42 71 / 18%)'), nightShadows: soft('rgb(0 0 0 / 45%)'), ring: brand },
+            };
+            const shadowNames = ['sm', 'md', 'lg', 'popup', 'toast'];
+            const rounded = ':is(.rounded-xs, .rounded-sm, .rounded, .rounded-md, .rounded-lg, .rounded-xl)';
+
+            // Paper grain: one small SVG noise tile, dark specks on a light page and light ones on a dark one.
+            const grain = (color, slope, offset) => 'url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27'
+                + ' width=%27180%27 height=%27180%27%3E%3Cfilter id=%27n%27 x=%270%27 y=%270%27 width=%27100%25%27 height=%27100%25%27%3E'
+                + '%3CfeTurbulence type=%27fractalNoise%27 baseFrequency=%27.85%27 numOctaves=%272%27 seed=%277%27 stitchTiles=%27stitch%27/%3E'
+                + '%3CfeColorMatrix values=%270 0 0 0 ' + color + ' 0 0 0 0 ' + color + ' 0 0 0 0 ' + color + ' ' + slope + ' 0 0 0 ' + offset + '%27/%3E'
+                + '%3C/filter%3E%3Crect width=%27100%25%27 height=%27100%25%27 filter=%27url(%23n)%27/%3E%3C/svg%3E")';
+            // Glasshouse's aurora, softened by a veil of the page's own color so text keeps its contrast.
+            const aurora = (night) => (night
+                ? 'linear-gradient(rgb(5 16 30 / 80%), rgb(5 16 30 / 80%)), radial-gradient(60% 60% at 18% 100%, #12a86a 0, transparent 70%),'
+                    + ' radial-gradient(50% 50% at 78% 92%, #0fa3b8 0, transparent 70%), radial-gradient(26% 18% at 62% 0%, #0fa3b8 0, transparent 75%),'
+                    + ' linear-gradient(160deg, #020a18, #06203c 45%, #04303a 75%, #063a26)'
+                : 'linear-gradient(rgb(242 249 255 / 86%), rgb(242 249 255 / 86%)), radial-gradient(60% 60% at 18% 100%, #7dff9a 0, transparent 70%),'
+                    + ' radial-gradient(50% 50% at 78% 92%, #5ff2ff 0, transparent 70%), radial-gradient(26% 18% at 62% 0%, #7af6ff 0, transparent 75%),'
+                    + ' linear-gradient(160deg, #0a56b8, #0b86d8 45%, #0aa39a 75%, #22b866)');
+
+            const cssFor = (skin, flags) => {
+                // Every rule waits for the class, which is only there once 𝕏's tokens are.
+                const on = 'html.xdeck-skin';
+                const night = flags.includes('night');
+                let css = '';
+                const tokens = [];
+                if (skin) {
+                    const shadows = (night && skin.nightShadows) || skin.shadows || [];
+                    shadowNames.forEach((name, index) => {
+                        if (shadows[index]) tokens.push('--x-shadow-' + name + ': ' + shadows[index] + ' !important;');
+                    });
+                    if (skin.ring) tokens.push('--x-ring: ' + skin.ring + ' !important;');
+                    if (skin.media) tokens.push('--x-border-media: ' + skin.media + ' !important;');
+                }
+                if (tokens.length > 0) css += on + ':root, ' + on + ':root[data-theme], ' + on + ' [data-theme] { ' + tokens.join(' ') + ' }';
+                if (skin && typeof skin.radius === 'number') {
+                    // Where squircle corners exist, 𝕏 sets its own multiplier on the rounded elements themselves;
+                    // those are already rounder, so only a skin that sharpens corners replaces it there.
+                    css += ' ' + on + ':root { --x-radius-m: ' + skin.radius + ' !important; }';
+                    if (skin.radius < 1) css += ' ' + on + ' ' + rounded + ' { --x-radius-m: ' + skin.radius + ' !important; corner-shape: round !important; }';
+                }
+                if (skin && skin.names) {
+                    // The display name in the accent, the handle and the time dimmer (both of 𝕏's web apps).
+                    css += ' ' + on + ' :is(main article a.x-link > .font-bold, [data-testid="User-Name"] a:not([tabindex="-1"]) span) { color: ' + brand + ' !important; }'
+                        + ' ' + on + ' :is(main article .x-middot-group, main article .x-middot-group .text-secondary,'
+                        + ' [data-testid="User-Name"] a[tabindex="-1"] span, [data-testid="User-Name"] time) { color: var(--x-fg-tertiary) !important; }';
+                }
+                if (flags.includes('grain')) {
+                    css += ' ' + on + ' body { background-image: ' + (night ? grain(1, '.1875', '-.07') : grain(0, '.25', '-.09')) + ' !important;'
+                        + ' background-size: 90px 90px !important; }'
+                        + ' @media (prefers-contrast: more) { ' + on + ' body { background-image: none !important; } }';
+                }
+                if (flags.includes('monoMedia')) {
+                    // 𝕏 builds its own filters (a blur over sensitive media) from these variables, so media it
+                    // already filters gains the grayscale without losing them; the rest gets a plain filter.
+                    css += ' ' + on + ' body :is(img, video) { --tw-grayscale: grayscale(100%) !important; }'
+                        + ' ' + on + ' body :is(img, video, [style*="twimg.com/"]):not([class*="blur"], [class*="brightness"], [class*="filter"])'
+                        + ' { filter: grayscale(1) contrast(1.05); }';
+                }
+                if (flags.includes('linkUnderline')) {
+                    css += ' ' + on + ' :is(main a.text-brand, [data-testid="tweetText"] a, [data-testid="UserDescription"] a)'
+                        + ' { text-decoration: underline !important; text-decoration-thickness: 1px !important; text-underline-offset: 2px !important; }';
+                }
+                if (flags.includes('aurora')) {
+                    css += ' ' + on + '.xdeck-skin body { background-color: transparent !important; }'
+                        + ' ' + on + '::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: ' + aurora(night) + '; }'
+                        + ' @media (prefers-contrast: more) { ' + on + '::before { display: none; } }';
+                }
+                if (flags.includes('scanlines')) {
+                    css += ' ' + on + '::after { content: ""; position: fixed; inset: 0; z-index: 2147483646; pointer-events: none;'
+                        + ' background: repeating-linear-gradient(to bottom, rgb(0 0 0 / 14%) 0 1px, transparent 1px 3px); }'
+                        + ' @media (prefers-contrast: more) { ' + on + '::after { display: none; } }';
+                }
+                return css.trim();
+            };
+
+            let active = false;
+            // Only 𝕏's newer web app has the tokens (its older one would end up half skinned), and its
+            // stylesheet loads after this script runs. --x-blue-000 isn't overridden by any theme.
+            const hasTokens = () => document.documentElement !== null
+                && getComputedStyle(document.documentElement).getPropertyValue('--x-blue-000').trim() !== '';
+            const sync = () => {
+                if (!document.documentElement) return;
+                const skinned = active && hasTokens();
+                if (document.documentElement.classList.contains('xdeck-skin') !== skinned) {
+                    document.documentElement.classList.toggle('xdeck-skin', skinned);
+                }
+            };
+            // Stylesheets report their load on the document while it's captured; so does the page itself.
+            document.addEventListener('load', sync, true);
+            window.addEventListener('load', sync);
+            document.addEventListener('DOMContentLoaded', sync);
+
+            // id: a key of `skins`, or anything else for no treatment. flags: the names that are on, out of
+            // 'night' (the page is dark), 'grain', 'monoMedia', 'linkUnderline', 'scanlines' and 'aurora';
+            // others are ignored. Calling it again replaces what the last call set.
+            window.__xdeckSetSkin = (id, flags) => {
+                if (!document.documentElement) {
+                    // Too early for any element: try again once the root exists.
+                    new MutationObserver((records, observer) => {
+                        if (!document.documentElement) return;
+                        observer.disconnect();
+                        window.__xdeckSetSkin(id, flags);
+                    }).observe(document, { childList: true });
+                    return;
+                }
+                const skin = Object.prototype.hasOwnProperty.call(skins, id) ? skins[id] : null;
+                const css = cssFor(skin, Array.isArray(flags) ? flags : []);
+                let style = document.getElementById('xdeck-skin');
+                if (!style) {
+                    style = document.createElement('style');
+                    style.id = 'xdeck-skin';
+                    (document.head || document.documentElement).appendChild(style);
+                }
+                style.textContent = css;
+                active = css !== '';
+                sync();
+            };
+        })();
+        """
+
+    /// Picks the skin's page treatment and its flags: at document start on every load, and on the
+    /// pages already open when they change. Only the treatments and flags skins.json lists reach
+    /// the page.
+    static func setSkinScript(treatment: String?, flags: [String]) -> String {
+        let page = SkinCatalog.shared.page
+        let treatmentArgument = treatment.flatMap { page.treatments.contains($0) ? "'\($0)'" : nil } ?? "null"
+        let flagArguments = flags.filter { page.flags.contains($0) }.map { "'\($0)'" }.joined(separator: ", ")
+        return "window.__xdeckSetSkin && window.__xdeckSetSkin(\(treatmentArgument), [\(flagArguments)]);"
+    }
 
     private static var postFontScripts: [String: String] = [:]
 
@@ -643,7 +871,15 @@ struct WebViewConfigurations {
         let stack = font.stack.map { "\"\($0)\"" } ?? "null"
         let src = font.stack == nil ? nil : font.file.flatMap(BundledFonts.base64(of:))
         let srcArgument = src.map { "\"data:font/woff2;base64,\($0)\"" } ?? "null"
-        let script = "window.__xdeckSetPostFont && window.__xdeckSetPostFont(\(stack), \(srcArgument));"
+        var arguments = "\(stack), \(srcArgument)"
+        // The last two only for a font that has them (IBM Plex Mono: Light, SemiBold, 93 %).
+        if font.boldFile != nil || font.sizeAdjust != nil {
+            let boldSrc = src == nil ? nil : font.boldFile.flatMap(BundledFonts.base64(of:))
+            let boldArgument = boldSrc.map { "\"data:font/woff2;base64,\($0)\"" } ?? "null"
+            let sizeArgument = font.sizeAdjust.map { $0 == $0.rounded() ? String(Int($0)) : String($0) } ?? "null"
+            arguments += ", \(boldArgument), \(sizeArgument)"
+        }
+        let script = "window.__xdeckSetPostFont && window.__xdeckSetPostFont(\(arguments));"
         postFontScripts[font.id] = script
         return script
     }

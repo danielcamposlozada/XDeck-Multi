@@ -6,6 +6,7 @@ import { ConfigError, parseConfig, type AppConfig } from './config';
 import { Deck, readTextFile } from './deck';
 import { parsePrefs } from './prefs';
 import { loadScriptLibrary } from './scripts';
+import { FALLBACK_SKIN_DATA, loadSkinData, migrateSkinPrefs, type SkinData } from './skins';
 import { createFontLoader } from './typography';
 
 const isSmokeTest = process.argv.includes('--smoke-test');
@@ -50,6 +51,16 @@ function loadConfig(): AppConfig | { error: string } {
   }
 }
 
+/** shared/skins.json; without it the app still runs with 𝕏 Default only. */
+function loadSkins(): SkinData {
+  try {
+    return loadSkinData(join(sharedDirectory, 'skins.json'));
+  } catch (error) {
+    console.error('Could not load skins.json:', error);
+    return FALLBACK_SKIN_DATA;
+  }
+}
+
 let deck: Deck | null = null;
 
 if (!app.requestSingleInstanceLock()) {
@@ -67,6 +78,10 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(null);
     const prefsPath = join(app.getPath('userData'), 'preferences.json');
     const icon = join(app.getAppPath(), 'build', 'icon-512.png');
+    const skins = loadSkins();
+    const prefs = parsePrefs(readTextFile(prefsPath));
+    // The first launch with skins moves Theme, Accent, Typography and Post Font into 𝕏 Default.
+    Object.assign(prefs, migrateSkinPrefs(skins, prefs, prefs));
     deck = new Deck({
       config: loadConfig(),
       configDirectory,
@@ -75,7 +90,8 @@ if (!app.requestSingleInstanceLock()) {
       // shared/fonts, copied next to the host page by scripts/copy-assets.mjs (host.css uses them too).
       loadFont: createFontLoader(join(__dirname, '..', 'renderer', 'fonts')),
       prefsPath,
-      prefs: parsePrefs(readTextFile(prefsPath)),
+      prefs,
+      skins,
       userAgent: app.userAgentFallback,
       icon: existsSync(icon) ? icon : undefined,
       distDirectory: join(__dirname, '..'),

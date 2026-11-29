@@ -113,60 +113,60 @@ struct FontFace: Equatable {
     var axes: [String: CGFloat] = [:]
     /// Whether the optical size (opsz) follows the point size.
     var followsSize = false
+    /// For a family that comes as static files: the file for semibold and heavier.
+    var bold: String? = nil
+    /// Tabular lining figures, so counts keep their width.
+    var tabular = false
+
+    /// The face for a weight: the bold file for semibold and heavier, when there is one.
+    func forWeight(_ weight: Font.Weight) -> FontFace {
+        let isBold = weight == .semibold || weight == .bold || weight == .heavy || weight == .black
+        guard isBold, let bold else { return self }
+        return FontFace(file: bold, axes: axes, followsSize: followsSize, tabular: tabular)
+    }
 }
 
-/// A typography for the app's own views (Typography setting). Display: column titles, headings of
-/// sheets and the toast's title. Text: body and secondary text of sheets and cards. Numeric: unread
-/// counts, zoom and download progress. Small controls (buttons, menus, toolbar) stay in the system
-/// font, and so does any role a route doesn't change or whose font can't be read.
+/// A typography for the app's own views, a piece of every skin (shared/skins.json). Display: column
+/// titles, headings of sheets and the toast's title. Text: body and secondary text of sheets and
+/// cards. Numeric: unread counts, zoom and download progress. Control: buttons, chips and toolbar
+/// labels. Menus, tooltips and native dialogs stay in the system font, and so does any role a
+/// piece doesn't set or whose font can't be read.
 struct DeckTypography: Identifiable, Equatable {
     let id: String
     let name: String
+    /// Whether it's offered in the Typography picker (the others are only variant defaults).
+    let listed: Bool
     let displayFace: FontFace?
     let textFace: FontFace?
-    /// Whether numbers use IBM Plex Mono; otherwise the system font with monospaced digits.
-    let usesMono: Bool
-    /// A short line for its card in the Themes sheet.
+    let numericFace: FontFace?
+    let controlFace: FontFace?
+    /// A short line for its card in the Skins sheet.
     let sample: String
 
+    /// The setting from before skins, read once by the migration.
     static let storageKey = "typography"
 
     static let system = DeckTypography(
-        id: "system", name: "System", displayFace: nil, textFace: nil, usesMono: false, sample: "The native macOS look")
+        id: "system", name: "System", listed: true, displayFace: nil, textFace: nil, numericFace: nil,
+        controlFace: nil, sample: "The native macOS look")
 
-    /// In menu and grid order.
-    static let all: [DeckTypography] = [
-        system,
+    /// Every piece, listed or not, from skins.json.
+    static let pieces: [DeckTypography] = SkinCatalog.shared.typography.map { record in
         DeckTypography(
-            id: "technical", name: "Technical",
-            displayFace: FontFace(file: "SpaceGrotesk.woff2", axes: ["wght": 600]),
-            textFace: nil, usesMono: true, sample: "Grotesk titles, mono counts"),
-        DeckTypography(
-            id: "plex", name: "Plex",
-            displayFace: FontFace(file: "IBMPlexSans.woff2", axes: ["wght": 600]),
-            textFace: FontFace(file: "IBMPlexSans.woff2", axes: ["wght": 400]),
-            usesMono: true, sample: "One family: IBM Plex"),
-        DeckTypography(
-            id: "character", name: "Character",
-            displayFace: FontFace(file: "BricolageGrotesque.woff2", axes: ["wght": 650], followsSize: true),
-            textFace: FontFace(file: "AtkinsonHyperlegibleNext.woff2", axes: ["wght": 400]),
-            usesMono: false, sample: "Lively titles, legible text"),
-        DeckTypography(
-            id: "editorial", name: "Editorial",
-            displayFace: FontFace(file: "Newsreader.woff2", axes: ["wght": 600], followsSize: true),
-            textFace: FontFace(file: "Inter.woff2", axes: ["wght": 400], followsSize: true),
-            usesMono: false, sample: "Serif titles, Inter text"),
-        DeckTypography(
-            id: "softSerif", name: "Soft Serif",
-            displayFace: FontFace(
-                file: "Fraunces.woff2", axes: ["wght": 600, "SOFT": 50, "WONK": 0], followsSize: true),
-            textFace: FontFace(file: "AtkinsonHyperlegibleNext.woff2", axes: ["wght": 400]),
-            usesMono: false, sample: "A soft serif, legible text"),
-    ]
+            id: record.id, name: record.name, listed: record.listed, displayFace: record.display?.face,
+            textFace: record.text?.face, numericFace: record.numeric?.face, controlFace: record.control?.face,
+            sample: record.id == "system" ? system.sample : record.sample)
+    }
 
-    /// The saved typography, or System for an id that isn't one.
+    /// The pieces the picker offers, in menu and grid order.
+    static let all: [DeckTypography] = {
+        let listed = pieces.filter(\.listed)
+        return listed.isEmpty ? [system] : listed
+    }()
+
+    /// A piece by id (listed or not), or System for an id that isn't one.
     static func named(_ id: String) -> DeckTypography {
-        all.first { $0.id == id } ?? system
+        pieces.first { $0.id == id } ?? system
     }
 
     /// The display font at `size`; `fallback` (what the view used before) when the route has none.
@@ -178,17 +178,25 @@ struct DeckTypography: Identifiable, Equatable {
         textFace.flatMap { BundledFonts.font($0, size: size) } ?? fallback
     }
 
+    /// Buttons, chips and toolbar labels.
+    func control(size: CGFloat, weight: Font.Weight = .regular, fallback: Font) -> Font {
+        guard let face = controlFace?.forWeight(weight), let font = BundledFonts.font(face, size: size) else {
+            return fallback
+        }
+        return face.tabular ? font.monospacedDigit() : font
+    }
+
     /// Numbers that change in place (counts, zoom, progress): their digits keep the same width.
     func numeric(size: CGFloat, weight: Font.Weight = .regular) -> Font {
         let system = Font.system(size: size, weight: weight).monospacedDigit()
-        guard usesMono else { return system }
-        let isBold = weight == .semibold || weight == .bold || weight == .heavy || weight == .black
-        let face = FontFace(file: isBold ? "IBMPlexMono-SemiBold.woff2" : "IBMPlexMono-Regular.woff2")
-        return BundledFonts.font(face, size: size) ?? system
+        guard let face = numericFace?.forWeight(weight), let font = BundledFonts.font(face, size: size) else {
+            return system
+        }
+        return face.tabular ? font.monospacedDigit() : font
     }
 }
 
-/// The font of 𝕏's pages (Post Font setting); shared/scripts/applyPostFont.js applies it.
+/// The font of 𝕏's pages (Post Font, a piece of every skin); shared/scripts/applyPostFont.js applies it.
 struct PostFont: Identifiable, Equatable {
     let id: String
     let name: String
@@ -196,30 +204,27 @@ struct PostFont: Identifiable, Equatable {
     let stack: String?
     /// The bundled woff2 that goes first in the list (as 'XDeck Post'); nil for a system font.
     let file: String?
+    /// For a family that comes as static files: the file for semibold and heavier.
+    var boldFile: String? = nil
+    /// The percentage the face is drawn at (size-adjust), without changing 𝕏's font sizes.
+    var sizeAdjust: Double? = nil
 
+    /// The setting from before skins, read once by the migration.
     static let storageKey = "postFont"
-
-    private static let sansFallback = "TwitterChirp, -apple-system, system-ui, 'Segoe UI', sans-serif"
-    private static let serifFallback = "Georgia, 'Times New Roman', serif"
 
     static let x = PostFont(id: "x", name: "𝕏 Default", stack: nil, file: nil)
 
-    /// In menu and list order.
-    static let all: [PostFont] = [
-        x,
-        PostFont(
-            id: "system", name: "System",
-            stack: "-apple-system, system-ui, 'Segoe UI', Ubuntu, Cantarell, sans-serif", file: nil),
-        PostFont(id: "inter", name: "Inter", stack: sansFallback, file: "Inter.woff2"),
-        PostFont(
-            id: "atkinson", name: "Atkinson Hyperlegible Next", stack: sansFallback,
-            file: "AtkinsonHyperlegibleNext.woff2"),
-        PostFont(id: "plexSans", name: "IBM Plex Sans", stack: sansFallback, file: "IBMPlexSans.woff2"),
-        PostFont(id: "literata", name: "Literata", stack: serifFallback, file: "Literata.woff2"),
-        PostFont(id: "sourceSerif", name: "Source Serif 4", stack: serifFallback, file: "SourceSerif4.woff2"),
-    ]
+    /// In menu and list order, from skins.json.
+    static let all: [PostFont] = {
+        let fonts = SkinCatalog.shared.postFonts.map {
+            PostFont(
+                id: $0.id, name: $0.name, stack: $0.stack, file: $0.file, boldFile: $0.boldFile,
+                sizeAdjust: $0.sizeAdjust)
+        }
+        return fonts.isEmpty ? [x] : fonts
+    }()
 
-    /// The saved post font, or 𝕏 Default for an id that isn't one.
+    /// The post font, or 𝕏 Default for an id that isn't one.
     static func named(_ id: String) -> PostFont {
         all.first { $0.id == id } ?? x
     }

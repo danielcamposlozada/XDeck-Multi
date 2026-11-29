@@ -178,14 +178,11 @@ struct ContentView: View {
     /// Whether the title bars show each account's unread count, and the Dock their sum.
     @AppStorage("showUnreadCounts") var showUnreadCounts: Bool = true
     /// The theme's id (see `DeckTheme`); 𝕏 Default unless one was chosen.
-    @AppStorage("theme") var themeID: String = DeckTheme.x.id
-    /// The chosen accent ('#rrggbb'), or nil for the theme's own.
-    @AppStorage("accentColor") var accentColorHex: String?
-    /// The typography of the deck's own views (see `DeckTypography`); System unless one was chosen.
-    @AppStorage(DeckTypography.storageKey) var typographyID: String = DeckTypography.system.id
-    /// The font of 𝕏's pages (see `PostFont`); 𝕏's own unless one was chosen.
-    @AppStorage(PostFont.storageKey) var postFontID: String = PostFont.x.id
-
+    /// The skin (shared/skins.json) and what the user changed in each skin (a JSON object).
+    @AppStorage(SkinSettings.skinKey) var skinID: String = "none"
+    @AppStorage(SkinSettings.customKey) var skinCustomJSON: String = "{}"
+    /// Bumped when macOS's Reduce Motion, Increase Contrast or Reduce Transparency change.
+    @State private var accessibilityDisplayToken = 0
     @State var isShowingAlert: Bool = false
     @State var alertMessage: String? = nil
     @State var backgroundColor: Color = .white
@@ -236,7 +233,7 @@ struct ContentView: View {
     @State var expandedColumnID: UUID? = nil
     @State var isShowingColumnsSheet = false
     @State private var isShowingShortcuts = false
-    @State private var isShowingThemes = false
+    @State private var isShowingSkins = false
     /// The column whose Rename sheet is open.
     @State private var renamingColumn: AppConfig.Column? = nil
     /// Whether the Go to Column or Search sheet (⌘K) is open.
@@ -484,7 +481,9 @@ struct ContentView: View {
                     Text(active.count == 1 ? "Downloading \(active[0].fileName)" : "Downloading \(active.count) videos")
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    if let fraction {
+                    if !look.isNone {
+                        SkinProgressBar(fraction: fraction)
+                    } else if let fraction {
                         ProgressView(value: fraction)
                             .progressViewStyle(.linear)
                             .tint(deckAccentText)
@@ -501,7 +500,9 @@ struct ContentView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(Capsule().fill(deckAccent.opacity(0.14)))
+            .background(
+                look.string("toolbar.readout") == "plate"
+                    ? Capsule().fill(look.glassColor("plate") ?? .clear) : Capsule().fill(deckAccent.opacity(0.14)))
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Downloading. \(VideoDownload.progressText(of: active))")
         } else if let finished {
@@ -538,10 +539,157 @@ struct ContentView: View {
         }
     }
 
+    /// The bottom toolbar, in its own horizontal scroll view (its natural width can be wider than
+    /// the window).
+    private func toolbarRow(width: CGFloat) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                Button {
+                    isShowingColumnsSheet = true
+                } label: {
+                    Label("Columns", systemImage: "plus.rectangle.on.rectangle")
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(toolbarCapsule)
+                }
+                .buttonStyle(.plain)
+                .help("Add, remove or reorder columns")
+
+                toolbarDivider
+
+                HideAdsToggle(isOn: $hideAds) { Text("Hide Ads") }
+                    .help("Hide promoted posts in every column")
+                    .onChange(of: hideAds) { newValue in
+                        scriptExecutionRequest = newValue
+                            ? WebViewConfigurations.hideAds
+                            : WebViewConfigurations.showAds
+                        scriptExecutionToken += 1
+                    }
+                AppearanceToggle(isOn: appearanceSwitchBinding) { }
+                    .accessibilityLabel("Dark Mode")
+                    .help(appearanceSwitchHelp)
+                    .contextMenu { appearanceMenuItems() }
+                    .disabled(isDarkModeUpdating || appearanceLockName != nil)
+                    .onChange(of: isDarkMode) { newValue in
+                        applyDarkMode(newValue)
+                    }
+                ToolbarIconButton(systemImage: "paintpalette", help: "Skins") {
+                    isShowingSkins = true
+                }
+
+                toolbarDivider
+
+                // Zoom: out, current level (click to reset), in.
+                HStack(spacing: 2) {
+                    ToolbarIconButton(systemImage: "minus", help: "Zoom Out (⌘-)") {
+                        zoom(by: -Self.zoomStep)
+                    }
+                    .disabled(pageZoom <= Self.zoomRange.lowerBound)
+                    Button {
+                        pageZoom = 1
+                    } label: {
+                        Text("\(Int((pageZoom * 100).rounded()))%")
+                            .font(typography.numeric(size: 13))
+                            .frame(minWidth: 42)
+                            .background(toolbarReadoutPlate)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Reset Zoom (⌘0)")
+                    .accessibilityLabel("Zoom \(Int((pageZoom * 100).rounded())) percent. Reset zoom")
+                    ToolbarIconButton(systemImage: "plus", help: "Zoom In (⌘+)") {
+                        zoom(by: Self.zoomStep)
+                    }
+                    .disabled(pageZoom >= Self.zoomRange.upperBound)
+                }
+                ToolbarIconButton(systemImage: "arrow.clockwise", help: "Refresh All Columns (⌘R)") {
+                    refreshSwitch.toggle()
+                }
+                if isWindowFittingEnabled {
+                    ToolbarIconButton(
+                        systemImage: "arrow.left.and.right.square", help: "Fit Window to Columns (⌘F)"
+                    ) {
+                        fitWindowRequestToken += 1
+                    }
+                }
+                ToolbarIconButton(
+                    systemImage: "gearshape",
+                    help: "Open Settings Folder (⌘,) — edit settings.json, then restart"
+                ) {
+                    openSettingsFolder()
+                }
+                ToolbarIconButton(systemImage: "questionmark.circle", help: "Keyboard Shortcuts (⌘/)") {
+                    isShowingShortcuts.toggle()
+                }
+                .popover(isPresented: $isShowingShortcuts, arrowEdge: .top) {
+                    KeyboardShortcutsView(showsFitWindow: isWindowFittingEnabled)
+                        .environment(\.deckTypography, typography)
+                        .environment(\.deckSkin, look)
+                        .skinSheet()
+                }
+
+                toolbarDivider
+
+                HStack(spacing: 8) {
+                    Button {
+                        openURL(URL(string: "https://github.com/danielcamposlozada/XDeck-Multi")!)
+                    } label: {
+                        GitHubIcon()
+                            .foregroundColor(toolbarForeground)
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(.plain)
+                    .help("XDeck Multi on GitHub")
+                    .accessibilityLabel("XDeck Multi on GitHub")
+                    .onHover { inside in
+                        (inside ? NSCursor.pointingHand : NSCursor.arrow).set()
+                    }
+                    UpdateButton()
+                }
+
+                // Last, at the trailing edge, so the controls never shift
+                // when a download starts or ends.
+                Spacer(minLength: 0)
+                downloadNoticeView
+            }
+            .font(toolbarFont)
+            .foregroundColor(toolbarForeground)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .frame(minWidth: width, alignment: .leading)
+            .background(toolbarBackground)
+            .overlay(alignment: .top) { toolbarTopRule }
+            .background(
+                GeometryReader { toolbarGeometry in
+                    Color.clear.preference(
+                        key: ToolbarScrollPreferenceKey.self,
+                        value: ToolbarScrollMetrics(
+                            minX: toolbarGeometry.frame(in: .named(Self.toolbarScrollSpace)).minX,
+                            width: toolbarGeometry.size.width))
+                }
+            )
+        }
+        .coordinateSpace(name: Self.toolbarScrollSpace)
+        .onPreferenceChange(ToolbarScrollPreferenceKey.self) { toolbarScroll = $0 }
+        // When the toolbar is wider than the window, the edge that hides more
+        // controls fades out, so it's clear it scrolls.
+        .overlay(alignment: .leading) {
+            if toolbarScroll.minX < -1 {
+                toolbarFade(towards: .leading)
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if toolbarScroll.minX + toolbarScroll.width > width + 1 {
+                toolbarFade(towards: .trailing)
+            }
+        }
+    }
+
     /// A strip fading from clear to the toolbar's background at one edge (below its top border).
     private func toolbarFade(towards edge: HorizontalEdge) -> some View {
-        LinearGradient(
-            colors: [backgroundColor.opacity(0), backgroundColor],
+        let color = look.isNone ? backgroundColor : (look.paint("toolbar.fill")?.mainColor ?? toolbarOpaqueColor)
+        return LinearGradient(
+            colors: [color.opacity(0), color],
             startPoint: edge == .leading ? .trailing : .leading,
             endPoint: edge == .leading ? .leading : .trailing)
             .frame(width: Self.toolbarFadeWidth)
@@ -552,8 +700,77 @@ struct ContentView: View {
 
     private var toolbarDivider: some View {
         Rectangle()
-            .fill(Self.borderColor(for: backgroundColor))
+            .fill(look.isNone ? Self.borderColor(for: backgroundColor) : (look.ruleColor("rule.color") ?? .clear))
             .frame(width: 1, height: 18)
+    }
+
+    /// The toolbar's text and icons (`toolbar.fg`; Slab's toolbar is a white slab with black icons).
+    private var toolbarForeground: Color {
+        look.isNone ? Self.textColor(for: backgroundColor) : (look.color("toolbar.fg") ?? look.hexColor("text"))
+    }
+
+    private var toolbarFont: Font {
+        look.isNone ? .system(size: 13) : typography.control(size: 13, fallback: .system(size: 13))
+    }
+
+    /// What the toolbar's fade ends in under a glass bar (the opaque gradient's middle).
+    private var toolbarOpaqueColor: Color { look.glassStops("barOpaque").dropFirst().first?.color ?? look.bg }
+
+    @ViewBuilder
+    private var toolbarBackground: some View {
+        if !look.isNone {
+            ZStack {
+                SkinFill(paint: look.paint("toolbar.fill"))
+                SkinTexture(name: look.string("toolbar.texture"))
+            }
+            .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder
+    private var toolbarTopRule: some View {
+        if look.isNone {
+            Rectangle().frame(height: 1).foregroundColor(Self.borderColor(for: backgroundColor))
+        } else {
+            Rectangle()
+                .fill(look.ruleColor("toolbar.ruleColor") ?? .clear)
+                .frame(height: look.number("toolbar.ruleWidth", 1))
+        }
+    }
+
+    /// The Columns button's capsule.
+    @ViewBuilder
+    private var toolbarCapsule: some View {
+        if look.isNone {
+            Capsule().fill(Self.textColor(for: backgroundColor).opacity(0.14))
+        } else {
+            RoundedRectangle(cornerRadius: min(look.controlRadius, 14)).fill(toolbarForeground.opacity(0.14))
+        }
+    }
+
+    /// Glasshouse: the zoom level and download text sit in a sunken capsule (`toolbar.readout`).
+    @ViewBuilder
+    private var toolbarReadoutPlate: some View {
+        if look.string("toolbar.readout") == "plate" {
+            Capsule()
+                .fill(look.glassColor("plate") ?? .clear)
+                .overlay(Capsule().strokeBorder(Color.black.opacity(0.25), lineWidth: 1).blur(radius: 1).clipShape(Capsule()))
+                .padding(.vertical, -3)
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// Behind the deck: its background, or Glasshouse's aurora, which only shows through the bars
+    /// (the web views are opaque and nothing is drawn over them).
+    @ViewBuilder
+    private var deckBackground: some View {
+        if look.hasGlass {
+            AuroraView(aurora: look.glass["aurora"])
+                .overlay(backgroundColor.opacity(look.increaseContrast ? 1 : 0))
+                .accessibilityHidden(true)
+        } else {
+            backgroundColor
+        }
     }
 
     /// Spring used when columns slide; none when the user asked macOS to reduce motion.
@@ -792,7 +1009,7 @@ struct ContentView: View {
         return DeckCommands.State(
             hasDeck: true,
             isDeckShown: pendingLoginAccountKey == nil && !isShowingColumnsSheet && renamingColumn == nil
-                && !isShowingQuickSearch,
+                && !isShowingQuickSearch && !isShowingSkins,
             columnTitles: menuColumnTitles,
             activeIndex: active.flatMap { active in appConfig.columns.firstIndex { $0.id == active.id } },
             canGoBack: active.map { columnsThatCanGoBack.contains($0.id) } ?? false,
@@ -805,11 +1022,15 @@ struct ContentView: View {
             showsUnreadCounts: showUnreadCounts,
             appearanceMode: appearanceMode,
             isAppearanceUpdating: isDarkModeUpdating,
-            themeID: currentTheme.id,
+            skinID: look.skin.id,
+            variantID: look.variant.id,
+            extras: Dictionary(uniqueKeysWithValues: look.extras.map { ($0.id, $0.isOn) }),
+            isCustomized: !(skinCustom[look.skin.id]?.isEmpty ?? true),
+            themeID: look.customization.theme,
             accentHex: chosenAccent,
-            appearanceThemeName: appearanceTheme?.name,
-            typographyID: typography.id,
-            postFontID: postFont.id)
+            typographyID: look.customization.typography,
+            postFontID: look.customization.postFont,
+            appearanceLockName: appearanceLockName)
     }
 
     /// Carries out a menu bar command. The menus already disable what can't apply right now.
@@ -829,7 +1050,7 @@ struct ContentView: View {
         case .editColumns:
             if pendingLoginAccountKey == nil { isShowingColumnsSheet = true }
         case .goToColumnOrSearch:
-            if pendingLoginAccountKey == nil, !isShowingColumnsSheet, renamingColumn == nil {
+            if pendingLoginAccountKey == nil, !isShowingColumnsSheet, renamingColumn == nil, !isShowingSkins {
                 isShowingQuickSearch = true
             }
         case .showShortcuts:
@@ -859,10 +1080,16 @@ struct ContentView: View {
             if pendingLoginAccountKey == nil, let column = activeColumn { setColumnRefresh(column.id, to: refresh) }
         case .setShowUnreadCounts(let shows): showUnreadCounts = shows
         case .setAppearance(let mode): setAppearance(mode)
-        case .setTheme(let id): setTheme(DeckTheme.named(id))
-        case .setAccent(let hex): accentColorHex = DeckAccent.saved(hex)
-        case .setTypography(let id): typographyID = DeckTypography.named(id).id
-        case .setPostFont(let id): postFontID = PostFont.named(id).id
+        case .setSkin(let id): setSkin(id)
+        case .setVariant(let id): setVariant(id)
+        case .setExtra(let id, let isOn):
+            let current = look
+            editCustomization { $0.extras = Self.extrasSetting(id, isOn, in: $0, look: current) }
+        case .resetSkin: resetSkin()
+        case .setTheme(let id): setTheme(id)
+        case .setAccent(let hex): editCustomization { $0.accent = DeckAccent.saved(hex) }
+        case .setTypography(let id): setTypography(id)
+        case .setPostFont(let id): setPostFont(id)
         }
     }
 
@@ -1140,12 +1367,18 @@ struct ContentView: View {
         let needsSignIn = columnNeedsSignIn(column)
         let accountColor = accountColors[column.accountKey].map { Color(hex: $0) }
         let unread = unreadPillCounts[column.id]
+        let look = self.look
+        let place = TitleBarPlace(
+            position: index, x: appConfig.columns.prefix(index).reduce(0) { $0 + slotWidth(of: $1, columnWidths: columnWidths) },
+            width: slotWidth(of: column, columnWidths: columnWidths))
         // Built in steps: as one long expression it takes the compiler too long to type-check.
         let content = titleBarContent(
             column, title: title, handle: handle, canGoBack: canGoBack, isDragging: isDragging,
-            isActive: isActive, needsSignIn: needsSignIn, accountColor: accountColor, unread: unread)
+            isActive: isActive, needsSignIn: needsSignIn, accountColor: accountColor, unread: unread,
+            look: look, place: place)
         let decorated = decorateTitleBar(
-            content, isLoading: isLoading, isActive: isActive, isDragging: isDragging, isFlashing: isFlashing)
+            content, isLoading: isLoading, isActive: isActive, isDragging: isDragging, isFlashing: isFlashing,
+            look: look, position: index)
         let interactive = titleBarInteractions(decorated, column: column, columnWidths: columnWidths)
         return titleBarMenuAndAccessibility(
             interactive, column: column, title: title, needsSignIn: needsSignIn, canGoBack: canGoBack,
@@ -1155,9 +1388,12 @@ struct ContentView: View {
 
     private func titleBarContent(
         _ column: AppConfig.Column, title: String, handle: String?, canGoBack: Bool, isDragging: Bool,
-        isActive: Bool, needsSignIn: Bool, accountColor: Color?, unread: UnreadCount?
+        isActive: Bool, needsSignIn: Bool, accountColor: Color?, unread: UnreadCount?, look: DeckLook,
+        place: TitleBarPlace
     ) -> some View {
-        HStack(spacing: 6) {
+        let foreground = look.isNone
+            ? Self.textColor(for: backgroundColor) : look.titleBarForeground(isActive: isActive, position: place.position)
+        return HStack(spacing: 6) {
             if canGoBack {
                 Button {
                     activeColumnID = column.id
@@ -1177,12 +1413,15 @@ struct ContentView: View {
             Image(systemName: "line.3.horizontal")
                 .font(.system(size: 10, weight: .semibold))
                 .opacity(isDragging ? 1 : 0.55)
+            if !look.isNone {
+                SkinColumnIndex(position: place.position, isActive: isActive)
+            }
             Image(systemName: column.displaySystemImage)
-                .foregroundColor(isActive ? deckAccentText : Self.textColor(for: backgroundColor))
-            Text(title)
-                .font(typography.display(size: 12, fallback: .system(size: 12, weight: .semibold)))
-                .lineLimit(1)
-                .truncationMode(.middle)
+                .foregroundColor(
+                    look.isNone
+                        ? (isActive ? deckAccentText : Self.textColor(for: backgroundColor))
+                        : look.titleBarIconColor(isActive: isActive, position: place.position))
+            titleBarTitle(title, isActive: isActive, look: look)
             if let unread {
                 UnreadPill(count: unread)
             }
@@ -1192,8 +1431,11 @@ struct ContentView: View {
                     signIn(accountKey: column.accountKey)
                 }
             }
+            if !look.isNone {
+                SkinColumnMetrics(x: place.x, width: place.width)
+            }
             if let accountColor {
-                AccountDot(color: accountColor)
+                SkinAccountDot(color: accountColor)
             }
             if let handle {
                 Text(handle)
@@ -1201,11 +1443,46 @@ struct ContentView: View {
             }
         }
         .font(.system(size: 12))
-        .foregroundColor(Self.textColor(for: backgroundColor))
+        .foregroundColor(foreground)
         .padding(.horizontal, 10)
         .frame(height: Self.titleBarHeight)
     }
 
+    @ViewBuilder
+    private func titleBarTitle(_ title: String, isActive: Bool, look: DeckLook) -> some View {
+        if look.isNone {
+            Text(title)
+                .font(typography.display(size: 12, fallback: .system(size: 12, weight: .semibold)))
+                .lineLimit(1)
+                .truncationMode(.middle)
+        } else {
+            SkinTitleBarTitle(title: title, isActive: isActive)
+        }
+    }
+
+    @ViewBuilder
+    private func decorateTitleBar<V: View>(
+        _ bar: V, isLoading: Bool, isActive: Bool, isDragging: Bool, isFlashing: Bool, look: DeckLook,
+        position: Int
+    ) -> some View {
+        if look.isNone {
+            decorateTitleBar(bar, isLoading: isLoading, isActive: isActive, isDragging: isDragging, isFlashing: isFlashing)
+        } else {
+            bar
+                .background(
+                    ZStack {
+                        SkinTitleBarBackground(isActive: isActive, position: position)
+                        // The flash after ⌘1…⌘9 and the lifted column, over the bar's own fill.
+                        deckAccent.opacity(isDragging ? 0.16 : 0.3)
+                            .opacity(isDragging || isFlashing ? 1 : 0)
+                    })
+                .overlay(SkinTitleBarOverlay(isActive: isActive, isLoading: isLoading))
+                .clipped()
+                .contentShape(Rectangle())
+        }
+    }
+
+    /// 𝕏 Default's title bar, exactly as before skins.
     private func decorateTitleBar<V: View>(
         _ bar: V, isLoading: Bool, isActive: Bool, isDragging: Bool, isFlashing: Bool
     ) -> some View {
@@ -1491,7 +1768,7 @@ struct ContentView: View {
                 refreshSwitch: refreshSwitch,
                 makeConfiguration: {
                     [hideAds, pageTheme = currentTheme.id, themeAccent = pageAccent, themeAccentText = pageAccentText,
-                     pageFont = postFont.id] in
+                     pageFont = postFont.id, skinTreatment = look.pageTreatment, skinFlags = look.pageFlags] in
                     // The skeleton first, so it covers the page as soon as the document has a root.
                     var scripts: [WebViewConfigurations.OnLoadScript] = [
                         .global, .skeleton, skeleton, .detectMediaOverlay(columnID: column.id.uuidString),
@@ -1501,6 +1778,7 @@ struct ContentView: View {
                         // be rebuilt when a different one becomes the leftmost.
                         scripts.append(contentsOf: [
                             .applyTheme, .setTheme(theme: pageTheme, accent: themeAccent, accentText: themeAccentText),
+                            .applySkin, .setSkin(treatment: skinTreatment, flags: skinFlags),
                             .applyPostFont, .setPostFont(id: pageFont),
                             .findThemeColor, .hideBottomBar, .videoDownload, .contextLink,
                         ])
@@ -1517,6 +1795,7 @@ struct ContentView: View {
                 isCompact: column.isXColumn ? !showsSideHeader : nil,
                 themeScript: column.isXColumn ? themeScript : nil,
                 postFontScript: column.isXColumn ? postFontScript : nil,
+                skinScript: column.isXColumn ? skinScript : nil,
                 skeletonScript: skeleton.scriptContent,
                 pageBackground: NSColor(pageBackground),
                 pageDrawsOwnBackground: column.isXColumn,
@@ -1652,6 +1931,8 @@ struct ContentView: View {
                                                     .background(
                                                         Rectangle()
                                                             .fill(backgroundColor)
+                                                            // Glasshouse: the aurora shows through the bar.
+                                                            .padding(.top, look.hasGlass ? Self.titleBarHeight : 0)
                                                             .shadow(
                                                                 color: .black.opacity(isDragging ? 0.35 : 0),
                                                                 radius: 18, x: 0, y: 8)
@@ -1728,153 +2009,7 @@ struct ContentView: View {
                                     }
                                 }
 
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 14) {
-                                        Button {
-                                            isShowingColumnsSheet = true
-                                        } label: {
-                                            Label("Columns", systemImage: "plus.rectangle.on.rectangle")
-                                                .padding(.horizontal, 10)
-                                                .padding(.vertical, 5)
-                                                .background(
-                                                    Capsule().fill(Self.textColor(for: backgroundColor).opacity(0.14)))
-                                        }
-                                        .buttonStyle(.plain)
-                                        .help("Add, remove or reorder columns")
-
-                                        toolbarDivider
-
-                                        HideAdsToggle(isOn: $hideAds) { Text("Hide Ads") }
-                                            .help("Hide promoted posts in every column")
-                                            .onChange(of: hideAds) { newValue in
-                                                scriptExecutionRequest = newValue
-                                                    ? WebViewConfigurations.hideAds
-                                                    : WebViewConfigurations.showAds
-                                                scriptExecutionToken += 1
-                                            }
-                                        AppearanceToggle(isOn: appearanceSwitchBinding) { }
-                                            .accessibilityLabel("Dark Mode")
-                                            .help(appearanceSwitchHelp)
-                                            .contextMenu { appearanceMenuItems() }
-                                            .disabled(isDarkModeUpdating || appearanceTheme != nil)
-                                            .onChange(of: isDarkMode) { newValue in
-                                                applyDarkMode(newValue)
-                                            }
-                                        ToolbarIconButton(systemImage: "paintpalette", help: "Themes") {
-                                            isShowingThemes.toggle()
-                                        }
-                                        .popover(isPresented: $isShowingThemes, arrowEdge: .top) {
-                                            themesView
-                                                .environment(\.deckTypography, typography)
-                                        }
-
-                                        toolbarDivider
-
-                                        // Zoom: out, current level (click to reset), in.
-                                        HStack(spacing: 2) {
-                                            ToolbarIconButton(systemImage: "minus", help: "Zoom Out (⌘-)") {
-                                                zoom(by: -Self.zoomStep)
-                                            }
-                                            .disabled(pageZoom <= Self.zoomRange.lowerBound)
-                                            Button {
-                                                pageZoom = 1
-                                            } label: {
-                                                Text("\(Int((pageZoom * 100).rounded()))%")
-                                                    .font(typography.numeric(size: 13))
-                                                    .frame(minWidth: 42)
-                                                    .contentShape(Rectangle())
-                                            }
-                                            .buttonStyle(.plain)
-                                            .help("Reset Zoom (⌘0)")
-                                            .accessibilityLabel("Zoom \(Int((pageZoom * 100).rounded())) percent. Reset zoom")
-                                            ToolbarIconButton(systemImage: "plus", help: "Zoom In (⌘+)") {
-                                                zoom(by: Self.zoomStep)
-                                            }
-                                            .disabled(pageZoom >= Self.zoomRange.upperBound)
-                                        }
-                                        ToolbarIconButton(systemImage: "arrow.clockwise", help: "Refresh All Columns (⌘R)") {
-                                            refreshSwitch.toggle()
-                                        }
-                                        if isWindowFittingEnabled {
-                                            ToolbarIconButton(
-                                                systemImage: "arrow.left.and.right.square", help: "Fit Window to Columns (⌘F)"
-                                            ) {
-                                                fitWindowRequestToken += 1
-                                            }
-                                        }
-                                        ToolbarIconButton(
-                                            systemImage: "gearshape",
-                                            help: "Open Settings Folder (⌘,) — edit settings.json, then restart"
-                                        ) {
-                                            openSettingsFolder()
-                                        }
-                                        ToolbarIconButton(systemImage: "questionmark.circle", help: "Keyboard Shortcuts (⌘/)") {
-                                            isShowingShortcuts.toggle()
-                                        }
-                                        .popover(isPresented: $isShowingShortcuts, arrowEdge: .top) {
-                                            KeyboardShortcutsView(showsFitWindow: isWindowFittingEnabled)
-                                                .environment(\.deckTypography, typography)
-                                        }
-
-                                        toolbarDivider
-
-                                        HStack(spacing: 8) {
-                                            Button {
-                                                openURL(URL(string: "https://github.com/danielcamposlozada/XDeck-Multi")!)
-                                            } label: {
-                                                GitHubIcon()
-                                                    .foregroundColor(Self.textColor(for: backgroundColor))
-                                                    .frame(width: 18, height: 18)
-                                            }
-                                            .buttonStyle(.plain)
-                                            .help("XDeck Multi on GitHub")
-                                            .accessibilityLabel("XDeck Multi on GitHub")
-                                            .onHover { inside in
-                                                (inside ? NSCursor.pointingHand : NSCursor.arrow).set()
-                                            }
-                                            UpdateButton()
-                                        }
-
-                                        // Last, at the trailing edge, so the controls never shift
-                                        // when a download starts or ends.
-                                        Spacer(minLength: 0)
-                                        downloadNoticeView
-                                    }
-                                    .font(.system(size: 13))
-                                    .foregroundColor(Self.textColor(for: backgroundColor))
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .frame(minWidth: geometry.size.width, alignment: .leading)
-                                    .overlay(
-                                        Rectangle()
-                                            .frame(height: 1, alignment: .top)
-                                            .foregroundColor(Self.borderColor(for: backgroundColor)),
-                                        alignment: .top
-                                    )
-                                    .background(
-                                        GeometryReader { toolbarGeometry in
-                                            Color.clear.preference(
-                                                key: ToolbarScrollPreferenceKey.self,
-                                                value: ToolbarScrollMetrics(
-                                                    minX: toolbarGeometry.frame(in: .named(Self.toolbarScrollSpace)).minX,
-                                                    width: toolbarGeometry.size.width))
-                                        }
-                                    )
-                                }
-                                .coordinateSpace(name: Self.toolbarScrollSpace)
-                                .onPreferenceChange(ToolbarScrollPreferenceKey.self) { toolbarScroll = $0 }
-                                // When the toolbar is wider than the window, the edge that hides more
-                                // controls fades out, so it's clear it scrolls.
-                                .overlay(alignment: .leading) {
-                                    if toolbarScroll.minX < -1 {
-                                        toolbarFade(towards: .leading)
-                                    }
-                                }
-                                .overlay(alignment: .trailing) {
-                                    if toolbarScroll.minX + toolbarScroll.width > geometry.size.width + 1 {
-                                        toolbarFade(towards: .trailing)
-                                    }
-                                }
+                                toolbarRow(width: geometry.size.width)
                             }
                             // Under a login screen started from the deck: kept, but out of sight and reach.
                             .opacity(isLoggingIn ? 0 : 1)
@@ -1906,7 +2041,7 @@ struct ContentView: View {
                         }
 
                     }
-                    .background(backgroundColor)
+                    .background(deckBackground)
                     .sheet(isPresented: $isShowingColumnsSheet) {
                         ColumnsSheet(columns: appConfig.columns) { columns in
                             // Saving there settles the columns; the last removal can't be undone anymore.
@@ -1914,18 +2049,30 @@ struct ContentView: View {
                             applyColumns(columns)
                         }
                         .environment(\.deckTypography, typography)
+                        .environment(\.deckSkin, look)
+                        .skinSheet()
+                    }
+                    .sheet(isPresented: $isShowingSkins) {
+                        skinsSheet
+                            .environment(\.deckTypography, typography)
+                            .environment(\.deckSkin, look)
+                            .skinSheet()
                     }
                     .sheet(isPresented: $isShowingQuickSearch) {
                         QuickOpenSheet(
                             columns: quickOpenColumns, accounts: quickSearchAccounts,
                             onGoTo: goToColumnFromQuickOpen, onSearch: addSearchColumn)
                         .environment(\.deckTypography, typography)
+                        .environment(\.deckSkin, look)
+                        .skinSheet()
                     }
                     .sheet(item: $renamingColumn) { column in
                         RenameColumnSheet(title: column.displayTitle) { newTitle in
                             renameColumn(column.id, to: newTitle)
                         }
                         .environment(\.deckTypography, typography)
+                        .environment(\.deckSkin, look)
+                        .skinSheet()
                     }
                     .background {
                         WindowFrameKeeper(restoredFrame: Self.launchWindowFrame)
@@ -1943,6 +2090,11 @@ struct ContentView: View {
                     .environment(\.deckAccent, deckAccent)
                     .environment(\.deckAccentText, deckAccentText)
                     .environment(\.deckTypography, typography)
+                    .environment(\.deckSkin, look)
+                    .onReceive(
+                        NSWorkspace.shared.notificationCenter.publisher(
+                            for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
+                    ) { _ in accessibilityDisplayToken += 1 }
                     // The onChange modifiers for loginViewMessage, webViewMessage, and alertMessage remain unchanged.
                     .onChange(of: loginViewMessage) { loginViewMessage in
                         if let messageText = loginViewMessage,
@@ -2203,6 +2355,9 @@ extension ContentView {
     /// How soon after switching the pages back a page's theme can make Match System do it again.
     private static let pageAppearanceCorrectionInterval: TimeInterval = 60
 
+    /// Why the Appearance switch can't be used now (a theme or a locked skin sets 𝕏's mode), or nil.
+    fileprivate var appearanceLockName: String? { look.appearanceLockName }
+
     /// macOS switched between light and dark (or Auto did).
     fileprivate static let systemAppearanceChanges: AnyPublisher<Void, Never> = Publishers.Merge(
         DistributedNotificationCenter.default()
@@ -2220,7 +2375,7 @@ extension ContentView {
     }
 
     fileprivate var appearanceSwitchHelp: String {
-        if let theme = appearanceTheme { return "Set by the \(theme.name) theme" }
+        if let lock = appearanceLockName { return "Set by the \(lock)" }
         if appearanceMode == .system { return "Matching the system (right-click for options)" }
         return isDarkMode ? "Switch to light mode" : "Switch to dark mode"
     }
@@ -2232,14 +2387,14 @@ extension ContentView {
                 get: { appearanceMode == mode },
                 set: { _ in setAppearance(mode) }
             ))
-            .disabled(appearanceTheme != nil)
+            .disabled(appearanceLockName != nil)
         }
     }
 
     fileprivate func setAppearance(_ mode: AppearanceMode) {
         appearanceMode = mode
-        // A theme keeps 𝕏 in its own mode; the setting applies again with 𝕏 Default.
-        guard appearanceTheme == nil else { return }
+        // A theme or locked skin keeps 𝕏 in its own mode; the setting applies again without one.
+        guard appearanceLockName == nil else { return }
         switch mode {
         case .light: isDarkMode = false
         case .dark: isDarkMode = true
@@ -2252,7 +2407,7 @@ extension ContentView {
     fileprivate func applyDarkMode(_ isDark: Bool) {
         // Light or Dark follows what the pages report, as the switch always has (not the mode a
         // theme switched to).
-        if appearanceMode != .system && appearanceTheme == nil {
+        if appearanceMode != .system && appearanceLockName == nil {
             let mode: AppearanceMode = isDark ? .dark : .light
             if appearanceMode != mode { appearanceMode = mode }
         }
@@ -2285,14 +2440,14 @@ extension ContentView {
     /// The mode the deck keeps on its own: the theme's, or macOS's with Match System. Nil when it's
     /// the Light or Dark chosen.
     private var requiredDarkMode: Bool? {
-        if let isDark = currentTheme.isDark { return isDark }
+        if let isDark = look.lockedDarkMode { return isDark }
         return appearanceMode == .system ? AppearanceMode.systemIsDark : nil
     }
 
     /// Match System (or a theme): once macOS's appearance has stayed the same for 2 seconds,
     /// switches to the mode needed.
     fileprivate func scheduleSystemAppearanceCheck(fromPage: Bool = false) {
-        guard appearanceMode == .system || appearanceTheme != nil else { return }
+        guard appearanceMode == .system || appearanceLockName != nil else { return }
         // A change of macOS's appearance stays one even if pages report their theme meanwhile.
         let isFromPage = fromPage && (pendingAppearanceCheckIsFromPage ?? true)
         pendingAppearanceCheckIsFromPage = isFromPage
@@ -2344,17 +2499,21 @@ extension EnvironmentValues {
     }
 }
 
-// MARK: - Themes
+// MARK: - Skins
 extension ContentView {
-    fileprivate var currentTheme: DeckTheme { DeckTheme.named(themeID) }
+    /// What the user changed in each skin, validated.
+    fileprivate var skinCustom: [String: SkinCustomization] { SkinSettings.decode(skinCustomJSON) }
 
-    /// The saved accent, if it's one of the list.
-    fileprivate var chosenAccent: String? { DeckAccent.saved(accentColorHex) }
-
-    /// The theme that sets 𝕏's mode, which the Appearance setting can't change while it's on.
-    fileprivate var appearanceTheme: DeckTheme? {
-        currentTheme.isDark == nil ? nil : currentTheme
+    /// The resolved look: skin, variant, theme, accent, typography, post font, extras and chrome.
+    fileprivate var look: DeckLook {
+        _ = accessibilityDisplayToken
+        return DeckLook.current(skinID: skinID, customJSON: skinCustomJSON, isDarkMode: isDarkMode)
     }
+
+    fileprivate var currentTheme: DeckTheme { look.theme }
+
+    /// The accent the user chose for this skin, if any.
+    fileprivate var chosenAccent: String? { look.accent }
 
     /// The accent of the deck's own views: the chosen one, or the theme's (the lime for 𝕏 Default).
     fileprivate var deckAccentHex: String { chosenAccent ?? currentTheme.brand }
@@ -2388,6 +2547,11 @@ extension ContentView {
     /// Picks the theme on a page; each 𝕏 column runs it at every load and whenever it changes.
     fileprivate var themeScript: String {
         WebViewConfigurations.setThemeScript(theme: currentTheme.id, accent: pageAccent, accentText: pageAccentText)
+    }
+
+    /// Picks the skin's treatment of the page, like `themeScript`.
+    fileprivate var skinScript: String {
+        WebViewConfigurations.setSkinScript(treatment: look.pageTreatment, flags: look.pageFlags)
     }
 
     /// The outline a column's skeleton shows while its page loads.
@@ -2425,37 +2589,108 @@ extension ContentView {
             delay: min(Double(index) * 0.12, 1))
     }
 
-    fileprivate var typography: DeckTypography { DeckTypography.named(typographyID) }
+    fileprivate var typography: DeckTypography { look.typography }
 
-    fileprivate var postFont: PostFont { PostFont.named(postFontID) }
+    fileprivate var postFont: PostFont { look.postFont }
 
     /// Picks the Post Font on a page, like `themeScript` (cached: the same font is the same string).
     fileprivate var postFontScript: String {
         WebViewConfigurations.setPostFontScript(id: postFont.id)
     }
 
-    fileprivate var themesView: some View {
-        ThemesView(
-            themeID: currentTheme.id, accentHex: chosenAccent, isDarkMode: isDarkMode, accent: deckAccent,
-            accentText: deckAccentText,
-            typographyID: typography.id, postFontID: postFont.id,
-            onSelectTheme: setTheme,
-            onSelectAccent: { accentColorHex = DeckAccent.saved($0) },
-            onSelectTypography: { typographyID = $0.id },
-            onSelectPostFont: { postFontID = $0.id })
+    fileprivate var skinsSheet: some View {
+        SkinsSheet(
+            look: look, custom: skinCustom, isDarkMode: isDarkMode,
+            onSelectSkin: { setSkin($0) },
+            onSelectVariant: { setVariant($0) },
+            onSetExtra: { id, isOn in editCustomization { $0.extras = Self.extrasSetting(id, isOn, in: $0, look: look) } },
+            onSelectTheme: { setTheme($0?.id) },
+            onSelectAccent: { hex in editCustomization { $0.accent = DeckAccent.saved(hex) } },
+            onSelectTypography: { setTypography($0?.id) },
+            onSelectPostFont: { setPostFont($0?.id) },
+            onReset: resetSkin)
     }
 
-    /// The pages change in place; only a theme that needs 𝕏's other mode reloads them (through
-    /// the dark-mode switch, leaving the Appearance setting as it was).
-    fileprivate func setTheme(_ theme: DeckTheme) {
-        themeID = theme.id
-        if let isDark = theme.isDark {
+    /// Changes the current skin's customization; what ends up equal to the skin's defaults is dropped.
+    fileprivate func editCustomization(_ change: (inout SkinCustomization) -> Void) {
+        var custom = skinCustom
+        let current = look
+        var entry = custom[current.skin.id] ?? SkinCustomization()
+        change(&entry)
+        if entry.variant == current.skin.variants.first?.id { entry.variant = nil }
+        if entry.typography == current.defaultTypographyID { entry.typography = nil }
+        if entry.postFont == current.defaultPostFontID { entry.postFont = nil }
+        custom[current.skin.id] = entry.validated(for: current.skin)
+        skinCustomJSON = SkinSettings.encode(custom)
+        followLookAppearance()
+    }
+
+    /// The extras with one changed, leaving out those back at the skin's default.
+    fileprivate static func extrasSetting(
+        _ id: String, _ isOn: Bool, in entry: SkinCustomization, look: DeckLook
+    ) -> [String: Bool]? {
+        var extras = entry.extras ?? [:]
+        let defaultValue = look.skin.extras.first { $0.id == id }?.isOn
+        extras[id] = isOn == defaultValue ? nil : isOn
+        return extras.isEmpty ? nil : extras
+    }
+
+    fileprivate func setSkin(_ id: String) {
+        guard let skin = SkinCatalog.shared.skin(id), skin.id != skinID else { return }
+        skinID = skin.id
+        followLookAppearance()
+    }
+
+    /// A locked skin's variant is saved; a Day/Night skin's follows Appearance, so picking Day or
+    /// Night sets it (as the Appearance switch does).
+    fileprivate func setVariant(_ id: String) {
+        let skin = look.skin
+        guard let variant = skin.variants.first(where: { $0.id == id }) else { return }
+        if skin.followsAppearance {
+            if let isDark = variant.isDark, look.appearanceLockName == nil { setAppearance(isDark ? .dark : .light) }
+        } else {
+            editCustomization { $0.variant = variant.id }
+        }
+    }
+
+    /// nil: the skin's own theme. The pages change in place; only a theme that needs 𝕏's other mode
+    /// reloads them (through the dark-mode switch, leaving the Appearance setting as it was).
+    fileprivate func setTheme(_ id: String?) {
+        editCustomization { $0.theme = id == look.defaultThemeID ? nil : id }
+    }
+
+    fileprivate func setTypography(_ id: String?) {
+        editCustomization { $0.typography = id }
+    }
+
+    fileprivate func setPostFont(_ id: String?) {
+        editCustomization { $0.postFont = id }
+    }
+
+    /// Reset to Skin Defaults: the current skin's customization goes; other skins keep theirs.
+    fileprivate func resetSkin() {
+        var custom = skinCustom
+        custom[look.skin.id] = nil
+        skinCustomJSON = SkinSettings.encode(custom)
+        followLookAppearance()
+    }
+
+    /// After the look changed: a look that sets 𝕏's mode switches to it; otherwise the Appearance
+    /// setting is in charge again.
+    fileprivate func followLookAppearance() {
+        if let isDark = look.lockedDarkMode {
             if isDark != isDarkMode { isDarkMode = isDark }
         } else {
-            // 𝕏 Default: the Appearance setting is in charge again.
             setAppearance(appearanceMode)
         }
     }
+}
+
+/// Where a title bar is in the row: its position, x offset and width (Béton's labels, Candy's colors).
+private struct TitleBarPlace {
+    let position: Int
+    let x: CGFloat
+    let width: CGFloat
 }
 
 /// A column's pending auto refresh: the interval it was started for, and a token that a newer timer
@@ -2469,9 +2704,41 @@ private struct AutoRefreshTimer: Equatable {
 private struct UnreadPill: View {
     @Environment(\.deckAccent) private var deckAccent
     @Environment(\.deckTypography) private var typography
+    @Environment(\.deckSkin) private var look
     let count: UnreadCount
 
     var body: some View {
+        if look.isNone {
+            plain
+        } else {
+            skinned
+        }
+    }
+
+    /// `pill.*`: fill (Glasshouse's orb), text, border, shadow and height.
+    private var skinned: some View {
+        let height = look.number("pill.height", 16)
+        let radius = look.pillRadius
+        let border = look.token("pill.border")
+        let isOrb = look.string("pill.fill") == "orb"
+        return Text(count.label)
+            .font(typography.numeric(size: 11, weight: .semibold))
+            .foregroundColor(look.color("pill.fg") ?? look.hexColor("onBrand"))
+            .lineLimit(1)
+            .padding(.horizontal, 5)
+            .frame(minWidth: height)
+            .frame(height: height)
+            .background(SkinFill(paint: look.paint("pill.fill"), radius: radius))
+            .overlay(
+                RoundedRectangle(cornerRadius: radius).strokeBorder(
+                    look.color(value: border["color"]) ?? .clear, lineWidth: CGFloat(border["width"].number ?? 0)))
+            .skinShadows(look.shadows("pill.shadow"), radius: radius)
+            .shadow(color: isOrb && !look.increaseContrast ? (look.glassColor("orb.glow") ?? .clear) : .clear, radius: 4)
+            .fixedSize()
+            .accessibilityHidden(true)
+    }
+
+    private var plain: some View {
         Text(count.label)
             .font(typography.numeric(size: 11, weight: .semibold))
             .foregroundColor(deckAccent.textOnFill)
@@ -2699,12 +2966,50 @@ private struct WidthTracker: ViewModifier {
 private struct UndoRemoveToast: View {
     @Environment(\.deckAccentText) private var deckAccentText
     @Environment(\.deckTypography) private var typography
+    @Environment(\.deckSkin) private var look
     let title: String
     let backgroundColor: Color
     let borderColor: Color
     let undo: () -> Void
 
     var body: some View {
+        if look.isNone {
+            plain
+        } else {
+            skinned
+        }
+    }
+
+    /// `toast.*`: the panel, its text and the Undo action's color.
+    private var skinned: some View {
+        HStack(spacing: 14) {
+            Text("Removed “\(title)”")
+                .font(typography.display(size: 13, fallback: .system(size: 13)))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Button(action: undo) {
+                Text("Undo")
+                    .font(typography.control(size: 13, weight: .semibold, fallback: .system(size: 13, weight: .semibold)))
+                    .underline(look.token("toast.undo.underline").bool == true)
+                    .foregroundColor(look.color("toast.undo.color") ?? look.hexColor("accent2"))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { inside in
+                (inside ? NSCursor.pointingHand : NSCursor.arrow).set()
+            }
+        }
+        .font(.system(size: 13))
+        .foregroundColor(look.color("toast.fg") ?? look.fg)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .modifier(SkinPanel(token: "toast", radius: look.cardRadius))
+        .frame(maxWidth: 420)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var plain: some View {
         HStack(spacing: 14) {
             Text("Removed “\(title)”")
                 .font(typography.display(size: 13, fallback: .system(size: 13)))
@@ -2864,8 +3169,7 @@ private struct KeyboardShortcutsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Keyboard Shortcuts")
-                .font(typography.display(size: 13, fallback: .headline))
+            SkinHeading("Keyboard Shortcuts", size: 13, fallback: .headline)
             Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 6) {
                 ForEach(shortcuts, id: \.action) { shortcut in
                     GridRow {
@@ -2936,8 +3240,49 @@ private struct ColumnLoadErrorView: View {
     let secondaryTextColor: Color
     let retry: () -> Void
     @Environment(\.deckTypography) private var typography
+    @Environment(\.deckSkin) private var look
 
     var body: some View {
+        if look.isNone {
+            plain
+        } else {
+            skinned
+        }
+    }
+
+    /// `errorCard.*`: a card with the error's title color, a decorative prefix and the skin's button.
+    private var skinned: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 28))
+                .foregroundColor(look.color("errorCard.titleColor") ?? .orange)
+                .accessibilityHidden(true)
+            HStack(spacing: 0) {
+                if let prefix = look.string("errorCard.titlePrefix") {
+                    Text(prefix).accessibilityHidden(true)
+                }
+                Text(title)
+            }
+            .font(typography.display(size: 13, fallback: .headline))
+            .foregroundColor(look.color("errorCard.titleColor") ?? look.fg)
+            Text(message)
+                .font(typography.text(size: 12, fallback: .system(size: 12)))
+                .foregroundColor(look.hexColor("text"))
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+            Button(buttonTitle, action: retry)
+                .skinButton(.primary)
+                .padding(.top, 4)
+        }
+        .padding(20)
+        .modifier(SkinPanel(token: "errorCard", radius: look.cardRadius))
+        .frame(maxWidth: 280)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(look.bg)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var plain: some View {
         VStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 28))
@@ -2968,8 +3313,42 @@ private struct ColumnSignInView: View {
     let backgroundColor: Color
     let secondaryTextColor: Color
     let signIn: () -> Void
+    @Environment(\.deckSkin) private var look
 
     var body: some View {
+        if look.isNone {
+            plain
+        } else {
+            skinned
+        }
+    }
+
+    /// Like the skin's error card, with the accent instead of the error color.
+    private var skinned: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "person.crop.circle")
+                .font(.system(size: 28))
+                .foregroundColor(look.hexColor("brandText"))
+            Text("Sign in to see this profile")
+                .font(typography.display(size: 13, fallback: .headline))
+                .foregroundColor(look.fg)
+            Text("This account isn't signed in yet.")
+                .font(typography.text(size: 12, fallback: .system(size: 12)))
+                .foregroundColor(look.hexColor("text"))
+                .multilineTextAlignment(.center)
+            Button("Sign In", action: signIn)
+                .skinButton(.primary)
+                .padding(.top, 4)
+        }
+        .padding(20)
+        .modifier(SkinPanel(token: "errorCard", radius: look.cardRadius))
+        .frame(maxWidth: 280)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(look.bg)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var plain: some View {
         VStack(spacing: 10) {
             Image(systemName: "person.crop.circle")
                 .font(.system(size: 28))
@@ -3005,14 +3384,42 @@ private struct ColumnSignInChip: View {
         "Sign in to \(accountName ?? "𝕏")"
     }
 
+    @Environment(\.deckSkin) private var look
+    @Environment(\.deckTypography) private var typography
+
     var body: some View {
-        Text("Sign In")
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundColor(deckAccentText)
+        if look.isNone {
+            chip(
+                Text("Sign In")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(deckAccentText)
+                    .padding(.horizontal, 8)
+                    .frame(height: 18)
+                    .overlay(Capsule().strokeBorder(deckAccentText, lineWidth: 1))
+                    .contentShape(Capsule()))
+        } else {
+            chip(skinned)
+        }
+    }
+
+    /// `chip.*`: text, border and fill (Glasshouse's secondary gel).
+    private var skinned: some View {
+        let radius = look.pillRadius
+        let border = look.color("chip.border")
+        return Text("Sign In")
+            .font(typography.control(size: 11, weight: .semibold, fallback: .system(size: 11, weight: .semibold)))
+            .foregroundColor(look.color("chip.fg") ?? look.hexColor("accent2"))
             .padding(.horizontal, 8)
             .frame(height: 18)
-            .overlay(Capsule().strokeBorder(deckAccentText, lineWidth: 1))
-            .contentShape(Capsule())
+            .background(SkinFill(paint: look.paint("chip.fill"), radius: radius))
+            .overlay(
+                RoundedRectangle(cornerRadius: radius)
+                    .strokeBorder(border ?? .clear, lineWidth: border == nil ? 0 : look.number("chip.borderWidth", 1)))
+            .contentShape(RoundedRectangle(cornerRadius: radius))
+    }
+
+    private func chip<V: View>(_ content: V) -> some View {
+        content
             .fixedSize()
             .gesture(
                 DragGesture(minimumDistance: 2)
@@ -3060,8 +3467,7 @@ private struct RenameColumnSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Rename Column")
-                .font(typography.display(size: 13, fallback: .headline))
+            SkinHeading("Rename Column", size: 13, fallback: .headline)
             TextField("Name", text: $text)
                 .textFieldStyle(.roundedBorder)
                 .labelsHidden()
@@ -3074,8 +3480,10 @@ private struct RenameColumnSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .skinButton(.secondary)
                 Button("Rename", action: rename)
                     .keyboardShortcut(.defaultAction)
+                    .skinButton(.primary)
             }
         }
         .padding(20)
@@ -3183,8 +3591,7 @@ private struct QuickOpenSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Go to Column or Search")
-                .font(typography.display(size: 13, fallback: .headline))
+            SkinHeading("Go to Column or Search", size: 13, fallback: .headline)
             TextField("Go to Column or Search", text: $query,
                       prompt: Text("Column name, or a search like from:NASA…"))
                 .textFieldStyle(.roundedBorder)
@@ -3200,6 +3607,7 @@ private struct QuickOpenSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .skinButton(.secondary)
             }
         }
         .padding(20)
@@ -3298,6 +3706,7 @@ private struct QuickOpenSheet: View {
 /// One row of the ⌘K sheet: a column (icon, title, account dot, shortcut) or the search.
 private struct QuickOpenRowView: View {
     @Environment(\.deckAccent) private var deckAccent
+    @Environment(\.deckSkin) private var look
     let row: QuickOpen.Row
     let isSelected: Bool
 
@@ -3309,7 +3718,7 @@ private struct QuickOpenRowView: View {
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 5)
+            RoundedRectangle(cornerRadius: look.isNone ? 5 : min(look.controlRadius, 14))
                 .fill(isSelected ? deckAccent.opacity(0.2) : Color.clear))
         .contentShape(Rectangle())
     }
@@ -3339,7 +3748,7 @@ private struct QuickOpenRowView: View {
             .lineLimit(1)
             .truncationMode(.middle)
         if let color = column.accountColor {
-            AccountDot(color: Color(hex: color))
+            SkinAccountDot(color: Color(hex: color))
         }
         Spacer(minLength: 0)
         if let shortcut = column.shortcut {
@@ -3356,22 +3765,59 @@ private struct ToolbarIconButton: View {
     let action: () -> Void
     @State private var isHovering = false
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.deckSkin) private var look
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .medium))
-                .frame(width: 28, height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(Color.primary.opacity(isHovering && isEnabled ? 0.1 : 0)))
-                .contentShape(Rectangle())
+            if look.isNone {
+                Image(systemName: systemImage)
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 28, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Color.primary.opacity(isHovering && isEnabled ? 0.1 : 0)))
+                    .contentShape(Rectangle())
+            } else {
+                skinned
+            }
         }
         .buttonStyle(.plain)
         .opacity(isEnabled ? 1 : 0.4)
         .onHover { isHovering = $0 }
         .help(help)
         .accessibilityLabel(help)
+    }
+
+    /// `toolbar.button.*`: a rounded square (radius.control) or Glasshouse's orb, and its hover paint.
+    private var skinned: some View {
+        let isHovered = isHovering && isEnabled
+        let isOrb = look.string("toolbar.button.shape") == "orb"
+        let radius = isOrb ? 14 : min(look.controlRadius, 14)
+        let outline = look.token("toolbar.button.hoverOutline")
+        return Image(systemName: systemImage)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundColor(isHovered ? look.color("toolbar.button.hoverFg") : nil)
+            .frame(width: 28, height: 28)
+            .background(
+                ZStack {
+                    if isOrb && !isHovered {
+                        Circle().fill(look.glassColor("orb.idle") ?? .clear)
+                        Circle().fill(RadialGradient(
+                            colors: [.white.opacity(0.85), .white.opacity(0)], center: .top, startRadius: 0, endRadius: 12))
+                    }
+                    if isHovered {
+                        SkinFill(paint: look.paint("toolbar.button.hoverFill"), radius: radius)
+                    }
+                })
+            .overlay(
+                RoundedRectangle(cornerRadius: radius)
+                    .strokeBorder(
+                        isHovered ? (look.color(value: outline["color"]) ?? .clear) : .clear,
+                        lineWidth: CGFloat(outline["width"].number ?? 0)))
+            .skinShadows(isHovered ? look.shadows("toolbar.button.hoverShadow") : [], radius: radius)
+            .contentShape(Rectangle())
+            .animation(
+                look.reduceMotion ? nil : .easeOut(duration: look.number("motion.hoverMs", 120) / 1000), value: isHovered)
     }
 }
 

@@ -7,6 +7,8 @@ Files used by both editions of XDeck Multi.
 | `schema.json` | JSON Schema of `settings.json` (copied next to the user's settings on every launch). |
 | `settings.json` | The `settings.json` created on first launch. |
 | `scripts/*.js` | The scripts injected into x.com, one per feature. |
+| `skins.json` | The skins: variants, palettes, typography, post fonts and the tokens of the app's own look. Both editions load it. |
+| `fonts/*.woff2` | The fonts the app brings (latin subsets, OFL; licenses in `fonts/licenses`). |
 
 The scripts are the same ones the macOS edition embeds in `XDeck/WebViewConfigurations.swift`. Placeholders:
 

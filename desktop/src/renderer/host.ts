@@ -81,7 +81,7 @@ const sections = {
   deck: byId('deck'),
   dialog: byId('columns-dialog'),
   shortcuts: byId('shortcuts-dialog'),
-  themes: byId('themes-dialog'),
+  skins: byId('skins-dialog'),
   rename: byId('rename-dialog'),
   search: byId('search-dialog'),
   error: byId('error'),
@@ -170,10 +170,24 @@ const titleBars = new Map<number, HTMLElement>();
 /** What each title bar shows, so a state update that changes nothing there leaves its children (and focus) alone. */
 const titleSignatures = new Map<number, string>();
 
+/** The skin's title-bar decorations, as last drawn (renderLook clears the signatures when it changes). */
+let titleLook = '';
+let currentLook: XDeckIpc.HostLook | null = null;
+
+/** "01" (Slab's numeral) or "A1" (Béton's coordinate) for the column at `position`. */
+function columnIndexText(kind: 'numeral' | 'coordinate', position: number): string {
+  if (kind === 'numeral') return String(position + 1).padStart(2, '0');
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  return `${letters[position % 26] ?? 'A'}${Math.floor(position / 26) + 1}`;
+}
+
 const TITLE_BAR_TOOLTIP = 'Click to scroll to top. Drag to move. Right-click for more.';
 
-function titleSignature(info: XDeckIpc.ColumnInfo): string {
+function titleSignature(info: XDeckIpc.ColumnInfo, position: number): string {
+  const decorated = (currentLook?.index ?? null) !== null || currentLook?.metrics === true;
   return JSON.stringify([
+    decorated ? position : 0,
+    currentLook?.metrics === true ? [Math.round(info.x), Math.round(columnWidthWithoutGutter(info.width))] : 0,
     info.title,
     info.handle,
     info.icon,
@@ -212,15 +226,25 @@ function renderTitleBars(columns: readonly XDeckIpc.ColumnInfo[]): void {
       titleSignatures.delete(id);
     }
   }
-  for (const info of columns) {
+  for (const [position, info] of columns.entries()) {
     const bar = titleBarFor(info);
     placeTitleBar(bar, info);
-    const signature = titleSignature(info);
+    // Candy Block's title bars cycle three colors by position (skins.css).
+    bar.dataset.cycle = String((position % 3) + 1);
+    const signature = titleSignature(info, position);
     if (titleSignatures.get(info.id) === signature) continue;
     titleSignatures.set(info.id, signature);
     const children: HTMLElement[] = [];
     if (info.canGoBack) children.push(backButton(info));
-    children.push(iconElement('grip', 'grip'), iconElement(info.icon, 'type-icon'));
+    children.push(iconElement('grip', 'grip'));
+    // A skin's decorative column number, before the icon; hidden from accessibility.
+    const index = currentLook?.index ?? null;
+    if (index !== null) {
+      const number = textSpan(`title-index ${index}`, columnIndexText(index, position));
+      number.setAttribute('aria-hidden', 'true');
+      children.push(number);
+    }
+    children.push(iconElement(info.icon, 'type-icon'));
     const title = document.createElement('span');
     title.className = 'title';
     title.textContent = info.title;
@@ -232,6 +256,13 @@ function renderTitleBars(columns: readonly XDeckIpc.ColumnInfo[]): void {
       pill.textContent = info.unread;
       pill.setAttribute('aria-hidden', 'true');
       children.push(pill);
+    }
+    // Béton: the column's offset and width, on columns 300 px wide or more.
+    const width = columnWidthWithoutGutter(info.width);
+    if (currentLook?.metrics === true && width >= 300) {
+      const metrics = textSpan('title-metrics', `X${String(Math.round(info.x)).padStart(3, '0')} W${Math.round(width)}`);
+      metrics.setAttribute('aria-hidden', 'true');
+      children.push(metrics);
     }
     // At the end of the bar: the Sign In chip, the account's dot, then the handle.
     const account = document.createElement('span');
@@ -1002,7 +1033,7 @@ newAccountName.addEventListener('input', () => {
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || deckState === null) return;
   if (deckState.isShortcutsOpen) window.xdeckHost.send({ type: 'shortcuts-close' });
-  else if (deckState.themes !== null) window.xdeckHost.send({ type: 'themes-close' });
+  else if (deckState.skins !== null) window.xdeckHost.send({ type: 'skins-close' });
   else if (deckState.rename !== null) window.xdeckHost.send({ type: 'rename-cancel' });
   else if (deckState.quickSearch !== null) cancelQuickSearch();
   else if (deckState.dialog !== null) window.xdeckHost.send({ type: 'columns-cancel' });
@@ -1013,7 +1044,7 @@ document.addEventListener('keydown', (event) => {
 /** Tab and Shift+Tab go around the open sheet instead of leaving it. */
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Tab') return;
-  const sheet = [sections.dialog, sections.shortcuts, sections.themes, sections.rename, sections.search].find(
+  const sheet = [sections.dialog, sections.shortcuts, sections.skins, sections.rename, sections.search].find(
     (section) => !section.hidden,
   );
   if (sheet === undefined) return;
@@ -1033,18 +1064,23 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
-// MARK: Themes
+// MARK: Skins
 
+const skinGrid = byId('skin-grid');
+const variantControl = byId('variant-control');
+const extrasList = byId('extras-list');
+const customizeToggle = buttonById('customize-toggle');
+const customizeSection = byId('customize');
 const themeGrid = byId('theme-grid');
 const accentSwatches = byId('accent-swatches');
 const typographyGrid = byId('typography-grid');
 const postFontList = byId('post-font-list');
-let themesWereOpen = false;
-/** The app's fonts as the last state had them, for the Typography cards. */
-let currentTypography: XDeckIpc.TypographyId = 'system';
+let skinsWereOpen = false;
+/** Customize is open for 𝕏 Default and closed for the others, until it's toggled (per session and skin). */
+const customizeOpen = new Map<string, boolean>();
 
 /**
- * A radio button of the Themes sheet. Like a radio group, only the selected one is in the Tab
+ * A radio button of the Skins sheet. Like a radio group, only the selected one is in the Tab
  * order and the arrow keys move the selection (which applies right away).
  */
 function radioButton(className: string, label: string, onSelect: () => void): HTMLButtonElement {
@@ -1058,7 +1094,7 @@ function radioButton(className: string, label: string, onSelect: () => void): HT
 }
 
 function moveRadioSelection(group: HTMLElement, event: KeyboardEvent): void {
-  const radios = [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+  const radios = [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')].filter((radio) => !radio.disabled);
   const index = radios.indexOf(event.target as HTMLButtonElement);
   if (index === -1) return;
   const step: Readonly<Record<string, number>> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
@@ -1072,20 +1108,13 @@ function moveRadioSelection(group: HTMLElement, event: KeyboardEvent): void {
   target?.focus();
   target?.click();
 }
-themeGrid.addEventListener('keydown', (event) => {
-  moveRadioSelection(themeGrid, event);
-});
-accentSwatches.addEventListener('keydown', (event) => {
-  moveRadioSelection(accentSwatches, event);
-});
-typographyGrid.addEventListener('keydown', (event) => {
-  moveRadioSelection(typographyGrid, event);
-});
-postFontList.addEventListener('keydown', (event) => {
-  moveRadioSelection(postFontList, event);
-});
+for (const group of [skinGrid, variantControl, themeGrid, accentSwatches, typographyGrid, postFontList]) {
+  group.addEventListener('keydown', (event) => {
+    moveRadioSelection(group, event);
+  });
+}
 
-/** The span of a Typography card or a Post Font row, with its class and text. */
+/** The span of a card or a row, with its class and text. */
 function textSpan(className: string, text: string): HTMLSpanElement {
   const span = document.createElement('span');
   span.className = className;
@@ -1098,34 +1127,143 @@ function setRadioChecked(button: HTMLButtonElement, isChecked: boolean): void {
   button.tabIndex = isChecked ? 0 : -1;
 }
 
-function renderThemes(sheet: XDeckIpc.ThemesSheet | null): void {
-  if (sheet === null) return;
-  // Built once per opening; later states only update them, so the keyboard stays where it is.
-  if (themeGrid.childElementCount !== sheet.cards.length) {
-    themeGrid.replaceChildren(
-      ...sheet.cards.map((card) => {
-        const button = radioButton('theme-card', card.name, () => {
-          window.xdeckHost.send({ type: 'set-theme', theme: card.id });
-        });
-        button.dataset.theme = card.id;
-        const preview = document.createElement('span');
-        preview.className = 'theme-preview';
-        preview.setAttribute('aria-hidden', 'true');
-        for (const name of ['theme-line', 'theme-line short', 'theme-pill']) {
-          const part = document.createElement('span');
-          part.className = name;
-          preview.append(part);
-        }
-        const title = document.createElement('span');
-        title.className = 'theme-name';
-        title.textContent = card.name;
-        button.append(preview, title);
-        return button;
-      }),
-    );
+/** Custom properties on an element; the ones it had before and doesn't get now are removed. */
+function setVars(element: HTMLElement, vars: Readonly<Record<string, string>>, previous: Set<string>): Set<string> {
+  for (const name of previous) {
+    if (!(name in vars)) element.style.removeProperty(name);
   }
+  for (const [name, value] of Object.entries(vars)) element.style.setProperty(name, value);
+  return new Set(Object.keys(vars));
+}
+
+/** Rebuilds a group's children only when its ids changed, so the keyboard stays where it is. */
+function syncChildren(group: HTMLElement, key: string, build: () => HTMLElement[]): void {
+  if (group.dataset.key === key) return;
+  group.dataset.key = key;
+  group.replaceChildren(...build());
+}
+
+function skinCard(card: XDeckIpc.SkinCard): HTMLButtonElement {
+  const button = radioButton('skin-card', card.name, () => {
+    window.xdeckHost.send({ type: 'set-skin', skin: card.id });
+  });
+  button.dataset.skin = card.id;
+  button.title = card.description;
+  // A miniature drawn with the skin's own colors and fonts: a title bar with its active marker, an
+  // unread pill, two lines in its post font and a primary button.
+  const preview = document.createElement('span');
+  preview.className = 'skin-preview';
+  preview.setAttribute('aria-hidden', 'true');
+  const bar = document.createElement('span');
+  bar.className = 'pv-bar';
+  bar.append(textSpan('pv-marker', ''), textSpan('pv-title', 'Home'), textSpan('pv-pill', '3'));
+  const body = document.createElement('span');
+  body.className = 'pv-body';
+  body.append(textSpan('pv-line', 'Liftoff at dawn.'), textSpan('pv-line short', 'Tuesday, 6:02'), textSpan('pv-button', 'Post'));
+  preview.append(bar, body);
+  const name = document.createElement('span');
+  name.className = 'skin-name';
+  name.append(textSpan('skin-name-text', card.name), textSpan('customized-dot', ''));
+  button.append(preview, name);
+  return button;
+}
+
+const previewVars = new Map<string, Set<string>>();
+
+function renderSkins(sheet: XDeckIpc.SkinsSheet | null): void {
+  if (sheet === null) return;
+  syncChildren(skinGrid, sheet.cards.map((card) => card.id).join(' '), () => sheet.cards.map(skinCard));
+  for (const button of skinGrid.querySelectorAll<HTMLButtonElement>('.skin-card')) {
+    const card = sheet.cards.find((item) => item.id === button.dataset.skin);
+    if (card === undefined) continue;
+    const preview = button.querySelector<HTMLElement>('.skin-preview');
+    if (preview !== null) {
+      previewVars.set(card.id, setVars(preview, card.preview, previewVars.get(card.id) ?? new Set()));
+      preview.dataset.marker = card.preview['--pv-marker-type'] ?? 'line';
+    }
+    button.classList.toggle('customized', card.isCustomized);
+    button.setAttribute('aria-label', card.isCustomized ? `${card.name}, customized` : card.name);
+    setRadioChecked(button, card.id === sheet.skin);
+  }
+  byId('skin-description').textContent = sheet.cards.find((card) => card.id === sheet.skin)?.description ?? '';
+
+  // Variant: a locked skin stores it; Day/Night follow Appearance.
+  byId('variant-row').hidden = sheet.variants.length < 2;
+  syncChildren(variantControl, `${sheet.skin}:${sheet.variants.map((variant) => variant.id).join(' ')}`, () =>
+    sheet.variants.map((variant) => {
+      const button = radioButton('segment', variant.name, () => {
+        window.xdeckHost.send({ type: 'set-variant', variant: variant.id });
+      });
+      button.dataset.variant = variant.id;
+      button.textContent = variant.name;
+      return button;
+    }),
+  );
+  for (const button of variantControl.querySelectorAll<HTMLButtonElement>('.segment')) {
+    button.disabled = sheet.variantsDisabled;
+    setRadioChecked(button, button.dataset.variant === sheet.variant);
+  }
+  const variantHint = byId('variant-hint');
+  variantHint.hidden = !sheet.variantsFollowAppearance;
+  variantHint.textContent = sheet.variantsDisabled
+    ? 'Set by the theme chosen in Customize.'
+    : 'Follows Appearance (the switch in the toolbar).';
+
+  // Effects: a real switch per extra.
+  byId('extras-row').hidden = sheet.extras.length === 0;
+  syncChildren(extrasList, `${sheet.skin}:${sheet.extras.map((extra) => extra.id).join(' ')}`, () =>
+    sheet.extras.map((extra) => {
+      const row = document.createElement('div');
+      row.className = 'extra-row';
+      const text = document.createElement('div');
+      text.className = 'extra-text';
+      const label = textSpan('extra-name', extra.name);
+      label.id = `extra-${extra.id}`;
+      const hint = textSpan('hint extra-hint', extra.hint);
+      hint.id = `extra-${extra.id}-hint`;
+      text.append(label, hint);
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'switch small';
+      toggle.setAttribute('role', 'switch');
+      toggle.dataset.extra = extra.id;
+      toggle.setAttribute('aria-labelledby', label.id);
+      toggle.setAttribute('aria-describedby', hint.id);
+      toggle.append(textSpan('knob', ''));
+      toggle.addEventListener('click', () => {
+        window.xdeckHost.send({ type: 'set-extra', extra: extra.id, isOn: toggle.getAttribute('aria-checked') !== 'true' });
+      });
+      row.append(text, toggle);
+      return row;
+    }),
+  );
+  for (const toggle of extrasList.querySelectorAll<HTMLButtonElement>('.switch')) {
+    setSwitch(toggle, sheet.extras.find((extra) => extra.id === toggle.dataset.extra)?.isOn === true);
+  }
+
+  // Customize <skin>: open for 𝕏 Default, closed for the others, until it's toggled.
+  const isOpen = customizeOpen.get(sheet.skin) ?? sheet.skin === 'none';
+  customizeToggle.setAttribute('aria-expanded', String(isOpen));
+  byId('customize-label').textContent = `Customize ${sheet.skinName}`;
+  customizeSection.hidden = !isOpen;
+  buttonById('reset-skin').hidden = !sheet.canReset;
+
+  syncChildren(themeGrid, sheet.themes.map((card) => card.id).join(' '), () =>
+    sheet.themes.map((card) => {
+      const button = radioButton('theme-card', card.name, () => {
+        window.xdeckHost.send({ type: 'set-theme', theme: card.id });
+      });
+      button.dataset.theme = card.id;
+      const preview = document.createElement('span');
+      preview.className = 'theme-preview';
+      preview.setAttribute('aria-hidden', 'true');
+      for (const name of ['theme-line', 'theme-line short', 'theme-pill']) preview.append(textSpan(name, ''));
+      button.append(preview, textSpan('theme-name', card.name));
+      return button;
+    }),
+  );
   for (const button of themeGrid.querySelectorAll<HTMLButtonElement>('.theme-card')) {
-    const card = sheet.cards.find((item) => item.id === button.dataset.theme);
+    const card = sheet.themes.find((item) => item.id === button.dataset.theme);
     if (card === undefined) continue;
     button.style.setProperty('--theme-bg', card.bg);
     button.style.setProperty('--theme-fg', card.fg);
@@ -1133,67 +1271,100 @@ function renderThemes(sheet: XDeckIpc.ThemesSheet | null): void {
     setRadioChecked(button, card.id === sheet.theme);
   }
 
-  const swatches: { name: string; color: string | null }[] = [
-    { name: 'Theme Default', color: null },
-    ...sheet.accents,
-  ];
-  if (accentSwatches.childElementCount !== swatches.length) {
-    accentSwatches.replaceChildren(
-      ...swatches.map((swatch) => {
-        const button = radioButton(swatch.color === null ? 'swatch theme-default' : 'swatch', swatch.name, () => {
-          window.xdeckHost.send({ type: 'set-accent', accent: swatch.color });
-        });
-        button.title = swatch.name;
-        button.dataset.color = swatch.color ?? '';
-        if (swatch.color !== null) button.style.setProperty('--swatch', swatch.color);
-        return button;
-      }),
-    );
-  }
-  const brand = sheet.cards.find((card) => card.id === sheet.theme)?.brand ?? '';
+  const swatches: { name: string; color: string | null }[] = [{ name: 'Skin Default', color: null }, ...sheet.accents];
+  syncChildren(accentSwatches, swatches.map((swatch) => swatch.color ?? '').join(' '), () =>
+    swatches.map((swatch) => {
+      const button = radioButton(swatch.color === null ? 'swatch theme-default' : 'swatch', swatch.name, () => {
+        window.xdeckHost.send({ type: 'set-accent', accent: swatch.color });
+      });
+      button.title = swatch.name;
+      button.dataset.color = swatch.color ?? '';
+      if (swatch.color !== null) button.style.setProperty('--swatch', swatch.color);
+      return button;
+    }),
+  );
   for (const button of accentSwatches.querySelectorAll<HTMLButtonElement>('.swatch')) {
     const color = button.dataset.color === '' ? null : (button.dataset.color ?? null);
-    // Theme Default: half the theme's own brand color, half neutral.
-    if (color === null) button.style.setProperty('--swatch', brand);
+    // Skin Default: half the skin's own accent, half neutral.
+    if (color === null) button.style.setProperty('--swatch', sheet.skinBrand);
     setRadioChecked(button, color === sheet.accent);
   }
 
-  // Each card sets data-typography, so host.css draws it in that route's fonts.
-  if (typographyGrid.childElementCount !== sheet.typographies.length) {
-    typographyGrid.replaceChildren(
-      ...sheet.typographies.map((typography) => {
-        const button = radioButton('typography-card', typography.name, () => {
-          window.xdeckHost.send({ type: 'set-typography', typography: typography.id });
-        });
-        button.dataset.typography = typography.id;
-        const sample = textSpan('typography-sample', 'Aa');
-        sample.setAttribute('aria-hidden', 'true');
-        const line = textSpan('typography-line', 'The quick brown fox');
-        line.setAttribute('aria-hidden', 'true');
-        button.append(sample, textSpan('typography-name', typography.name), line);
-        return button;
-      }),
-    );
-  }
+  // Each card gets its piece's font variables, so host.css draws it in those fonts.
+  const pieces = [
+    ...(sheet.defaultTypography === null ? [] : [{ id: '', name: sheet.defaultTypography.name, vars: sheet.defaultTypography.vars }]),
+    ...sheet.typographies,
+  ];
+  syncChildren(typographyGrid, pieces.map((piece) => piece.id).join(' '), () =>
+    pieces.map((piece) => {
+      const button = radioButton('typography-card', piece.name, () => {
+        window.xdeckHost.send({ type: 'set-typography', typography: piece.id === '' ? null : piece.id });
+      });
+      button.dataset.typography = piece.id;
+      const sample = textSpan('typography-sample', 'Aa');
+      sample.setAttribute('aria-hidden', 'true');
+      const line = textSpan('typography-line', 'The quick brown fox');
+      line.setAttribute('aria-hidden', 'true');
+      button.append(sample, textSpan('typography-name', piece.name), line);
+      return button;
+    }),
+  );
   for (const button of typographyGrid.querySelectorAll<HTMLButtonElement>('.typography-card')) {
-    setRadioChecked(button, button.dataset.typography === currentTypography);
+    const piece = pieces.find((item) => item.id === button.dataset.typography);
+    if (piece === undefined) continue;
+    for (const [name, value] of Object.entries(piece.vars)) button.style.setProperty(name, value);
+    setRadioChecked(button, piece.id === (sheet.typography ?? ''));
   }
 
-  if (postFontList.childElementCount !== sheet.postFonts.length) {
-    postFontList.replaceChildren(
-      ...sheet.postFonts.map((font) => {
-        const button = radioButton('post-font-row', font.name, () => {
-          window.xdeckHost.send({ type: 'set-post-font', postFont: font.id });
-        });
-        button.dataset.postFont = font.id;
-        button.append(textSpan('post-font-name', font.name));
-        return button;
-      }),
-    );
-  }
+  syncChildren(postFontList, sheet.postFonts.map((font) => font.id).join(' '), () =>
+    sheet.postFonts.map((font) => {
+      const button = radioButton('post-font-row', font.name, () => {
+        window.xdeckHost.send({ type: 'set-post-font', postFont: font.id });
+      });
+      button.dataset.postFont = font.id;
+      button.style.setProperty('--post-family', font.family);
+      button.style.setProperty('--post-weight', font.weight);
+      button.append(textSpan('post-font-name', font.name));
+      return button;
+    }),
+  );
   for (const button of postFontList.querySelectorAll<HTMLButtonElement>('.post-font-row')) {
     setRadioChecked(button, button.dataset.postFont === sheet.postFont);
   }
+}
+
+customizeToggle.addEventListener('click', () => {
+  const skin = deckState?.skins?.skin;
+  if (skin === undefined) return;
+  customizeOpen.set(skin, customizeToggle.getAttribute('aria-expanded') !== 'true');
+  renderSkins(deckState?.skins ?? null);
+});
+
+// MARK: Look
+
+let lookVars = new Set<string>();
+
+/** The skin and the app's fonts on <html>: data attributes for skins.css and its custom properties. */
+function renderLook(look: XDeckIpc.HostLook): void {
+  const root = document.documentElement;
+  root.dataset.typography = look.typography;
+  root.toggleAttribute('data-has-numeric', look.hasNumeric);
+  root.toggleAttribute('data-has-control', look.hasControl);
+  root.classList.toggle('skinned', look.skin !== 'none');
+  root.dataset.skin = look.skin;
+  root.dataset.variant = look.variant;
+  root.dataset.extras = look.extras.join(' ');
+  root.dataset.marker = look.marker;
+  root.dataset.loading = look.loading;
+  root.dataset.button = look.button;
+  root.dataset.heading = look.heading;
+  lookVars = setVars(root, look.vars, lookVars);
+  if (titleLook !== `${look.skin}:${look.variant}:${look.index ?? ''}:${String(look.metrics)}`) {
+    titleLook = `${look.skin}:${look.variant}:${look.index ?? ''}:${String(look.metrics)}`;
+    // The title bars' decorations depend on the skin: draw them again.
+    titleSignatures.clear();
+  }
+  currentLook = look;
 }
 
 // MARK: Rename Column
@@ -1511,10 +1682,9 @@ function render(state: XDeckIpc.HostState): void {
   sections.error.hidden = state.mode !== 'error';
   sections.dialog.hidden = state.mode !== 'deck' || state.dialog === null;
   sections.shortcuts.hidden = state.mode !== 'deck' || !state.isShortcutsOpen;
-  sections.themes.hidden = state.mode !== 'deck' || state.themes === null;
-  // The app's own fonts (Typography): host.css switches the display, text and numeric fonts.
-  currentTypography = state.typography;
-  document.documentElement.dataset.typography = state.typography;
+  sections.skins.hidden = state.mode !== 'deck' || state.skins === null;
+  // The skin and the app's own fonts (Typography): host.css and skins.css paint with them.
+  renderLook(state.look);
   // The app's own accent: the active column, the unread pills, the Sign In chips, focus rings…
   if (state.mode === 'login' || state.mode === 'deck') {
     document.documentElement.style.setProperty('--accent', state.accent);
@@ -1529,7 +1699,7 @@ function render(state: XDeckIpc.HostState): void {
       deckState = null;
       dialogWasOpen = false;
       shortcutsWereOpen = false;
-      themesWereOpen = false;
+      skinsWereOpen = false;
       renamingId = null;
       isSearchOpen = false;
       renderUndo(null);
@@ -1554,7 +1724,7 @@ function render(state: XDeckIpc.HostState): void {
       darkModeSwitch.disabled = state.isDarkModeUpdating || state.themeLock !== null;
       darkModeSwitch.title =
         state.themeLock !== null
-          ? `Set by the ${state.themeLock} theme`
+          ? `Set by the ${state.themeLock}`
           : state.appearance === 'system'
             ? 'Matching the system (right-click for options)'
             : state.isDarkMode
@@ -1573,7 +1743,7 @@ function render(state: XDeckIpc.HostState): void {
       sections.deck.inert =
         state.dialog !== null ||
         state.isShortcutsOpen ||
-        state.themes !== null ||
+        state.skins !== null ||
         state.rename !== null ||
         state.quickSearch !== null;
       if (state.dialog !== null) renderDialog(state.dialog);
@@ -1583,13 +1753,13 @@ function render(state: XDeckIpc.HostState): void {
       if (state.isShortcutsOpen && !shortcutsWereOpen) buttonById('shortcuts-done').focus();
       else if (!state.isShortcutsOpen && shortcutsWereOpen && state.dialog === null) buttonById('shortcuts').focus();
       shortcutsWereOpen = state.isShortcutsOpen;
-      renderThemes(state.themes);
-      if (state.themes !== null && !themesWereOpen) {
-        themeGrid.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
-      } else if (state.themes === null && themesWereOpen && state.dialog === null) {
-        buttonById('themes').focus();
+      renderSkins(state.skins);
+      if (state.skins !== null && !skinsWereOpen) {
+        skinGrid.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
+      } else if (state.skins === null && skinsWereOpen && state.dialog === null) {
+        buttonById('skins').focus();
       }
-      themesWereOpen = state.themes !== null;
+      skinsWereOpen = state.skins !== null;
       renderRename(state.rename);
       renderQuickSearch(state.quickSearch);
       renderUndo(state.undo);
@@ -1599,7 +1769,7 @@ function render(state: XDeckIpc.HostState): void {
       deckState = null;
       dialogWasOpen = false;
       shortcutsWereOpen = false;
-      themesWereOpen = false;
+      skinsWereOpen = false;
       renamingId = null;
       byId('error-message').textContent = state.message;
       byId('error-path').textContent = state.settingsPath;
@@ -1644,8 +1814,9 @@ onClick('fit-window', { type: 'fit-window' });
 onClick('settings', { type: 'open-settings-folder' });
 onClick('shortcuts', { type: 'shortcuts-open' });
 onClick('shortcuts-done', { type: 'shortcuts-close' });
-onClick('themes', { type: 'themes-open' });
-onClick('themes-done', { type: 'themes-close' });
+onClick('skins', { type: 'skins-open' });
+onClick('skins-done', { type: 'skins-close' });
+onClick('reset-skin', { type: 'reset-skin' });
 onClick('github', { type: 'open-link', link: 'github' });
 onClick('open-settings', { type: 'open-settings-folder' });
 onClick('dialog-cancel', { type: 'columns-cancel' });

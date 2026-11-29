@@ -8,7 +8,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const from = join(root, 'src', 'renderer');
 const to = join(root, 'dist', 'renderer');
 mkdirSync(to, { recursive: true });
-for (const file of ['host.html', 'host.css']) {
+for (const file of ['host.html', 'host.css', 'skins.css']) {
   cpSync(join(from, file), join(to, file));
 }
 const fontsFrom = join(root, '..', 'shared', 'fonts');

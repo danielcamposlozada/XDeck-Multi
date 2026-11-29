@@ -3,7 +3,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ColumnType } from './config';
-import { themeCallScript, type ThemeId } from './themes';
 
 export const SCRIPT_FILES = [
   'console',
@@ -21,6 +20,7 @@ export const SCRIPT_FILES = [
   'detectMediaOverlay',
   'videoDownload',
   'applyTheme',
+  'applySkin',
   'applyPostFont',
   'setNightMode',
   'skeleton',
@@ -47,7 +47,10 @@ export type OnLoadScript =
   | { name: 'hideBottomBar' }
   | { name: 'hideAds' }
   | { name: 'videoDownload' }
-  | { name: 'applyTheme'; theme: ThemeId; accent: string | null; isDarkMode: boolean }
+  /** `call` comes from lookThemeCallScript (skins.ts), which checks every value. */
+  | { name: 'applyTheme'; call: string }
+  /** `call` comes from skinCallScript (skins.ts), which only lets skins.json's treatments and flags through. */
+  | { name: 'applySkin'; call: string }
   /** `call` comes from skeletonCallScript (skeleton.ts), which checks every value. */
   | { name: 'skeleton'; call: string }
   /** `call` comes from postFontCallScript (typography.ts), which only lets the fixed fonts through. */
@@ -61,6 +64,7 @@ function runsAfterLoad(script: OnLoadScript): boolean {
     script.name !== 'detectMediaOverlay' &&
     script.name !== 'videoDownload' &&
     script.name !== 'applyTheme' &&
+    script.name !== 'applySkin' &&
     script.name !== 'skeleton' &&
     script.name !== 'applyPostFont'
   );
@@ -78,7 +82,7 @@ function contentOf(library: ScriptLibrary, script: OnLoadScript): string {
       // <html> element (WebKit's document start always has it), which applyTheme.js observes.
       return [
         '(() => {',
-        `const apply = () => {\n${library.applyTheme}\n${themeCallScript(script.theme, script.accent, script.isDarkMode)}\n};`,
+        `const apply = () => {\n${library.applyTheme}\n${script.call}\n};`,
         'if (document.documentElement) {',
         '    apply();',
         '} else {',
@@ -93,6 +97,9 @@ function contentOf(library: ScriptLibrary, script: OnLoadScript): string {
     case 'skeleton':
       // skeleton.js waits for the page's <html> element itself.
       return `(() => {\n${library.skeleton}\n${script.call}\n})();`;
+    case 'applySkin':
+      // applySkin.js waits for the page's <html> element itself.
+      return `(() => {\n${library.applySkin}\n${script.call}\n})();`;
     case 'applyPostFont':
       // applyPostFont.js waits for the page's <html> element itself.
       return `(() => {\n${library.applyPostFont}\n${script.call}\n})();`;
@@ -129,10 +136,10 @@ export interface ColumnScriptOptions {
   isXColumn: boolean;
   showsSideHeader: boolean;
   hideAds: boolean;
-  theme: ThemeId;
-  accent: string | null;
-  /** 𝕏's mode: the page's background, which accentText is picked against. */
-  isDarkMode: boolean;
+  /** The call that sets the theme and the accent (lookThemeCallScript). */
+  themeCall: string;
+  /** The call that sets the skin's page treatment (skinCallScript). */
+  skinCall: string;
   /** The call that sets Post Font (postFontCallScript). */
   postFontCall: string;
   /** The call that shows the loading skeleton (skeletonCallScript), or null for none. */
@@ -152,7 +159,8 @@ export function columnScripts(options: ColumnScriptOptions): OnLoadScript[] {
       { name: 'findThemeColor' },
       { name: 'hideBottomBar' },
       { name: 'videoDownload' },
-      { name: 'applyTheme', theme: options.theme, accent: options.accent, isDarkMode: options.isDarkMode },
+      { name: 'applyTheme', call: options.themeCall },
+      { name: 'applySkin', call: options.skinCall },
       { name: 'applyPostFont', call: options.postFontCall },
     );
     if (!options.showsSideHeader) {

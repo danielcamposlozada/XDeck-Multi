@@ -135,6 +135,9 @@ struct WebView: NSViewRepresentable {
     var themeScript: String? = nil
     /// Picks the font of 𝕏's pages (`WebViewConfigurations.setPostFontScript`), applied in place too.
     var postFontScript: String? = nil
+    /// Picks the skin's treatment of the page (`WebViewConfigurations.setSkinScript`), applied in
+    /// place too.
+    var skinScript: String? = nil
     /// The loading skeleton's call (`WebViewConfigurations.showSkeletonScript`). It only runs at
     /// document start, so when it changes (𝕏's mode, the theme, the column's place) only the
     /// user scripts are swapped, for the next load.
@@ -212,6 +215,11 @@ struct WebView: NSViewRepresentable {
         if themeScript != context.coordinator.lastThemeScript, let themeScript {
             context.coordinator.lastThemeScript = themeScript
             webView.evaluateJavaScript(themeScript)
+            replaceUserScripts(of: webView)
+        }
+        if skinScript != context.coordinator.lastSkinScript, let skinScript {
+            context.coordinator.lastSkinScript = skinScript
+            webView.evaluateJavaScript(skinScript)
             replaceUserScripts(of: webView)
         }
         if postFontScript != context.coordinator.lastPostFontScript, let postFontScript {
@@ -314,6 +322,7 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
     var lastIsCompact: Bool?
     var lastThemeScript: String?
     var lastPostFontScript: String?
+    var lastSkinScript: String?
     var lastSkeletonScript: String?
     var lastPageBackground: NSColor?
     var lastDownloadStatesToken: Int = 0
@@ -339,6 +348,7 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
         self.lastIsCompact = owner.isCompact
         self.lastThemeScript = owner.themeScript
         self.lastPostFontScript = owner.postFontScript
+        self.lastSkinScript = owner.skinScript
         self.lastSkeletonScript = owner.skeletonScript
         self.lastNavigationToken = owner.navigationRequest?.token ?? 0
         super.init()

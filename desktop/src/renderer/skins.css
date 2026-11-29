@@ -1,0 +1,766 @@
+/*
+ * Skins: the app's chrome in a skin's paint. The main process resolves the skin (skins.ts) and sets
+ * on <html> the class `skinned`, data-skin, data-variant, data-extras (the extras that are on),
+ * data-marker, data-loading, data-button and data-heading, and the look as custom properties:
+ * --sk-c-<name> (bg, fg, brand, text, rule…) and --sk-<token path> for every chrome token of
+ * shared/skins.json (lengths are plain numbers of px; colors, shadows and gradients are CSS).
+ * Skin "none" (𝕏 Default) gets none of this, so it keeps 1.13.0's look exactly.
+ *
+ * Paint only: no size, padding, hit area or focus order changes (the title bar stays 30 px). Glass
+ * blurs only the host page's own aurora; nothing here paints over a column's web view.
+ */
+
+/* MARK: Shared tokens */
+
+:root.skinned {
+  --skr-control: calc(var(--sk-radius-control, 6) * 1px);
+  --skr-card: calc(var(--sk-radius-card, 10) * 1px);
+  --skr-pill: calc(var(--sk-radius-pill, 999) * 1px);
+  --skr-hover: calc(var(--sk-motion-hoverMs, 120) * 1ms);
+}
+
+.skinned body {
+  background: var(--sk-c-bg);
+}
+
+/* MARK: Title bars */
+
+.skinned .title-bar {
+  border-right: calc(var(--sk-titleBar-separatorWidth, 1) * 1px) solid var(--sk-titleBar-separatorColor);
+  border-bottom: calc(var(--sk-titleBar-ruleWidth, 1) * 1px) solid var(--sk-titleBar-ruleColor);
+  background: var(--sk-titleBar-fill);
+  color: var(--sk-titleBar-fg);
+}
+
+.skinned .title-bar:is([data-cycle='1'], [data-cycle='2'], [data-cycle='3']) {
+  background-color: var(--sk-titleBar-fill-1, var(--sk-titleBar-fill));
+}
+
+.skinned .title-bar[data-cycle='2'] {
+  background-color: var(--sk-titleBar-fill-2, var(--sk-titleBar-fill));
+}
+
+.skinned .title-bar[data-cycle='3'] {
+  background-color: var(--sk-titleBar-fill-3, var(--sk-titleBar-fill));
+}
+
+.skinned .title-bar .title {
+  color: var(--sk-title-color);
+  letter-spacing: calc(var(--sk-title-tracking, 0) * 1em);
+  text-transform: var(--sk-title-case, none);
+}
+
+.skinned .title-bar .title-back {
+  border-radius: var(--skr-control);
+  color: var(--sk-titleBar-fg);
+}
+
+/* With dividers, the 6 px gutter between columns shows the separator rule down its middle. */
+.skinned .column-divider::before {
+  --sep: calc(var(--sk-titleBar-separatorWidth, 1) * 1px);
+  background:
+    linear-gradient(90deg, transparent calc(50% - var(--sep) / 2), var(--sk-titleBar-separatorColor) 0,
+      var(--sk-titleBar-separatorColor) calc(50% + var(--sep) / 2), transparent 0),
+    var(--sk-c-bg);
+}
+
+.skinned .column-divider-label,
+.skinned .drop-slot {
+  border-radius: var(--skr-control);
+}
+
+/* The decorative column index (Slab's numeral, Béton's coordinate) and Béton's metrics. */
+.title-index,
+.title-metrics {
+  flex: none;
+  pointer-events: none;
+}
+
+.title-index.numeral {
+  height: 30px;
+  margin: 0 2px 0 calc(var(--sk-titleBar-index-offsetX, 0) * 1px);
+  color: var(--sk-titleBar-index-color);
+  font-family: 'XDeck Inter', var(--font-ui);
+  font-size: calc(var(--sk-titleBar-index-size, 35) * 1px);
+  font-weight: var(--sk-titleBar-index-weight, 900);
+  line-height: calc(var(--sk-titleBar-index-lineHeight, 31) * 1px);
+  letter-spacing: calc(var(--sk-titleBar-index-tracking, 0) * 1em);
+}
+
+.title-index.coordinate {
+  padding: calc(var(--sk-titleBar-index-padY, 2) * 1px) calc(var(--sk-titleBar-index-padX, 3) * 1px);
+  border: calc(var(--sk-titleBar-index-border-width, 1) * 1px) solid var(--sk-titleBar-index-border-color);
+  color: var(--sk-titleBar-index-color);
+  font-size: calc(var(--sk-titleBar-index-size, 10) * 1px);
+  font-weight: var(--sk-titleBar-index-weight, 600);
+  line-height: 1;
+}
+
+.title-metrics {
+  margin-left: auto;
+  color: var(--sk-c-text);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.title-metrics + .title-account {
+  margin-left: 0;
+}
+
+/* The account's dot keeps the account's color on every skin. */
+.skinned .account-dot {
+  width: calc(var(--sk-dot-size, 8) * 1px);
+  height: calc(var(--sk-dot-size, 8) * 1px);
+  border-radius: calc(var(--sk-radius-dot, 999) * 1px);
+  outline: calc(var(--sk-dot-outline-width, 0) * 1px) solid var(--sk-dot-outline-color, transparent);
+}
+
+.skinned .title-bar .unread-pill {
+  height: calc(var(--sk-pill-height, 16) * 1px);
+  border: calc(var(--sk-pill-border-width, 0) * 1px) solid var(--sk-pill-border-color, transparent);
+  border-radius: var(--skr-pill);
+  background: var(--sk-pill-fill);
+  color: var(--sk-pill-fg);
+  box-shadow: var(--sk-pill-shadow, none);
+}
+
+.skinned .title-bar .sign-in-chip {
+  border: calc(var(--sk-chip-borderWidth, 1) * 1px) solid var(--sk-chip-border);
+  border-radius: var(--skr-pill);
+  background: var(--sk-chip-fill);
+  color: var(--sk-chip-fg);
+}
+
+/* MARK: Active marker (always a shape or text, never color alone) */
+
+/* line: a bar along the top, inside the title bar. */
+.skinned .title-bar.active::before {
+  height: calc(var(--sk-marker-line-height, 0) * 1px);
+  background: var(--sk-marker-line-color, transparent);
+  box-shadow: 0 1px 0 var(--sk-marker-line-underRule, transparent);
+}
+
+.skinned .title-bar.active .type-icon {
+  color: var(--sk-marker-iconColor, var(--accent-text));
+}
+
+.skinned .title-bar.active .title {
+  color: var(--sk-marker-titleColor, var(--sk-title-color));
+}
+
+/* doubleRule (Ink): 1 px, 2 px gap, 1 px at the top, and the title in italic. */
+.skinned[data-marker='doubleRule'] .title-bar.active::before {
+  height: calc(var(--sk-marker-doubleRule-height, 4) * 1px);
+  border-top: calc(var(--sk-marker-doubleRule-lineWidth, 1) * 1px) solid var(--sk-marker-doubleRule-color);
+  border-bottom: calc(var(--sk-marker-doubleRule-lineWidth, 1) * 1px) solid var(--sk-marker-doubleRule-color);
+  background: none;
+  box-shadow: none;
+}
+
+.skinned[data-marker='doubleRule'] .title-bar.active .title {
+  font-style: italic;
+}
+
+/* titleBlock (Acid, Candy): the title sits in a filled block. */
+.skinned[data-marker='titleBlock'] .title-bar.active .title {
+  padding: calc(var(--sk-marker-titleBlock-padY, 1) * 1px) calc(var(--sk-marker-titleBlock-padX, 6) * 1px);
+  border-radius: calc(var(--sk-marker-titleBlock-radius, 0) * 1px);
+  background: var(--sk-marker-titleBlock-fill);
+  color: var(--sk-marker-titleBlock-fg);
+  box-shadow: var(--sk-marker-titleBlock-shadow, none);
+}
+
+/* prompt (Root): "> Title ▮" in the accent, static; inactive titles get two spaces so nothing shifts. */
+.skinned[data-marker='prompt'] .title-bar .title::before {
+  content: var(--sk-marker-prompt-inactivePrefix, '') / '';
+  white-space: pre;
+}
+
+.skinned[data-marker='prompt'] .title-bar.active .title::before {
+  content: var(--sk-marker-prompt-prefix, '') / '';
+  color: var(--sk-marker-prompt-color);
+}
+
+.skinned[data-marker='prompt'] .title-bar.active .title::after {
+  content: var(--sk-marker-prompt-suffix, '') / '';
+  color: var(--sk-marker-prompt-color);
+  white-space: pre;
+}
+
+/* invert (Slab): the whole bar swaps. */
+.skinned[data-marker='invert'] .title-bar.active {
+  background: var(--sk-marker-barFill);
+  color: var(--sk-marker-barFg);
+}
+
+.skinned[data-marker='invert'] .title-bar.active :is(.type-icon, .title, .title-index, .handle, .grip) {
+  color: var(--sk-marker-barFg);
+}
+
+.skinned[data-marker='invert'] .title-bar.active .sign-in-chip {
+  border-color: var(--sk-marker-barFg);
+  color: var(--sk-marker-barFg);
+}
+
+/* MARK: Loading bar */
+
+.skinned .title-bar .title-loading {
+  height: calc(var(--sk-loading-height, 2) * 1px);
+}
+
+.skinned .title-bar .title-loading::before {
+  background: var(--sk-loading-color);
+}
+
+.skinned[data-loading='steps'] .title-bar .title-loading::before {
+  animation-timing-function: steps(var(--sk-loading-steps, 8), end);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skinned .title-bar .title-loading::before {
+    animation: none;
+  }
+}
+
+/* MARK: Toolbar */
+
+.skinned #toolbar-frame {
+  --text: var(--sk-toolbar-fg);
+  --text-strong: var(--sk-toolbar-strong);
+  border-top-color: transparent;
+  background: var(--sk-toolbar-fill);
+  color: var(--sk-toolbar-fg);
+}
+
+/* Its top rule, drawn over the frame's own 1 px border so the toolbar keeps its height. */
+.skinned #toolbar-frame::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  height: calc(var(--sk-toolbar-ruleWidth, 1) * 1px);
+  background: var(--sk-toolbar-ruleColor);
+  pointer-events: none;
+}
+
+.skinned .toolbar-fade {
+  display: none;
+}
+
+.skinned #toolbar :is(.icon-button, .zoom-level, .pill) {
+  border-radius: var(--skr-control);
+  transition: background-color var(--skr-hover) ease-out, box-shadow var(--skr-hover) ease-out;
+}
+
+.skinned #toolbar :is(.icon-button:hover:not(:disabled), .zoom-level:hover, .pill:hover) {
+  background: var(--sk-toolbar-button-hoverFill);
+  color: var(--sk-toolbar-button-hoverFg);
+  outline: calc(var(--sk-toolbar-button-hoverOutline-width, 0) * 1px) solid var(--sk-toolbar-button-hoverOutline-color, transparent);
+  box-shadow: var(--sk-toolbar-button-hoverShadow, none);
+}
+
+.skinned #toolbar .divider {
+  background: color-mix(in srgb, var(--sk-toolbar-fg) 35%, transparent);
+}
+
+/* Download progress. */
+.skinned .progress {
+  height: calc(var(--sk-progress-height, 4) * 1px);
+  border-radius: var(--skr-pill);
+  background: var(--sk-progress-track);
+  outline: calc(var(--sk-progress-outline-width, 0) * 1px) solid var(--sk-progress-outline-color, transparent);
+}
+
+.skinned #notice-bar-fill {
+  border-radius: var(--skr-pill);
+  background: var(--sk-progress-fill);
+}
+
+.skinned .notice {
+  border-radius: var(--skr-pill);
+}
+
+/* MARK: Sheets, toast, cards */
+
+.skinned .sheet {
+  border: calc(var(--sk-sheet-borderWidth, 1) * 1px) solid var(--sk-sheet-borderColor);
+  border-left: calc(var(--sk-sheet-accentEdge-width, var(--sk-sheet-borderWidth, 1)) * 1px) solid
+    var(--sk-sheet-accentEdge-color, var(--sk-sheet-borderColor));
+  border-radius: var(--skr-card);
+  background: var(--sk-sheet-fill);
+  box-shadow: var(--sk-sheet-shadow, none);
+}
+
+.skinned .sheet :is(h1, h2) {
+  color: var(--sk-c-fg);
+  letter-spacing: calc(var(--sk-sheet-heading-tracking, 0) * 1em);
+  text-shadow: 0 1px 0 var(--sk-sheet-heading-textShadow, transparent);
+}
+
+.skinned .sheet h1 {
+  font-size: calc(var(--sk-sheet-heading-size, 20) * 1px);
+  line-height: var(--sk-sheet-heading-lineHeight, normal);
+}
+
+.skinned[data-heading='hairline'] .sheet h1 {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--sk-c-fg);
+}
+
+.skinned[data-heading='accentRule'] .sheet h1::after {
+  content: '';
+  display: block;
+  width: 24px;
+  height: 2px;
+  margin-top: 6px;
+  background: var(--sk-c-brand);
+}
+
+.skinned[data-heading='prefix'] .sheet h1::before {
+  content: var(--sk-sheet-heading-prefix, '') / '';
+  color: var(--sk-sheet-heading-prefixColor, inherit);
+}
+
+.skinned[data-variant='beton'] .sheet h1::before {
+  font-family: var(--font-num);
+  font-size: calc(var(--sk-sheet-heading-prefixSize, 12) * 1px);
+  font-weight: 400;
+  letter-spacing: 0;
+  vertical-align: 2px;
+}
+
+.skinned[data-heading='gradientText'] .sheet h1 {
+  align-self: flex-start;
+  background: var(--sk-sheet-heading-gradient);
+  background-clip: text;
+  color: transparent;
+}
+
+.skinned .sheet :is(.form input, .form select, #rename-input, #search-input, #dialog-rows, #search-results, .dialog-row, .quick-row, kbd, .segmented, .post-font-row, .typography-card) {
+  border-radius: var(--skr-control);
+}
+
+.skinned .theme-preview {
+  border-radius: var(--skr-control);
+}
+
+.skinned .toast {
+  border: calc(var(--sk-toast-borderWidth, 1) * 1px) solid var(--sk-toast-borderColor);
+  border-left: calc(var(--sk-toast-accentEdge-width, var(--sk-toast-borderWidth, 1)) * 1px) solid
+    var(--sk-toast-accentEdge-color, var(--sk-toast-borderColor));
+  border-radius: var(--skr-card);
+  background: var(--sk-toast-fill);
+  color: var(--sk-toast-fg);
+  box-shadow: var(--sk-toast-shadow, none);
+}
+
+.skinned #undo-button {
+  border-radius: var(--skr-control);
+  color: var(--sk-toast-undo-color);
+}
+
+.skinned[data-variant='candyBlock'] #undo-button {
+  text-decoration: underline;
+}
+
+.skinned .load-error {
+  background: var(--sk-errorCard-fill);
+}
+
+.skinned .load-error[data-kind='error'] h2 {
+  color: var(--sk-errorCard-titleColor);
+}
+
+.skinned .load-error[data-kind='error'] h2::before {
+  content: var(--sk-errorCard-titlePrefix, none) / '';
+}
+
+/* MARK: Buttons */
+
+.skinned :is(.primary, .bordered) {
+  border-radius: var(--skr-control);
+  font-size: calc(var(--sk-button-size, 13) * 1px);
+  font-weight: var(--sk-button-weight, 600);
+  letter-spacing: calc(var(--sk-button-tracking, 0) * 1em);
+  text-transform: var(--sk-button-case, none);
+  transition: background-color var(--skr-hover) ease-out, box-shadow var(--skr-hover) ease-out, transform 80ms ease-out;
+}
+
+/* Borders come out of the padding, so no button changes size. */
+.skinned .primary {
+  --bw: calc(var(--sk-button-primary-borderWidth, 0) * 1px);
+  padding: calc(5px - var(--bw)) calc(14px - var(--bw));
+  border: var(--bw) solid var(--sk-button-primary-borderColor, transparent);
+  background: var(--sk-button-primary-fill);
+  color: var(--sk-button-primary-fg);
+  box-shadow: var(--sk-button-primary-shadow, none);
+}
+
+.skinned .bordered {
+  --bw: calc(var(--sk-button-secondary-borderWidth, 1) * 1px);
+  padding: calc(5px - var(--bw)) calc(11px - var(--bw));
+  border: var(--bw) solid var(--sk-button-secondary-borderColor, var(--border));
+  background: var(--sk-button-secondary-fill);
+  color: var(--sk-button-secondary-fg);
+  box-shadow: var(--sk-button-secondary-shadow, none);
+}
+
+.skinned .primary:hover {
+  filter: none;
+  background: var(--sk-button-primary-fill);
+  box-shadow: var(--sk-button-primary-shadow, none), inset 0 0 0 999px color-mix(in srgb, var(--sk-button-primary-fg) 10%, transparent);
+}
+
+.skinned .bordered:hover {
+  background: color-mix(in srgb, var(--sk-c-fg) 10%, transparent);
+}
+
+/* outline (Ink, Root): hover inverts. */
+.skinned[data-button='outline'] .bordered:hover {
+  background: var(--sk-button-secondary-fg);
+  color: var(--sk-c-bg);
+}
+
+/* block (Monolith): hard edges and offset shadows; pressed moves, with transform only. */
+.skinned[data-button='block'] :is(.primary, .bordered):active {
+  transform: translate(calc(var(--sk-button-pressOffset, 0) * 1px), calc(var(--sk-button-pressOffset, 0) * 1px));
+  box-shadow: none;
+}
+
+.skinned :is(.switch[aria-checked='true']):not(.appearance) {
+  background: var(--sk-c-brand);
+}
+
+.skinned .switch:not(.appearance):not(.small) .knob {
+  border-radius: var(--skr-pill);
+}
+
+/* MARK: Textures */
+
+/* Paper grain (Broadsheets), only while the grain extra is on. */
+.skinned[data-extras~='grain'] :is(.title-bar, #toolbar-frame, .sheet, .toast, .load-error) {
+  background-image: var(--sk-tex-grain);
+  background-size: 90px 90px;
+}
+
+/* Halftone dots (Acid). */
+.skinned[data-variant='acid'] :is(.title-bar:not(.active), #toolbar-frame) {
+  background-image: radial-gradient(circle, var(--sk-tex-halftone) 0 0.8px, transparent 1.1px);
+  background-size: 6px 6px;
+}
+
+/* Horizon stripes on Sunset Strip's active bar. */
+.skinned[data-variant='sunsetStrip'] .title-bar.active {
+  background-image:
+    linear-gradient(90deg, var(--sk-tex-horizon-wash), transparent 75%),
+    repeating-linear-gradient(0deg, transparent 0 4px, var(--sk-tex-horizon-stripe) 4px 5px);
+}
+
+/* Ruler ticks along the bottom of Béton's bars. */
+.skinned[data-variant='beton'] .title-bar {
+  background-image:
+    repeating-linear-gradient(90deg, var(--sk-tex-ruler) 0 1px, transparent 1px 10px),
+    repeating-linear-gradient(90deg, var(--sk-tex-ruler) 0 1px, transparent 1px 50px);
+  background-position: left bottom, left bottom;
+  background-size: 100% 3px, 100% 6px;
+  background-repeat: no-repeat;
+}
+
+.skinned[data-variant='beton'] .title-bar.active .title-index {
+  background: var(--sk-marker-indexFill);
+  color: var(--sk-marker-indexFg);
+}
+
+.skinned[data-variant='beton'] .title-bar.active .title {
+  text-decoration: underline;
+  text-decoration-color: var(--sk-marker-titleUnderline-color);
+  text-decoration-thickness: calc(var(--sk-marker-titleUnderline-thickness, 2) * 1px);
+  text-underline-offset: calc(var(--sk-marker-titleUnderline-offset, 3) * 1px);
+}
+
+/* The loading segment of Sunset Strip is a gradient; Glasshouse's below is stripes. */
+.skinned[data-loading='gradient'] .title-bar .title-loading::before {
+  background: var(--sk-loading-color);
+}
+
+/* MARK: Glasshouse (the .k-glass rules of skins-maqueta-final.html) */
+
+.skinned[data-skin='glasshouse'] body {
+  background: var(--sk-glass-aurora);
+}
+
+.skinned[data-skin='glasshouse'] #columns,
+.skinned[data-skin='glasshouse'] #titles {
+  background: transparent;
+}
+
+.skinned[data-skin='glasshouse'] .title-bar,
+.skinned[data-skin='glasshouse'] #toolbar-frame {
+  background: var(--sk-glass-gloss), var(--sk-glass-barTint);
+  box-shadow: inset 0 1px 0 var(--sk-glass-highlight);
+}
+
+.skinned[data-skin='glasshouse'] .title-bar {
+  border-right-color: var(--sk-glass-edge);
+  border-bottom: 1px solid var(--sk-glass-edge);
+}
+
+.skinned[data-skin='glasshouse'] .column-divider::before {
+  background:
+    linear-gradient(90deg, transparent calc(50% - 0.5px), var(--sk-glass-edge) 0, var(--sk-glass-edge) calc(50% + 0.5px), transparent 0);
+}
+
+/* Translucent: the bars blur the aurora behind them (only the host page's own background). */
+.skinned[data-skin='glasshouse'][data-extras~='glass'] :is(.title-bar:not(.active), #toolbar-frame) {
+  backdrop-filter: blur(calc(var(--sk-blur-bar, 9) * 1px)) saturate(var(--sk-blur-saturate, 1.5));
+}
+
+.skinned[data-skin='glasshouse'][data-extras~='glass'] :is(.sheet, .toast) {
+  backdrop-filter: blur(calc(var(--sk-blur-panel, 14) * 1px)) saturate(var(--sk-blur-saturate, 1.5));
+}
+
+/* Opaque glass: with the extra off, Reduce Transparency or Increase Contrast. */
+.skinned[data-skin='glasshouse']:not([data-extras~='glass']) :is(.title-bar, #toolbar-frame) {
+  background: var(--sk-glass-gloss), var(--sk-glass-barOpaque);
+}
+
+/* The title on a soft plate, so it reads over any part of the aurora. */
+.skinned[data-skin='glasshouse'] .title-bar .title {
+  border-radius: 6px;
+  background: var(--sk-glass-plate);
+  box-shadow: 0 0 6px 5px var(--sk-glass-plate);
+}
+
+.skinned[data-skin='glasshouse'] .title-bar :is(.type-icon, .grip, .handle) {
+  color: var(--sk-c-fg);
+}
+
+/* The active bar is gel; its glow is drawn inside the bar, never over a web view. */
+.skinned[data-skin='glasshouse'] .title-bar.active {
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 66%) 0, rgb(255 255 255 / 30%) 22%, rgb(255 255 255 / 8%) 26%, rgb(255 255 255 / 0%) 60%),
+    radial-gradient(70% 90% at 50% 130%, var(--sk-glass-gel-caustic), transparent 70%),
+    linear-gradient(180deg, var(--sk-glass-gel-top), var(--sk-glass-gel-bottom));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 90%),
+    inset 0 0 0 1px rgb(255 255 255 / 30%),
+    inset 0 0 calc(var(--sk-marker-glow-blur, 18) * 1px) calc(var(--sk-marker-glow-spread, 2) * 1px) var(--sk-glass-gel-glow);
+}
+
+.skinned[data-skin='glasshouse'] .title-bar.active .title {
+  background: none;
+  box-shadow: none;
+  color: var(--sk-glass-gel-fg);
+  text-shadow: 0 1px 2px var(--sk-glass-gel-textShadow);
+}
+
+.skinned[data-skin='glasshouse'] .title-bar.active :is(.type-icon, .grip, .handle, .title-back) {
+  color: var(--sk-glass-gel-fg);
+}
+
+.skinned[data-skin='glasshouse'] .title-bar.active::before {
+  display: none;
+}
+
+/* The account's dot as a bead. */
+.skinned[data-skin='glasshouse'] .account-dot {
+  background-image:
+    radial-gradient(circle at 32% 28%, #ffffff 0 16%, rgb(255 255 255 / 0%) 34%),
+    radial-gradient(circle at 50% 120%, rgb(255 255 255 / 55%), transparent 60%);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 85%), 0 0 0 2px rgb(0 30 70 / 45%), 0 1px 3px rgb(0 0 0 / 40%);
+}
+
+/* The unread pill as an orb. */
+.skinned[data-skin='glasshouse'] .title-bar .unread-pill {
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 75%) 0, rgb(255 255 255 / 16%) 3px, transparent 4.5px),
+    linear-gradient(180deg, var(--sk-glass-orb-top), var(--sk-glass-orb-bottom));
+  color: var(--sk-glass-orb-fg);
+  box-shadow: 0 0 6px 1px var(--sk-glass-orb-glow), inset 0 -3px 4px var(--sk-glass-orb-inner);
+}
+
+.skinned[data-skin='glasshouse'] .title-bar .sign-in-chip {
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 95%) 0, rgb(255 255 255 / 30%) 46%, rgb(255 255 255 / 0%) 47%),
+    linear-gradient(180deg, var(--sk-glass-secondary-top), var(--sk-glass-secondary-bottom));
+}
+
+/* Loading: full-width moving stripes. */
+.skinned[data-skin='glasshouse'] .title-bar .title-loading {
+  background: rgb(0 30 70 / 25%);
+}
+
+.skinned[data-skin='glasshouse'] .title-bar .title-loading::before {
+  left: 0;
+  width: 100%;
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 70%) 0 40%, transparent 50%),
+    repeating-linear-gradient(115deg, var(--sk-glass-loadingStripes-1) 0 7px, var(--sk-glass-loadingStripes-2) 7px 14px);
+  animation: glass-stripes 0.8s linear infinite;
+}
+
+@keyframes glass-stripes {
+  from {
+    background-position: 0 0, 0 0;
+  }
+
+  to {
+    background-position: 0 0, 31px 0;
+  }
+}
+
+/* Toolbar buttons are orbs; hovered, gel. */
+.skinned[data-skin='glasshouse'] #toolbar .icon-button {
+  border-radius: 50%;
+  background: radial-gradient(90% 60% at 50% 0%, rgb(255 255 255 / 85%), rgb(255 255 255 / 0%) 70%), var(--sk-glass-orb-idle);
+  box-shadow: inset 0 0 0 1px var(--sk-glass-highlight), 0 1px 3px rgb(0 30 70 / 45%);
+}
+
+.skinned[data-skin='glasshouse'] #toolbar .icon-button:hover:not(:disabled) {
+  background:
+    radial-gradient(80% 42% at 50% 2%, rgb(255 255 255 / 80%), rgb(255 255 255 / 0%) 75%),
+    radial-gradient(70% 60% at 50% 110%, var(--sk-glass-gel-caustic), transparent 75%),
+    linear-gradient(180deg, var(--sk-glass-gel-top), var(--sk-glass-gel-bottom));
+  color: #ffffff;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 55%), 0 0 8px 1px var(--sk-glass-gel-glow);
+}
+
+/* Readouts in a sunken plate. */
+.skinned[data-skin='glasshouse'] #toolbar :is(.zoom-level, #version) {
+  border-radius: 999px;
+  background: var(--sk-glass-plate);
+  color: var(--sk-c-fg);
+  box-shadow: inset 0 1px 2px rgb(0 30 70 / 35%), 0 1px 0 var(--sk-glass-highlightSoft);
+}
+
+.skinned[data-skin='glasshouse'] #toolbar #version {
+  padding: 3px 10px;
+}
+
+.skinned[data-skin='glasshouse'] .progress {
+  background: var(--sk-glass-well);
+  box-shadow: inset 0 1px 2px rgb(0 20 50 / 50%);
+}
+
+.skinned[data-skin='glasshouse'] #notice-bar-fill {
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 70%) 0 35%, transparent 45%),
+    repeating-linear-gradient(115deg, var(--sk-glass-progressStripes-1) 0 6px, var(--sk-glass-progressStripes-2) 6px 12px);
+}
+
+/* Sheets and toasts: glass panels. */
+.skinned[data-skin='glasshouse'] :is(.sheet, .toast) {
+  isolation: isolate;
+  background: linear-gradient(180deg, var(--sk-glass-sheetGloss), rgb(255 255 255 / 0%) 46px), var(--sk-glass-sheetTint);
+}
+
+.skinned[data-skin='glasshouse']:not([data-extras~='glass']) :is(.sheet, .toast) {
+  background: linear-gradient(180deg, var(--sk-glass-sheetGloss), rgb(255 255 255 / 0%) 46px), var(--sk-glass-sheetOpaque);
+}
+
+.skinned[data-skin='glasshouse'] .load-error {
+  background: var(--sk-glass-sheetOpaque);
+}
+
+/* Gel buttons, with one sheen pass on hover. */
+.skinned[data-button='gel'] :is(.primary, .bordered) {
+  position: relative;
+  border-radius: 999px;
+}
+
+.skinned[data-button='gel'] .primary {
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 60%) 0, rgb(255 255 255 / 14%) 30%, rgb(255 255 255 / 10%) 46%, rgb(255 255 255 / 0%) 47%),
+    radial-gradient(70% 70% at 50% 120%, var(--sk-glass-gel-caustic), transparent 70%),
+    linear-gradient(180deg, var(--sk-glass-gel-top), var(--sk-glass-gel-bottom));
+  text-shadow: 0 1px 1px var(--sk-glass-gel-textShadow);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 40%), 0 2px 4px rgb(0 20 60 / 45%);
+}
+
+.skinned[data-button='gel'] .bordered {
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 95%) 0, rgb(255 255 255 / 35%) 46%, rgb(255 255 255 / 0%) 47%),
+    linear-gradient(180deg, var(--sk-glass-secondary-top), var(--sk-glass-secondary-bottom));
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 60%), 0 2px 4px rgb(0 20 60 / 30%);
+}
+
+.skinned[data-button='gel'] :is(.primary, .bordered)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(115deg, transparent 40%, rgb(255 255 255 / 55%) 50%, transparent 60%) no-repeat;
+  background-position: 130% 0;
+  background-size: 250% 100%;
+  pointer-events: none;
+  transition: background-position calc(var(--sk-button-sheenSweepMs, 500) * 1ms) ease-out;
+}
+
+.skinned[data-button='gel'] :is(.primary, .bordered):hover::after {
+  background-position: -30% 0;
+}
+
+/* MARK: Accessibility */
+
+@media (prefers-reduced-motion: reduce) {
+  .skinned *,
+  .skinned *::before,
+  .skinned *::after {
+    transition: none !important;
+  }
+
+  .skinned[data-button='gel'] :is(.primary, .bordered)::after {
+    display: none;
+  }
+
+  .skinned[data-skin='glasshouse'] .title-bar .title-loading::before {
+    opacity: 0.5;
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .skinned[data-skin='glasshouse'] :is(.title-bar:not(.active), #toolbar-frame, .sheet, .toast) {
+    backdrop-filter: none;
+  }
+
+  .skinned[data-skin='glasshouse'] :is(.title-bar:not(.active), #toolbar-frame) {
+    background: var(--sk-glass-gloss), var(--sk-glass-barOpaque);
+  }
+
+  .skinned[data-skin='glasshouse'] :is(.sheet, .toast) {
+    background: var(--sk-glass-sheetOpaque);
+  }
+}
+
+@media (prefers-contrast: more) {
+  /* Textures and glows off, Glasshouse opaque, rules in the text color. */
+  .skinned :is(.title-bar, #toolbar-frame, .sheet, .toast, .load-error) {
+    background-image: none !important;
+  }
+
+  .skinned .title-bar {
+    border-bottom-color: var(--sk-c-fg);
+  }
+
+  .skinned #toolbar-frame::before {
+    background: var(--sk-c-fg);
+  }
+
+  .skinned[data-skin='glasshouse'] :is(.title-bar:not(.active), #toolbar-frame) {
+    backdrop-filter: none;
+    background: var(--sk-c-bg2);
+  }
+
+  .skinned[data-skin='glasshouse'] .title-bar.active {
+    box-shadow: inset 0 0 0 1px var(--sk-c-fg);
+  }
+
+  .skinned[data-skin='glasshouse'] :is(.sheet, .toast) {
+    backdrop-filter: none;
+    background: var(--sk-c-sheet);
+  }
+}
