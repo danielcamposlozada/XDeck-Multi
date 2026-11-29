@@ -78,6 +78,10 @@ declare namespace XDeckIpc {
     isLoading: boolean;
     /** Why the page couldn't load; the column shows an error card instead of the page. */
     loadError: string | null;
+    /** The column the keyboard shortcuts act on: its page or title bar was last used. */
+    isActive: boolean;
+    /** A profile column whose account isn't signed in: it shows a Sign In card instead of a page. */
+    needsSignIn: boolean;
   }
 
   interface ColumnsDialogRow {
@@ -119,6 +123,10 @@ declare namespace XDeckIpc {
     | { type: 'column-back'; id: number }
     | { type: 'column-retry'; id: number }
     | { type: 'column-scroll-top'; id: number }
+    /** The title bar or the card of a column was clicked or dragged. */
+    | { type: 'column-activate'; id: number }
+    /** The Sign In card of a profile column: sign in to its account, then back to the deck. */
+    | { type: 'column-sign-in'; id: number }
     | { type: 'move-column'; id: number; delta: -1 | 1 }
     | { type: 'reorder-columns'; order: number[] }
     | { type: 'columns-open' }
@@ -156,7 +164,7 @@ declare namespace XDeckIpc {
 interface XDeckHostApi {
   onState(callback: (state: XDeckIpc.HostState) => void): void;
   onScrollBy(callback: (deltaX: number) => void): void;
-  /** Ctrl+1…9: scroll the column into view and flash its title bar. */
+  /** Ctrl+1…9, Ctrl+Tab: scroll the column into view and flash its title bar. */
   onFocusColumn(callback: (id: number) => void): void;
   send(action: XDeckIpc.HostAction): void;
   reportLayout(layout: XDeckIpc.HostLayout): void;

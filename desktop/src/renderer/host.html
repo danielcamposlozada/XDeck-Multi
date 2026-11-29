@@ -37,70 +37,75 @@
           <div id="views-area"></div>
         </div>
       </div>
-      <footer id="toolbar">
-        <button id="open-columns" type="button" class="pill" title="Add, remove or reorder columns">
-          <span data-icon="columns" aria-hidden="true"></span>Columns
-        </button>
-
-        <span class="divider" aria-hidden="true"></span>
-
-        <label class="group clickable" title="Hide promoted posts in every column">
-          <span>Hide Ads</span>
-          <button id="hide-ads" type="button" role="switch" class="switch" aria-label="Hide Ads"><span class="knob"></span></button>
-        </label>
-        <button id="dark-mode" type="button" role="switch" class="switch appearance" aria-label="Dark mode">
-          <svg class="moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
-          <span class="knob"></span>
-          <svg class="sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></g></svg>
-        </button>
-
-        <span class="divider" aria-hidden="true"></span>
-
-        <div class="group tight">
-          <button id="zoom-out" type="button" class="icon-button" title="Zoom Out (Ctrl+-)" aria-label="Zoom Out">
-            <span data-icon="minus" aria-hidden="true"></span>
+      <!-- The fades show which end of the toolbar hides more controls when the window is too narrow. -->
+      <div id="toolbar-frame">
+        <footer id="toolbar">
+          <button id="open-columns" type="button" class="pill" title="Add, remove or reorder columns">
+            <span data-icon="columns" aria-hidden="true"></span>Columns
           </button>
-          <button id="zoom-reset" type="button" class="zoom-level" title="Reset Zoom (Ctrl+0)"></button>
-          <button id="zoom-in" type="button" class="icon-button" title="Zoom In (Ctrl++)" aria-label="Zoom In">
-            <span data-icon="plus" aria-hidden="true"></span>
-          </button>
-        </div>
-        <button id="refresh" type="button" class="icon-button" title="Refresh All Columns (Ctrl+R)" aria-label="Refresh All Columns">
-          <span data-icon="refresh" aria-hidden="true"></span>
-        </button>
-        <button id="fit-window" type="button" class="icon-button" title="Fit Window to Columns (Ctrl+F)" aria-label="Fit Window to Columns">
-          <span data-icon="fit" aria-hidden="true"></span>
-        </button>
-        <button id="settings" type="button" class="icon-button" title="Open Settings Folder (Ctrl+,) — edit settings.json, then restart" aria-label="Open Settings Folder">
-          <span data-icon="settings" aria-hidden="true"></span>
-        </button>
-        <button id="shortcuts" type="button" class="icon-button" title="Keyboard Shortcuts (Ctrl+/)" aria-label="Keyboard Shortcuts" aria-haspopup="dialog">
-          <span data-icon="help" aria-hidden="true"></span>
-        </button>
 
-        <span class="divider" aria-hidden="true"></span>
+          <span class="divider" aria-hidden="true"></span>
 
-        <div class="group tight">
-          <button id="github" type="button" class="icon" title="XDeck Multi on GitHub" aria-label="XDeck Multi on GitHub">
-            <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+          <label class="group clickable" title="Hide promoted posts in every column">
+            <span>Hide Ads</span>
+            <button id="hide-ads" type="button" role="switch" class="switch" aria-label="Hide Ads"><span class="knob"></span></button>
+          </label>
+          <button id="dark-mode" type="button" role="switch" class="switch appearance" aria-label="Dark mode">
+            <svg class="moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+            <span class="knob"></span>
+            <svg class="sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></g></svg>
           </button>
-          <span id="version"></span>
-        </div>
 
-        <!-- Last and pushed to the end, so the controls stay put when a download starts or ends. -->
-        <div id="notice" class="notice" role="status" hidden>
-          <span id="notice-icon" class="notice-icon" aria-hidden="true"></span>
-          <span class="notice-body">
-            <span id="notice-text"></span>
-            <span id="notice-bar" class="progress" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100"><span id="notice-bar-fill"></span></span>
-          </span>
-          <span id="notice-detail" class="notice-detail"></span>
-          <button id="notice-show" type="button" class="link accent">Show in folder</button>
-          <button id="notice-dismiss" type="button" class="icon" title="Dismiss" aria-label="Dismiss">
-            <span data-icon="close" aria-hidden="true"></span>
+          <span class="divider" aria-hidden="true"></span>
+
+          <div class="group tight">
+            <button id="zoom-out" type="button" class="icon-button" title="Zoom Out (Ctrl+-)" aria-label="Zoom Out">
+              <span data-icon="minus" aria-hidden="true"></span>
+            </button>
+            <button id="zoom-reset" type="button" class="zoom-level" title="Reset Zoom (Ctrl+0)"></button>
+            <button id="zoom-in" type="button" class="icon-button" title="Zoom In (Ctrl++)" aria-label="Zoom In">
+              <span data-icon="plus" aria-hidden="true"></span>
+            </button>
+          </div>
+          <button id="refresh" type="button" class="icon-button" title="Refresh All Columns (Ctrl+R)" aria-label="Refresh All Columns">
+            <span data-icon="refresh" aria-hidden="true"></span>
           </button>
-        </div>
-      </footer>
+          <button id="fit-window" type="button" class="icon-button" title="Fit Window to Columns (Ctrl+F)" aria-label="Fit Window to Columns">
+            <span data-icon="fit" aria-hidden="true"></span>
+          </button>
+          <button id="settings" type="button" class="icon-button" title="Open Settings Folder (Ctrl+,) — edit settings.json, then restart" aria-label="Open Settings Folder">
+            <span data-icon="settings" aria-hidden="true"></span>
+          </button>
+          <button id="shortcuts" type="button" class="icon-button" title="Keyboard Shortcuts (Ctrl+/)" aria-label="Keyboard Shortcuts" aria-haspopup="dialog">
+            <span data-icon="help" aria-hidden="true"></span>
+          </button>
+
+          <span class="divider" aria-hidden="true"></span>
+
+          <div class="group tight">
+            <button id="github" type="button" class="icon" title="XDeck Multi on GitHub" aria-label="XDeck Multi on GitHub">
+              <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+            </button>
+            <span id="version"></span>
+          </div>
+
+          <!-- Last and pushed to the end, so the controls stay put when a download starts or ends. -->
+          <div id="notice" class="notice" role="status" hidden>
+            <span id="notice-icon" class="notice-icon" aria-hidden="true"></span>
+            <span class="notice-body">
+              <span id="notice-text"></span>
+              <span id="notice-bar" class="progress" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100"><span id="notice-bar-fill"></span></span>
+            </span>
+            <span id="notice-detail" class="notice-detail"></span>
+            <button id="notice-show" type="button" class="link accent">Show in folder</button>
+            <button id="notice-dismiss" type="button" class="icon" title="Dismiss" aria-label="Dismiss">
+              <span data-icon="close" aria-hidden="true"></span>
+            </button>
+          </div>
+        </footer>
+        <span id="toolbar-fade-start" class="toolbar-fade start" aria-hidden="true" hidden></span>
+        <span id="toolbar-fade-end" class="toolbar-fade end" aria-hidden="true" hidden></span>
+      </div>
     </section>
 
     <section id="columns-dialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="columns-dialog-title" hidden>
@@ -163,6 +168,10 @@
         <h1 id="shortcuts-title">Keyboard Shortcuts</h1>
         <dl class="shortcuts">
           <div><dt>Go to column 1–9</dt><dd><kbd>Ctrl+1</kbd> … <kbd>Ctrl+9</kbd></dd></div>
+          <div><dt>Next / previous column</dt><dd><kbd>Ctrl+Tab</kbd> / <kbd>Ctrl+Shift+Tab</kbd></dd></div>
+          <div><dt>Back in the active column</dt><dd><kbd>Alt+←</kbd> or <kbd>Ctrl+[</kbd></dd></div>
+          <div><dt>Reload the active column</dt><dd><kbd>Ctrl+Shift+R</kbd></dd></div>
+          <div><dt>Move the active column</dt><dd><kbd>Ctrl+Shift+PageUp</kbd> / <kbd>Ctrl+Shift+PageDown</kbd></dd></div>
           <div><dt>Zoom in / out</dt><dd><kbd>Ctrl++</kbd> / <kbd>Ctrl+−</kbd></dd></div>
           <div><dt>Reset zoom</dt><dd><kbd>Ctrl+0</kbd></dd></div>
           <div><dt>Refresh all columns</dt><dd><kbd>Ctrl+R</kbd> or <kbd>F5</kbd></dd></div>

@@ -80,6 +80,10 @@ On Windows and Linux, use Ctrl instead of ⌘.
 | Shortcut | Action |
 |---|---|
 | ⌘ 1 … ⌘ 9 | Go to column 1–9 |
+| ⌃ Tab / ⌃ ⇧ Tab | Next / previous column (Ctrl+Tab / Ctrl+Shift+Tab) |
+| ⌘ [ | Back in the active column (Alt+← or Ctrl+[ on Windows and Linux) |
+| ⇧ ⌘ R | Reload the active column |
+| ⌥ ⌘ ← / ⌥ ⌘ → | Move the active column (Ctrl+Shift+PageUp / PageDown on Windows and Linux) |
 | ⌘ + / ⌘ − | Zoom in / out |
 | ⌘ 0 or ⌘ . | Reset zoom |
 | ⌘ R | Refresh all columns (also F5 on Windows and Linux) |
@@ -89,7 +93,7 @@ On Windows and Linux, use Ctrl instead of ⌘.
 | ⌘ / | Show the keyboard shortcuts |
 | Alt ← / Alt → | Move the focused column's title bar left or right (Windows and Linux) |
 
-Click a column's title bar to scroll it to the top. Right-click it for Back, Reload Column, Move Left/Right, Remove Column and Edit Columns….
+The active column, the one you last clicked or jumped to, has a blue line on its title bar. On macOS every command is also in the menu bar (View, Columns, Help). Click a column's title bar to scroll it to the top. Right-click it for Back, Reload Column, Move Left/Right, Remove Column and Edit Columns….
 
 ### Configuration
 

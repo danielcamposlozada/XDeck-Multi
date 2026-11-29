@@ -163,7 +163,15 @@ const titleBars = new Map<number, HTMLElement>();
 const titleSignatures = new Map<number, string>();
 
 function titleSignature(info: XDeckIpc.ColumnInfo): string {
-  return JSON.stringify([info.title, info.handle, info.icon, info.canGoBack, info.isLoading, info.loadError]);
+  return JSON.stringify([
+    info.title,
+    info.handle,
+    info.icon,
+    info.canGoBack,
+    info.isLoading,
+    info.loadError,
+    info.isActive,
+  ]);
 }
 
 function titleBarFor(info: XDeckIpc.ColumnInfo): HTMLElement {
@@ -217,6 +225,10 @@ function renderTitleBars(columns: readonly XDeckIpc.ColumnInfo[]): void {
       children.push(loading);
     }
     bar.replaceChildren(...children);
+    // The active column: a line along the top of its title bar and an accent icon (host.css).
+    bar.classList.toggle('active', info.isActive);
+    if (info.isActive) bar.setAttribute('aria-current', 'true');
+    else bar.removeAttribute('aria-current');
     bar.setAttribute('aria-busy', String(info.isLoading));
     bar.setAttribute(
       'aria-label',
@@ -234,30 +246,52 @@ function placeTitleBar(bar: HTMLElement, info: XDeckIpc.ColumnInfo): void {
   }
 }
 
-// MARK: Error cards
+// MARK: Column cards
 
-/** The web views sit above this page, so a column that failed to load hides its view and this card shows in its slot. */
+/**
+ * The web views sit above this page, so a column that failed to load hides its view and an error
+ * card shows in its slot. A profile column whose account isn't signed in has no view; a Sign In
+ * card fills its slot.
+ */
 const errorCards = new Map<number, HTMLElement>();
 
+type CardKind = 'error' | 'sign-in';
+
+function cardKind(info: XDeckIpc.ColumnInfo): CardKind | null {
+  if (info.needsSignIn) return 'sign-in';
+  return info.loadError === null ? null : 'error';
+}
+
 function renderErrorCards(columns: readonly XDeckIpc.ColumnInfo[]): void {
-  const failed = new Map(columns.filter((info) => info.loadError !== null).map((info) => [info.id, info]));
+  const kinds = new Map(columns.flatMap((info) => {
+    const kind = cardKind(info);
+    return kind === null ? [] : [[info.id, kind] as const];
+  }));
   for (const [id, card] of errorCards) {
-    if (!failed.has(id)) {
+    if (kinds.get(id) !== card.dataset.kind) {
       card.remove();
       errorCards.delete(id);
     }
   }
-  for (const info of failed.values()) {
+  for (const info of columns) {
+    const kind = kinds.get(info.id);
+    if (kind === undefined) continue;
     let card = errorCards.get(info.id);
     if (card === undefined) {
-      card = errorCard(info);
+      card = kind === 'error' ? errorCard(info) : signInCard(info);
+      card.dataset.kind = kind;
+      card.addEventListener('pointerdown', () => {
+        window.xdeckHost.send({ type: 'column-activate', id: info.id });
+      });
       errorCards.set(info.id, card);
       viewsArea.append(card);
     }
-    const detail = card.querySelector('.load-error-detail');
-    if (detail !== null && detail.textContent !== info.loadError) detail.textContent = info.loadError;
-    const retry = card.querySelector('button');
-    if (retry !== null) retry.disabled = info.isLoading;
+    if (kind === 'error') {
+      const detail = card.querySelector('.load-error-detail');
+      if (detail !== null && detail.textContent !== info.loadError) detail.textContent = info.loadError;
+      const retry = card.querySelector('button');
+      if (retry !== null) retry.disabled = info.isLoading;
+    }
     card.hidden = info.width <= 0;
     if (drag === null) {
       card.style.left = `${info.x}px`;
@@ -283,6 +317,28 @@ function errorCard(info: XDeckIpc.ColumnInfo): HTMLElement {
     window.xdeckHost.send({ type: 'column-retry', id: info.id });
   });
   card.append(iconElement('warning', 'load-error-icon'), title, detail, retry);
+  return card;
+}
+
+/** A profile column of an account that isn't signed in: the Sign In button opens that account's login. */
+function signInCard(info: XDeckIpc.ColumnInfo): HTMLElement {
+  const card = document.createElement('div');
+  card.className = 'load-error sign-in';
+  card.setAttribute('role', 'group');
+  card.setAttribute('aria-label', `${info.title}: Sign in to see this profile`);
+  const title = document.createElement('h2');
+  title.textContent = 'Sign in to see this profile';
+  const detail = document.createElement('p');
+  detail.textContent = "This account isn't signed in yet.";
+  const signIn = document.createElement('button');
+  signIn.type = 'button';
+  signIn.className = 'bordered';
+  signIn.textContent = 'Sign In';
+  signIn.setAttribute('aria-label', `Sign In, in ${info.title}${info.handle === null ? '' : ` (${info.handle})`}`);
+  signIn.addEventListener('click', () => {
+    window.xdeckHost.send({ type: 'column-sign-in', id: info.id });
+  });
+  card.append(iconElement('profile', 'load-error-icon sign-in-icon'), title, detail, signIn);
   return card;
 }
 
@@ -425,6 +481,8 @@ function attachDrag(bar: HTMLElement, id: number): void {
   });
   bar.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
+    // Clicking or dragging a title bar makes its column the active one.
+    window.xdeckHost.send({ type: 'column-activate', id });
     pressX = event.clientX;
     moved = false;
     if (drag !== null || deckState === null) return;
@@ -485,7 +543,7 @@ function attachDrag(bar: HTMLElement, id: number): void {
   });
 }
 
-/** Ctrl+1…9: scrolls the column into view and flashes its title bar. */
+/** Ctrl+1…9, Ctrl+Tab: scrolls the column into view and flashes its title bar. */
 function focusColumn(id: number): void {
   const info = deckState?.columns.find((column) => column.id === id);
   const bar = titleBars.get(id);
@@ -505,8 +563,9 @@ function focusColumn(id: number): void {
       bar.classList.remove('flash');
     }, 600),
   );
-  // The page of a failed column is hidden; the keyboard goes to its Try Again button.
-  if (info.loadError !== null) errorCards.get(id)?.querySelector('button')?.focus();
+  // The page of a failed column is hidden, and a signed-out profile has none; the keyboard goes
+  // to the button of its card (Try Again, Sign In).
+  if (cardKind(info) !== null) errorCards.get(id)?.querySelector('button')?.focus();
 }
 const flashTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
@@ -730,6 +789,24 @@ function renderNotice(notice: XDeckIpc.Notice | null): void {
     iconElement(notice.kind === 'working' ? 'download' : notice.kind === 'failed' ? 'warning' : 'check', ''),
   );
 }
+
+// MARK: Toolbar overflow
+
+const toolbarRow = byId('toolbar');
+const toolbarFadeStart = byId('toolbar-fade-start');
+const toolbarFadeEnd = byId('toolbar-fade-end');
+
+/** Fades each end of the toolbar that has controls scrolled out of sight. */
+function updateToolbarFades(): void {
+  const { scrollLeft, scrollWidth, clientWidth } = toolbarRow;
+  toolbarFadeStart.hidden = scrollLeft <= 1;
+  toolbarFadeEnd.hidden = scrollLeft + clientWidth >= scrollWidth - 1;
+}
+
+toolbarRow.addEventListener('scroll', updateToolbarFades, { passive: true });
+// The toolbar's width follows the window; its content changes with the notice and the version.
+new ResizeObserver(updateToolbarFades).observe(toolbarRow);
+new MutationObserver(updateToolbarFades).observe(toolbarRow, { subtree: true, childList: true, attributes: true });
 
 // MARK: Render
 

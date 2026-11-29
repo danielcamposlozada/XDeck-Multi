@@ -37,7 +37,7 @@ import {
   type Column,
 } from './config';
 import { combinedFraction, parseVideoRequest, progressText, uniqueVideoPath } from './download';
-import { computeLayout } from './layout';
+import { computeLayout, hasSlot, needsSignIn } from './layout';
 import { isLoadFailure, loadErrorText } from './loading';
 import { decideNavigation, isWebUrl } from './navigation';
 import {
@@ -148,6 +148,10 @@ export class Deck {
   private entries: ColumnEntry[] = [];
   private nextColumnId = 1;
   private loginView: WebContentsView | null = null;
+  /** The column the keyboard shortcuts act on. */
+  private activeColumnId: number | null = null;
+  /** The account a profile column's Sign In card is signing in; its login can always be skipped. */
+  private signInFromDeckKey: string | null = null;
   private mode: XDeckIpc.HostState['mode'] = 'loading';
   private hostLayout: XDeckIpc.HostLayout | null = null;
   private expandedColumnId: number | null = null;
@@ -312,6 +316,7 @@ export class Deck {
   private showColumns(): void {
     if (this.config === null) return;
     this.closeLoginView();
+    this.signInFromDeckKey = null;
     this.updateCompactRoles();
     for (const entry of this.entries) {
       const key = accountKey(entry.column);
@@ -327,7 +332,13 @@ export class Deck {
       view.setVisible(false);
       this.watchHistory(entry, view);
       this.watchLoading(entry, view);
+      view.webContents.on('focus', () => {
+        if (entry.view === view) this.setActiveColumn(entry.id);
+      });
       this.loadColumnStart(entry);
+    }
+    if (this.activeColumnId === null || this.entryById(this.activeColumnId) === undefined) {
+      this.activeColumnId = this.entries[0]?.id ?? null;
     }
     this.mode = 'deck';
     this.hostLayout = null;
@@ -392,16 +403,77 @@ export class Deck {
       });
   }
 
-  /** Ctrl+1…9: brings the column into view, gives its page the keyboard and flashes its title bar. */
-  private focusColumn(index: number): void {
+  /**
+   * Ctrl+1…9, Ctrl+Tab: brings the column into view, makes it the active one, gives its page the
+   * keyboard and flashes its title bar.
+   */
+  private focusColumn(index: number): boolean {
     const entry = this.entries[index];
-    if (this.mode !== 'deck' || this.columnsDraft !== null || entry?.view == null) return;
+    if (this.mode !== 'deck' || this.columnsDraft !== null || entry === undefined) return false;
+    if (entry.view === null && !this.needsSignIn(entry)) return false;
     const slot = this.computeColumnsLayout(this.hostLayout?.area.width ?? 0).slots[index];
-    if (slot?.visible !== true) return;
+    if (slot?.visible !== true) return false;
+    this.setActiveColumn(entry.id);
     this.host.webContents.send('xdeck:host-focus-column', entry.id);
-    // A failed column's page is hidden, so the host page focuses its Try Again button instead.
-    if (entry.loadError === null) entry.view.webContents.focus();
+    // A failed column's page is hidden, and a signed-out profile has none, so the host page
+    // focuses the button of the card in its place instead.
+    if (entry.view !== null && entry.loadError === null) entry.view.webContents.focus();
     else this.host.webContents.focus();
+    return true;
+  }
+
+  /** Ctrl+Tab and Ctrl+Shift+Tab: the next or previous column that can be shown, wrapping around. */
+  private focusNextColumn(step: 1 | -1): void {
+    const count = this.entries.length;
+    if (count === 0) return;
+    const current = this.entries.findIndex((entry) => entry.id === this.activeColumnId);
+    const start = current === -1 ? (step === 1 ? -1 : 0) : current;
+    for (let offset = 1; offset <= count; offset++) {
+      if (this.focusColumn((((start + step * offset) % count) + count) % count)) return;
+    }
+  }
+
+  private get activeEntry(): ColumnEntry | undefined {
+    return this.activeColumnId === null ? undefined : this.entryById(this.activeColumnId);
+  }
+
+  private setActiveColumn(id: number): void {
+    if (this.mode !== 'deck' || this.activeColumnId === id || this.entryById(id) === undefined) return;
+    this.activeColumnId = id;
+    this.sendState();
+  }
+
+  /**
+   * When the active column goes away, its right neighbor (else its left one) becomes active.
+   * `previousIds` is the order before the change.
+   */
+  private keepActiveColumn(previousIds: readonly number[]): void {
+    const remaining = new Set(this.entries.map((entry) => entry.id));
+    if (this.activeColumnId !== null && remaining.has(this.activeColumnId)) return;
+    const index = this.activeColumnId === null ? -1 : previousIds.indexOf(this.activeColumnId);
+    const right = previousIds.slice(index + 1).find((id) => remaining.has(id));
+    const left = previousIds
+      .slice(0, Math.max(index, 0))
+      .reverse()
+      .find((id) => remaining.has(id));
+    this.activeColumnId = right ?? left ?? this.entries[0]?.id ?? null;
+  }
+
+  /** A profile column has no page until its account signs in; it shows a Sign In card meanwhile. */
+  private needsSignIn(entry: ColumnEntry): boolean {
+    return needsSignIn(entry.column, this.profileUrls.has(accountKey(entry.column)));
+  }
+
+  /** The Sign In card: the login screen of that account only, then back to the deck. */
+  private signInColumn(id: number): void {
+    const entry = this.entryById(id);
+    if (this.mode !== 'deck' || this.columnsDraft !== null || entry === undefined || !this.needsSignIn(entry)) return;
+    const key = accountKey(entry.column);
+    this.activeColumnId = id;
+    this.skippedAccountKeys.delete(key);
+    this.signInFromDeckKey = key;
+    this.isShortcutsOpen = false;
+    this.advance();
   }
 
   /** A click on the title bar, like on macOS: back to the newest posts. */
@@ -411,9 +483,16 @@ export class Deck {
     void this.entryById(id)?.view?.webContents.executeJavaScript(script).catch(() => undefined);
   }
 
-  private goBack(id: number): void {
+  private goBack(id: number | null): void {
+    if (id === null) return;
     const history = this.entryById(id)?.view?.webContents.navigationHistory;
     if (history?.canGoBack() === true) history.goBack();
+  }
+
+  /** Ctrl+Shift+R: the active column's Reload Column. */
+  private reloadActiveColumn(): void {
+    const entry = this.activeEntry;
+    if (this.mode === 'deck' && entry !== undefined) this.loadColumnStart(entry);
   }
 
   private closeColumnView(entry: ColumnEntry): void {
@@ -502,7 +581,18 @@ export class Deck {
   /** Keyboard shortcuts work wherever the focus is, so every web contents gets them. */
   private attachCommonHandlers(contents: WebContents): void {
     contents.on('before-input-event', (event, input) => {
-      if (input.type !== 'keyDown' || input.alt) return;
+      if (input.type !== 'keyDown') return;
+      // Alt+← in a column's page takes that column back, like a browser. (On a focused title bar,
+      // the host page moves the column instead.)
+      if (input.alt && !input.control && !input.meta && !input.shift && input.key === 'ArrowLeft') {
+        const info = this.pages.get(contents.id);
+        if (info?.kind === 'column' && this.mode === 'deck') {
+          this.goBack(info.id);
+          event.preventDefault();
+        }
+        return;
+      }
+      if (input.alt) return;
       if (!(input.control || input.meta)) {
         if (input.key === 'F5') {
           this.refresh();
@@ -516,6 +606,10 @@ export class Deck {
       else if (key === '-' || key === '_' || key === 'subtract') this.changeZoom(-ZOOM_STEP);
       else if (key === '.' || key === '0') this.setZoom(1);
       else if (key >= '1' && key <= '9' && key.length === 1) this.focusColumn(Number(key) - 1);
+      else if (key === 'tab') this.focusNextColumn(input.shift ? -1 : 1);
+      else if (key === '[') this.goBack(this.mode === 'deck' ? this.activeColumnId : null);
+      else if (key === 'r' && input.shift) this.reloadActiveColumn();
+      else if ((key === 'pageup' || key === 'pagedown') && input.shift) this.moveActiveColumn(key === 'pageup' ? -1 : 1);
       else if (key === 'r') this.refresh();
       else if (key === 'f') this.fitWindowToContent();
       else if (key === 'e') this.openColumnsDialog();
@@ -587,7 +681,9 @@ export class Deck {
       zoom: this.options.prefs.pageZoom,
       sideHeaderIndices: config === null ? new Set() : sideHeaderColumnIndices(config),
       expandedIndex: expandedIndex === -1 ? null : expandedIndex,
-      isPresent: this.entries.map((entry) => entry.view !== null),
+      isPresent: this.entries.map((entry) =>
+        hasSlot(entry.column, entry.view !== null, this.profileUrls.has(accountKey(entry.column))),
+      ),
     });
   }
 
@@ -648,13 +744,16 @@ export class Deck {
         const keys = config === null ? [] : accountKeys(config);
         const hasMultipleAccounts = keys.length > 1;
         const key = this.pendingLoginAccountKey() ?? '';
+        // From a Sign In card, the banner names the account and offers to go back to the deck.
+        const isFromDeck = this.signInFromDeckKey === key;
         return {
           mode: 'login',
           background,
           isDarkMode: prefs.isDarkMode,
-          accountLabel: hasMultipleAccounts ? (key === '' ? 'default' : key) : null,
-          progress: hasMultipleAccounts ? `Account ${keys.indexOf(key) + 1} of ${keys.length}` : null,
-          canSkip: hasMultipleAccounts,
+          accountLabel: hasMultipleAccounts || isFromDeck ? (key === '' ? 'default' : key) : null,
+          progress:
+            hasMultipleAccounts && !isFromDeck ? `Account ${keys.indexOf(key) + 1} of ${keys.length}` : null,
+          canSkip: hasMultipleAccounts || isFromDeck,
         };
       }
       case 'deck': {
@@ -680,6 +779,8 @@ export class Deck {
             canGoBack: entry.view?.webContents.navigationHistory.canGoBack() ?? false,
             isLoading: entry.isLoading,
             loadError: entry.loadError,
+            isActive: entry.id === this.activeColumnId,
+            needsSignIn: this.needsSignIn(entry),
           })),
           dialog: this.columnsDialogState(),
           isShortcutsOpen: this.isShortcutsOpen,
@@ -762,6 +863,12 @@ export class Deck {
         break;
       case 'column-scroll-top':
         this.scrollColumnToTop(action.id);
+        break;
+      case 'column-activate':
+        this.setActiveColumn(action.id);
+        break;
+      case 'column-sign-in':
+        this.signInColumn(action.id);
         break;
       case 'column-retry': {
         const entry = this.entryById(action.id);
@@ -892,22 +999,32 @@ export class Deck {
     ]).popup();
   }
 
+  /** Move Left/Right, Alt+←/→ on a title bar, Ctrl+Shift+PageUp/PageDown: the column moved becomes active. */
   private moveColumn(id: number, delta: -1 | 1): void {
     const order = this.entries.map((entry) => entry.id);
     const index = order.indexOf(id);
     const target = index + delta;
-    if (index === -1 || target < 0 || target >= order.length) return;
+    if (this.mode !== 'deck' || index === -1 || target < 0 || target >= order.length) return;
     order.splice(index, 1);
     order.splice(target, 0, id);
+    this.activeColumnId = id;
     this.reorderColumns(order);
+  }
+
+  /** Ctrl+Shift+PageUp/PageDown. The page keeps the keyboard, since moving never recreates it. */
+  private moveActiveColumn(delta: -1 | 1): void {
+    if (this.columnsDraft !== null || this.activeColumnId === null) return;
+    this.moveColumn(this.activeColumnId, delta);
   }
 
   /** Removes a column and saves, without asking. The other columns keep their pages. */
   private removeColumn(id: number): void {
     const entry = this.entryById(id);
     if (this.mode !== 'deck' || entry === undefined || this.entries.length <= 1) return;
+    const previousIds = this.entries.map((item) => item.id);
     this.closeColumnView(entry);
     this.entries = this.entries.filter((item) => item !== entry);
+    this.keepActiveColumn(previousIds);
     if (this.expandedColumnId === id) this.expandedColumnId = null;
     this.updateCompactRoles();
     this.saveColumns();
@@ -1007,10 +1124,12 @@ export class Deck {
       if (!kept.has(entry.id)) this.closeColumnView(entry);
     }
     if (this.expandedColumnId !== null && !kept.has(this.expandedColumnId)) this.expandedColumnId = null;
+    const previousIds = this.entries.map((entry) => entry.id);
     this.entries = draft.rows.map((row) => {
       const existing = row.id === null ? undefined : this.entryById(row.id);
       return existing ?? this.newEntry(row.column);
     });
+    this.keepActiveColumn(previousIds);
     this.columnsDraft = null;
     this.saveColumns();
     // A new account signs in first; the other columns are kept meanwhile.

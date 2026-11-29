@@ -79,6 +79,10 @@ En Windows y Linux, usá Ctrl en lugar de ⌘.
 | Atajo | Acción |
 |---|---|
 | ⌘ 1 … ⌘ 9 | Ir a la columna 1–9 |
+| ⌃ Tab / ⌃ ⇧ Tab | Columna siguiente / anterior (Ctrl+Tab / Ctrl+Shift+Tab) |
+| ⌘ [ | Atrás en la columna activa (Alt+← o Ctrl+[ en Windows y Linux) |
+| ⇧ ⌘ R | Recargar la columna activa |
+| ⌥ ⌘ ← / ⌥ ⌘ → | Mover la columna activa (Ctrl+Shift+RePág / AvPág en Windows y Linux) |
 | ⌘ + / ⌘ − | Acercar / alejar |
 | ⌘ 0 o ⌘ . | Zoom normal |
 | ⌘ R | Recargar todas las columnas (también F5 en Windows y Linux) |
@@ -88,7 +92,7 @@ En Windows y Linux, usá Ctrl en lugar de ⌘.
 | ⌘ / | Ver los atajos de teclado |
 | Alt ← / Alt → | Mover a la izquierda o a la derecha la columna cuya barra de título tiene el foco (Windows y Linux) |
 
-Un clic en la barra de título de una columna la sube hasta arriba. Con clic derecho tenés Back, Reload Column, Move Left/Right, Remove Column y Edit Columns….
+La columna activa, la última que tocaste o a la que saltaste, tiene una línea azul en su barra de título. En macOS todos los comandos están también en la barra de menús (View, Columns, Help). Un clic en la barra de título de una columna la sube hasta arriba. Con clic derecho tenés Back, Reload Column, Move Left/Right, Remove Column y Edit Columns….
 
 ### Configuración
 

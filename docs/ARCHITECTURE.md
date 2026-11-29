@@ -89,7 +89,7 @@ The macOS edition still embeds its own copy of the scripts in `WebViewConfigurat
 - Sideways scrolling over a column (touchpad, Shift + wheel) is forwarded to the host page's scroll bar.
 - The user agent is Chrome's, without "Electron".
 - Pages run with `contextIsolation` and `sandbox` on and no Node.js. Links to other sites open in the default browser. Only clipboard and full-screen permissions are granted.
-- Keyboard shortcuts (`Ctrl` 1–9, +/−/0/./R/F/E/,//) are handled in the main process (`before-input-event`), so they work wherever the focus is.
+- Keyboard shortcuts (`Ctrl` 1–9, Tab, [, Shift+R, Shift+PageUp/PageDown, +/−/0/./R/F/E/,//; Alt+←) are handled in the main process (`before-input-event`), so they work wherever the focus is.
 
 ## Known limitations
 

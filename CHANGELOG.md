@@ -2,6 +2,22 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.6.0
+
+### Added
+- **Active column.** The column you last clicked, jumped to or moved has a blue line on its title bar, and these shortcuts act on it:
+  - ⌃Tab / ⌃⇧Tab: next / previous column (Ctrl+Tab / Ctrl+Shift+Tab).
+  - ⌘[: back (Alt+← or Ctrl+[ on Windows and Linux).
+  - ⇧⌘R: reload just that column (Ctrl+Shift+R).
+  - ⌥⌘← / ⌥⌘→: move it (Ctrl+Shift+PageUp / PageDown).
+- **A real menu bar on macOS:** View (zoom, refresh, fit), **Columns** (each column with ⌘1…⌘9, next/previous, back, reload, scroll to top, move, remove, edit) and Help (keyboard shortcuts, GitHub). The Settings item opens the settings folder.
+- **A profile column whose account isn't signed in** keeps its place and shows **Sign in to see this profile** with a **Sign In** button, instead of an empty space (macOS) or disappearing (Windows and Linux). Signing in from there keeps the other columns as they are.
+- When the bottom toolbar doesn't fit, its edges fade where more buttons are hidden.
+
+### Changed
+- The keyboard shortcuts sheet lists the new shortcuts.
+- macOS: the menu bar no longer has New Window or the Find submenu, whose shortcuts (⌘N, ⌘F, ⌘E) belong to XDeck Multi.
+
 ## 1.5.0
 
 A pass over navigation, feedback and accessibility in both editions.
