@@ -58,6 +58,10 @@ struct ContentView: View {
     @State var backgroundColor: Color = .white
 
     @State var refreshSwitch: Bool = false
+    /// Columns that moved on from their own page (a search, a post…) and show a Back button.
+    @State private var columnsThatCanGoBack: Set<UUID> = []
+    @State private var columnNavigation: [UUID: ColumnNavigation] = [:]
+    @State private var columnNavigationToken = 0
     @State var scriptExecutionRequest: String? = nil
     @State var scriptExecutionToken: Int = 0
     @State var isDarkModeUpdating: Bool = false
@@ -407,7 +411,23 @@ struct ContentView: View {
         let index = appConfig.columns.firstIndex { $0.id == column.id } ?? 0
         let canMoveLeft = index > 0
         let canMoveRight = index < appConfig.columns.count - 1
+        let canGoBack = columnsThatCanGoBack.contains(column.id)
         return HStack(spacing: 6) {
+            if canGoBack {
+                Button {
+                    navigate(column, .back)
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.accentColor)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, -6)
+                .help("Back")
+                .accessibilityLabel("Back, in \(title)")
+            }
             Image(systemName: "line.3.horizontal")
                 .font(.system(size: 10, weight: .semibold))
                 .opacity(isDragging ? 1 : 0.55)
@@ -458,6 +478,10 @@ struct ContentView: View {
                 .onEnded { _ in endColumnDrag(column) }
         )
         .contextMenu {
+            Button("Back") { navigate(column, .back) }
+                .disabled(!canGoBack)
+            Button("Back to \(title)") { navigate(column, .start) }
+            Divider()
             Button("Move Left") { moveColumn(column, by: -1) }
                 .disabled(!canMoveLeft)
             Button("Move Right") { moveColumn(column, by: 1) }
@@ -466,8 +490,14 @@ struct ContentView: View {
         .help("Drag to move this column. Right-click to move it one place over.")
         .accessibilityElement(children: .combine)
         .accessibilityHint("Drag to move this column")
+        .accessibilityAction(named: "Back") { navigate(column, .back) }
         .accessibilityAction(named: "Move Left") { moveColumn(column, by: -1) }
         .accessibilityAction(named: "Move Right") { moveColumn(column, by: 1) }
+    }
+
+    private func navigate(_ column: AppConfig.Column, _ action: ColumnNavigation.Action) {
+        columnNavigationToken += 1
+        columnNavigation[column.id] = ColumnNavigation(action: action, token: columnNavigationToken)
     }
 
     @ViewBuilder
@@ -517,7 +547,15 @@ struct ContentView: View {
                 },
                 isCompact: column.isXColumn ? !showsSideHeader : nil,
                 downloadStatesScript: downloadStatesToken == 0 ? nil : downloadStatesScript,
-                downloadStatesToken: downloadStatesToken
+                downloadStatesToken: downloadStatesToken,
+                onCanGoBackChange: { [columnID = column.id] canGoBack in
+                    if canGoBack {
+                        columnsThatCanGoBack.insert(columnID)
+                    } else {
+                        columnsThatCanGoBack.remove(columnID)
+                    }
+                },
+                navigationRequest: columnNavigation[column.id]
             ).frame(width: width)
         }
     }

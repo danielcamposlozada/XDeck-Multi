@@ -311,11 +311,44 @@ export class Deck {
       this.pages.set(view.webContents.id, { kind: 'column', id: entry.id });
       this.window.contentView.addChildView(view);
       view.setVisible(false);
-      void view.webContents.loadURL(url).catch(() => undefined);
+      this.watchHistory(entry, view);
+      this.loadColumnStart(entry);
     }
     this.mode = 'deck';
     this.hostLayout = null;
     this.sendState();
+  }
+
+  /** The title bar shows a Back button while the column can go back, so it follows each navigation. */
+  private watchHistory(entry: ColumnEntry, view: WebContentsView): void {
+    let canGoBack = false;
+    const update = (): void => {
+      const now = view.webContents.navigationHistory.canGoBack();
+      if (now === canGoBack || entry.view !== view) return;
+      canGoBack = now;
+      if (this.mode === 'deck') this.sendState();
+    };
+    view.webContents.on('did-navigate', update);
+    view.webContents.on('did-navigate-in-page', update);
+  }
+
+  /** Opens the column's own page again, with no history to go back through. */
+  private loadColumnStart(entry: ColumnEntry): void {
+    const { view, url } = entry;
+    if (view === null || url === null) return;
+    void view.webContents
+      .loadURL(url)
+      .catch(() => undefined)
+      .finally(() => {
+        if (entry.view !== view) return;
+        view.webContents.navigationHistory.clear();
+        if (this.mode === 'deck') this.sendState();
+      });
+  }
+
+  private goBack(id: number): void {
+    const history = this.entryById(id)?.view?.webContents.navigationHistory;
+    if (history?.canGoBack() === true) history.goBack();
   }
 
   private closeColumnView(entry: ColumnEntry): void {
@@ -574,6 +607,7 @@ export class Deck {
             handle: this.handleFor(entry.column),
             x: layout.slots[index]?.x ?? 0,
             width: layout.slots[index]?.width ?? 0,
+            canGoBack: entry.view?.webContents.navigationHistory.canGoBack() ?? false,
           })),
           dialog: this.columnsDialogState(),
           notice: this.downloadNotice(),
@@ -650,6 +684,9 @@ export class Deck {
       case 'fit-window':
         this.fitWindowToContent();
         break;
+      case 'column-back':
+        this.goBack(action.id);
+        break;
       case 'column-menu':
         this.showColumnMenu(action.id);
         break;
@@ -711,7 +748,23 @@ export class Deck {
   private showColumnMenu(id: number): void {
     const index = this.entries.findIndex((entry) => entry.id === id);
     if (index === -1 || this.mode !== 'deck') return;
+    const entry = this.entries[index];
     Menu.buildFromTemplate([
+      {
+        label: 'Back',
+        enabled: entry?.view?.webContents.navigationHistory.canGoBack() ?? false,
+        click: () => {
+          this.goBack(id);
+        },
+      },
+      {
+        label: `Back to ${entry === undefined ? 'Start' : columnTitle(entry.column)}`,
+        enabled: entry?.view != null,
+        click: () => {
+          if (entry !== undefined) this.loadColumnStart(entry);
+        },
+      },
+      { type: 'separator' },
       {
         label: 'Move Left',
         enabled: index > 0,
@@ -1132,11 +1185,7 @@ export class Deck {
       this.loginView?.webContents.reload();
       return;
     }
-    for (const entry of this.entries) {
-      if (entry.view !== null && entry.url !== null) {
-        void entry.view.webContents.loadURL(entry.url).catch(() => undefined);
-      }
-    }
+    for (const entry of this.entries) this.loadColumnStart(entry);
   }
 
   /** Resizes the window to the columns' width (only with a fixed columnWidth, like on macOS). */

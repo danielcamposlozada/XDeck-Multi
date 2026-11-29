@@ -27,6 +27,7 @@
 - Search columns: type a query like `from:NASA` when adding a column and it shows the latest posts.
 - **Columns** button: add, remove and reorder columns. Changes show up right away.
 - Drag a column by its title bar to move it right in the window: the whole column follows the cursor and the others slide out of its way. Right-click a title bar to move it one place over. No page reloads while you rearrange.
+- When a column moves on from its own page (a search, a post, a profile), a ‹ button on its title bar takes it back a page. Right-click the title bar to go back to the column's own page.
 - A title bar on each column with its type and account.
 - Opening a photo or video expands that column to the full window.
 

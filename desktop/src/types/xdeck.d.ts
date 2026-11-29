@@ -70,6 +70,8 @@ declare namespace XDeckIpc {
     /** Position and width in the scrollable row of columns; width 0 when hidden. */
     x: number;
     width: number;
+    /** The column moved on from the page it opened with (a search, a post, a profile…). */
+    canGoBack: boolean;
   }
 
   interface ColumnsDialogRow {
@@ -108,6 +110,7 @@ declare namespace XDeckIpc {
     | { type: 'refresh' }
     | { type: 'fit-window' }
     | { type: 'column-menu'; id: number }
+    | { type: 'column-back'; id: number }
     | { type: 'move-column'; id: number; delta: -1 | 1 }
     | { type: 'reorder-columns'; order: number[] }
     | { type: 'columns-open' }

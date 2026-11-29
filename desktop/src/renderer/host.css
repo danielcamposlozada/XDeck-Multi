@@ -212,6 +212,36 @@ button:disabled {
   touch-action: none;
 }
 
+.title-bar .title-back {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  margin-left: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  color: var(--accent);
+  background: transparent;
+  cursor: pointer;
+}
+
+.title-bar .title-back:hover {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.title-bar .title-back:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.title-bar .title-back .back-icon {
+  width: 15px;
+  height: 15px;
+}
+
 .title-bar .grip {
   width: 11px;
   height: 11px;
