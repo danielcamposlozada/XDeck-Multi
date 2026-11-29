@@ -34,6 +34,8 @@ declare namespace XDeckIpc {
         background: string;
         isDarkMode: boolean;
         isDarkModeUpdating: boolean;
+        /** Light, Dark or Match System (the switch's right-click menu). */
+        appearance: 'light' | 'dark' | 'system';
         hideAds: boolean;
         /** Total width of the columns, in CSS pixels of the host page. */
         contentWidth: number;
@@ -60,6 +62,8 @@ declare namespace XDeckIpc {
         isShortcutsOpen: boolean;
         /** The last video download. */
         notice: Notice | null;
+        /** The unread counts' sum on the taskbar ("23", "23+"); "" for none. Windows shows it as an overlay icon the host page draws. */
+        badge: string;
         version: VersionInfo;
       }
     | { mode: 'error'; background: string; message: string; settingsPath: string };
@@ -111,6 +115,13 @@ declare namespace XDeckIpc {
     isSignedOut: boolean;
     /** The account's dot color, when the deck uses two or more accounts. */
     accountColor: string | null;
+    /** "Refreshes every 5 minutes." while Auto Refresh is on, for the title bar's tooltip; else null. */
+    autoRefresh: string | null;
+    /**
+     * The account's unread count on its pill ("3", "20+"), on one column per account (its
+     * Notifications column, else its first); null for no pill (0, another column, or turned off).
+     */
+    unread: string | null;
   }
 
   /** What a column's error card says, and its button. */
@@ -167,6 +178,8 @@ declare namespace XDeckIpc {
   type HostAction =
     | { type: 'skip-login' }
     | { type: 'toggle-dark-mode' }
+    /** Right-click on the dark-mode switch: Light, Dark, Match System. */
+    | { type: 'appearance-menu' }
     | { type: 'toggle-hide-ads' }
     | { type: 'open-settings-folder' }
     | { type: 'zoom'; direction: 'in' | 'out' | 'reset' }
@@ -219,6 +232,8 @@ declare namespace XDeckIpc {
     | { type: 'columns-move'; index: number; delta: -1 | 1 }
     | { type: 'show-downloaded-file' }
     | { type: 'dismiss-notice' }
+    /** The overlay icon for the taskbar badge `text`, as a PNG data URL (Windows). */
+    | { type: 'badge-image'; text: string; dataUrl: string }
     /** `update` is the release page of the newer version the update check found. */
     | { type: 'open-link'; link: 'github' | 'release' | 'update' };
 

@@ -33,6 +33,9 @@
 - ⌘K: type part of a column's name to jump to it, or a query to add a search column next to the one you're using.
 - XDeck Multi reopens where you left it: same window size, position and screen, and the same active column.
 - If a column's page closes (often to free memory), it reloads on its own.
+- Unread counts: a blue pill on each account's Notifications column (or its first column) and the total on the Dock or taskbar icon. Turn it off with **Show Unread Counts**.
+- **Auto Refresh** per column (right-click its title bar): every 1, 5 or 15 minutes, only while you're not reading or writing in it.
+- Light, Dark or **Match System**: right-click the dark mode switch.
 - Removed a column by mistake? Click **Undo** in the notice that shows for a few seconds.
 - Opening a photo or video expands that column to the full window.
 
@@ -128,6 +131,7 @@ The **Columns** button covers adding, removing and reordering columns. Everythin
 | `account` | Optional name of the 𝕏 account for that column. Columns with the same name share one login; columns without it use the default login. Not case-sensitive. |
 | `title` | Optional name for the column's title bar. Set it with **Rename…** in the title bar's menu. |
 | `width` | Optional width in points at 100% zoom (240–900), set by dragging the edge between columns. Older `narrow` / `wide` values still work. |
+| `refresh` | Optional: reload the column every `1`, `5` or `15` minutes while you're not using it. Set it with **Auto Refresh** in the title bar's menu. |
 
 Where `settings.json` lives:
 

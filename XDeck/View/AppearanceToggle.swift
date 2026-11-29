@@ -1,5 +1,39 @@
 import SwiftUI
 
+/// How the deck picks light or dark: always one of them, or whatever macOS uses (Match System).
+enum AppearanceMode: String, CaseIterable {
+    case light, dark, system
+
+    static let storageKey = "appearanceMode"
+
+    /// The menu item.
+    var title: String {
+        switch self {
+        case .light: return "Light"
+        case .dark: return "Dark"
+        case .system: return "Match System"
+        }
+    }
+
+    /// The saved mode. The first time, it's saved too: users from before Match System keep the light
+    /// or dark they had, and new installs follow the system.
+    static func saved(in defaults: UserDefaults = .standard) -> AppearanceMode {
+        if let mode = defaults.string(forKey: storageKey).flatMap(AppearanceMode.init(rawValue:)) {
+            return mode
+        }
+        let isExistingUser = defaults.object(forKey: "isDarkMode") != nil
+            || defaults.object(forKey: "activeColumnIndex") != nil
+        let mode: AppearanceMode = isExistingUser ? (defaults.bool(forKey: "isDarkMode") ? .dark : .light) : .system
+        defaults.set(mode.rawValue, forKey: storageKey)
+        return mode
+    }
+
+    /// Whether macOS is in dark mode right now.
+    static var systemIsDark: Bool {
+        NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    }
+}
+
 /// The light/dark switch, drawn by hand but a real button underneath: it takes keyboard focus and
 /// Space toggles it.
 struct AppearanceToggle<Content: View>: View {

@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import Combine
 
 private struct ContentWidthPreferenceKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
@@ -172,6 +173,10 @@ struct ContentView: View {
     @AppStorage("pageZoom") var pageZoom: Double = 1
     @AppStorage("isDarkMode") var isDarkMode: Bool = false
     @AppStorage("hideAds") var hideAds: Bool = false
+    /// Light, Dark or Match System; set in `init` (see `AppearanceMode.saved`).
+    @AppStorage(AppearanceMode.storageKey) var appearanceMode: AppearanceMode = .system
+    /// Whether the title bars show each account's unread count, and the Dock their sum.
+    @AppStorage("showUnreadCounts") var showUnreadCounts: Bool = true
 
     @State var isShowingAlert: Bool = false
     @State var alertMessage: String? = nil
@@ -203,6 +208,20 @@ struct ContentView: View {
     @State var scriptExecutionRequest: String? = nil
     @State var scriptExecutionToken: Int = 0
     @State var isDarkModeUpdating: Bool = false
+    /// Bumped to restart the 2-second wait before following a change of the system's appearance.
+    @State private var appearanceCheckToken = 0
+    /// Whether the pending wait was started only by pages reporting their theme (nil: none pending).
+    @State private var pendingAppearanceCheckIsFromPage: Bool? = nil
+    /// When a page's theme last made Match System switch the pages back, so a page that won't
+    /// switch can't make them reload over and over.
+    @State private var lastPageAppearanceCorrection: Date? = nil
+    /// The latest title of each column's page.
+    @State private var pageTitles: [UUID: String] = [:]
+    /// Each account's unread count (by account key), from the latest title of any of its columns.
+    @State private var unreadCounts: [String: UnreadCount] = [:]
+    /// The pending timer of each column that refreshes on its own.
+    @State private var refreshTimers: [UUID: AutoRefreshTimer] = [:]
+    @State private var refreshTimerToken = 0
 
     @State var webViewMessage: String? = nil
     @State var loginViewMessage: String? = nil
@@ -307,6 +326,7 @@ struct ContentView: View {
         _appConfig = State(initialValue: appConfig)
         _hasFitWindowToContent = State(initialValue: Self.launchWindowFrame != nil)
         _activeColumnID = State(initialValue: Self.savedActiveColumnID(in: appConfig.columns))
+        _appearanceMode = AppStorage(wrappedValue: AppearanceMode.saved(), AppearanceMode.storageKey)
     }
 
     /// The column at the saved active index, kept within the columns there are now.
@@ -758,14 +778,18 @@ struct ContentView: View {
             hasDeck: true,
             isDeckShown: pendingLoginAccountKey == nil && !isShowingColumnsSheet && renamingColumn == nil
                 && !isShowingQuickSearch,
-            columnTitles: appConfig.columns.map(\.displayTitle),
+            columnTitles: menuColumnTitles,
             activeIndex: active.flatMap { active in appConfig.columns.firstIndex { $0.id == active.id } },
             canGoBack: active.map { columnsThatCanGoBack.contains($0.id) } ?? false,
             hasPage: active.map(columnHasPage) ?? false,
             activeHasWidth: active.map { $0.width != .normal } ?? false,
             hasFixedColumnWidth: isWindowFittingEnabled,
             canZoomIn: pageZoom < Self.zoomRange.upperBound,
-            canZoomOut: pageZoom > Self.zoomRange.lowerBound)
+            canZoomOut: pageZoom > Self.zoomRange.lowerBound,
+            activeRefresh: active?.refresh,
+            showsUnreadCounts: showUnreadCounts,
+            appearanceMode: appearanceMode,
+            isAppearanceUpdating: isDarkModeUpdating)
     }
 
     /// Carries out a menu bar command. The menus already disable what can't apply right now.
@@ -811,6 +835,10 @@ struct ContentView: View {
             default:
                 removeColumn(column)
             }
+        case .setAutoRefresh(let refresh):
+            if pendingLoginAccountKey == nil, let column = activeColumn { setColumnRefresh(column.id, to: refresh) }
+        case .setShowUnreadCounts(let shows): showUnreadCounts = shows
+        case .setAppearance(let mode): setAppearance(mode)
         }
     }
 
@@ -1045,22 +1073,23 @@ struct ContentView: View {
         let hasPage = columnHasPage(column)
         let needsSignIn = columnNeedsSignIn(column)
         let accountColor = accountColors[column.accountKey].map { Color(hex: $0) }
+        let unread = unreadPillCounts[column.id]
         // Built in steps: as one long expression it takes the compiler too long to type-check.
         let content = titleBarContent(
             column, title: title, handle: handle, canGoBack: canGoBack, isDragging: isDragging,
-            isActive: isActive, needsSignIn: needsSignIn, accountColor: accountColor)
+            isActive: isActive, needsSignIn: needsSignIn, accountColor: accountColor, unread: unread)
         let decorated = decorateTitleBar(
             content, isLoading: isLoading, isActive: isActive, isDragging: isDragging, isFlashing: isFlashing)
         let interactive = titleBarInteractions(decorated, column: column, columnWidths: columnWidths)
         return titleBarMenuAndAccessibility(
             interactive, column: column, title: title, needsSignIn: needsSignIn, canGoBack: canGoBack,
             hasPage: hasPage, canMoveLeft: canMoveLeft, canMoveRight: canMoveRight, isActive: isActive,
-            isLoading: isLoading)
+            isLoading: isLoading, unread: unread)
     }
 
     private func titleBarContent(
         _ column: AppConfig.Column, title: String, handle: String?, canGoBack: Bool, isDragging: Bool,
-        isActive: Bool, needsSignIn: Bool, accountColor: Color?
+        isActive: Bool, needsSignIn: Bool, accountColor: Color?, unread: UnreadCount?
     ) -> some View {
         HStack(spacing: 6) {
             if canGoBack {
@@ -1088,6 +1117,9 @@ struct ContentView: View {
                 .fontWeight(.semibold)
                 .lineLimit(1)
                 .truncationMode(.middle)
+            if let unread {
+                UnreadPill(count: unread)
+            }
             Spacer(minLength: 4)
             if needsSignIn {
                 ColumnSignInChip(accountName: accountName(column.accountKey)) {
@@ -1176,7 +1208,8 @@ struct ContentView: View {
 
     private func titleBarMenuAndAccessibility<V: View>(
         _ bar: V, column: AppConfig.Column, title: String, needsSignIn: Bool, canGoBack: Bool,
-        hasPage: Bool, canMoveLeft: Bool, canMoveRight: Bool, isActive: Bool, isLoading: Bool
+        hasPage: Bool, canMoveLeft: Bool, canMoveRight: Bool, isActive: Bool, isLoading: Bool,
+        unread: UnreadCount?
     ) -> some View {
         bar
         .contextMenu {
@@ -1184,10 +1217,9 @@ struct ContentView: View {
                 column, title: title, needsSignIn: needsSignIn, canGoBack: canGoBack, hasPage: hasPage,
                 canMoveLeft: canMoveLeft, canMoveRight: canMoveRight)
         }
-        .help("Click to scroll to top. Drag to move. Right-click for more.")
+        .help(titleBarHelp(column))
         .accessibilityElement(children: .combine)
-        .accessibilityValue([isActive ? "Active" : nil, isLoading ? "Loading" : nil]
-            .compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue(titleBarAccessibilityValue(isActive: isActive, isLoading: isLoading, unread: unread))
         .accessibilityHint("Click to scroll to top. Drag to move this column.")
         .accessibilityAction(named: "Scroll to Top") { scrollToTop(column) }
         .accessibilityAction(named: "Back") { navigate(column, .back) }
@@ -1227,6 +1259,7 @@ struct ContentView: View {
             .disabled(!hasPage)
         Button("Rename…") { renamingColumn = column }
         widthMenu(for: column)
+        autoRefreshMenu(for: column)
         Divider()
         Button("Move Left") { moveColumn(column, by: -1) }
             .disabled(!canMoveLeft)
@@ -1420,6 +1453,8 @@ struct ContentView: View {
                         loadingColumnIDs.insert(columnID)
                     } else {
                         loadingColumnIDs.remove(columnID)
+                        // A title that came while loading may now count as nothing unread.
+                        updateUnreadCount(from: columnID)
                     }
                 },
                 onLoadError: { [columnID = column.id] message in
@@ -1431,6 +1466,12 @@ struct ContentView: View {
                 navigationRequest: columnNavigation[column.id],
                 onFocus: { [columnID = column.id] in
                     activeColumnID = columnID
+                },
+                onTitleChange: { [columnID = column.id] title in
+                    columnTitleDidChange(columnID, title: title)
+                },
+                onIdleCheck: { [columnID = column.id] isIdle in
+                    idleCheckDidFinish(columnID, isIdle: isIdle)
                 }
             )
             // An overlay, not a replacement, so the web view (and its page) stays in place.
@@ -1451,6 +1492,19 @@ struct ContentView: View {
 
 
     var body: some View {
+        deck
+            .onChange(of: dockBadge) { NSApp.dockTile.badgeLabel = $0 }
+            .onChange(of: refreshPlan) { _ in updateRefreshTimers() }
+            .onReceive(Self.systemAppearanceChanges) { _ in scheduleSystemAppearanceCheck() }
+            .onAppear {
+                NSApp.dockTile.badgeLabel = dockBadge
+                updateRefreshTimers()
+                // Match System: macOS may have changed while the app was closed.
+                scheduleSystemAppearanceCheck()
+            }
+    }
+
+    private var deck: some View {
         GeometryReader { geometry in
                     // Each account's first 𝕏 column keeps the side header, so there can be several.
                     let sideHeaderColumnIDs = self.sideHeaderColumnIDs
@@ -1610,21 +1664,13 @@ struct ContentView: View {
                                                     : WebViewConfigurations.showAds
                                                 scriptExecutionToken += 1
                                             }
-                                        AppearanceToggle(isOn: $isDarkMode) { }
+                                        AppearanceToggle(isOn: appearanceSwitchBinding) { }
                                             .accessibilityLabel("Dark Mode")
-                                            .help(isDarkMode ? "Switch to light mode" : "Switch to dark mode")
+                                            .help(appearanceSwitchHelp)
+                                            .contextMenu { appearanceMenuItems() }
                                             .disabled(isDarkModeUpdating)
                                             .onChange(of: isDarkMode) { newValue in
-                                                scriptExecutionRequest = Self.setNightModeCookieScript(isDarkMode: isDarkMode)
-                                                scriptExecutionToken += 1
-                                                backgroundColor = Self.defaultBackgroundColor(isDarkMode: isDarkMode)
-                                                isDarkModeUpdating = true
-                                                let requestToken = scriptExecutionToken
-                                                DispatchQueue.main.asyncAfter(deadline: .now() + Self.darkModeUpdateTimeout) {
-                                                    if scriptExecutionToken == requestToken {
-                                                        isDarkModeUpdating = false
-                                                    }
-                                                }
+                                                applyDarkMode(newValue)
                                             }
 
                                         toolbarDivider
@@ -1819,7 +1865,7 @@ struct ContentView: View {
                             case .themeColor:
                                 let color = Color(hex: message.body)
                                 backgroundColor = color
-                                isDarkMode = color != Color.white
+                                pageThemeDidChange(isDark: color != Color.white)
                             case .mediaOverlay, .downloadVideo:
                                 break
                             }
@@ -1838,7 +1884,7 @@ struct ContentView: View {
                             case .themeColor:
                                 let color = Color(hex: message.body)
                                 backgroundColor = color
-                                isDarkMode = color != Color.white
+                                pageThemeDidChange(isDark: color != Color.white)
                                 isDarkModeUpdating = false
                             case .mediaOverlay:
                                 if message.body == "close" {
@@ -1881,6 +1927,307 @@ struct ContentView: View {
                         deckCommands.state = DeckCommands.State()
                     }
                 } // End of GeometryReader
+    }
+}
+
+// MARK: - Unread counts
+extension ContentView {
+    fileprivate func columnTitleDidChange(_ id: UUID, title: String?) {
+        if pageTitles[id] != title { pageTitles[id] = title }
+        updateUnreadCount(from: id)
+    }
+
+    /// Gives the column's account the count at the start of its page's title. A title without one
+    /// means nothing unread, but only once the page has loaded (its title may not be 𝕏's yet).
+    fileprivate func updateUnreadCount(from id: UUID) {
+        guard let column = appConfig.columns.first(where: { $0.id == id }), column.isXColumn else { return }
+        let title = pageTitles[id]
+        let count = UnreadCount.parse(title)
+        if count == nil {
+            guard !loadingColumnIDs.contains(id), columnLoadErrors[id] == nil, !(title ?? "").isEmpty
+            else { return }
+        }
+        if unreadCounts[column.accountKey] != count { unreadCounts[column.accountKey] = count }
+    }
+
+    /// The column that shows each account's count, and the count: the account's Notifications
+    /// column, else its first one. Empty with Show Unread Counts off; nothing for a count of 0.
+    fileprivate var unreadPillCounts: [UUID: UnreadCount] {
+        guard showUnreadCounts else { return [:] }
+        let xColumns = appConfig.columns.filter { $0.isXColumn }
+        var pills: [UUID: UnreadCount] = [:]
+        for (accountKey, count) in unreadCounts where count.count > 0 {
+            let columns = xColumns.filter { $0.accountKey == accountKey }
+            if let column = columns.first(where: { $0.type == .notifications }) ?? columns.first {
+                pills[column.id] = count
+            }
+        }
+        return pills
+    }
+
+    /// The Dock's badge: what every account has unread, together.
+    fileprivate var dockBadge: String? {
+        UnreadCount.badge(for: Array(unreadPillCounts.values))
+    }
+
+    /// The Columns menu's items: a column with the pill ends in its count, "Notifications (3)".
+    fileprivate var menuColumnTitles: [String] {
+        let pills = unreadPillCounts
+        return appConfig.columns.map { column in
+            guard let count = pills[column.id] else { return column.displayTitle }
+            return "\(column.displayTitle) (\(count.label))"
+        }
+    }
+
+    fileprivate func titleBarAccessibilityValue(isActive: Bool, isLoading: Bool, unread: UnreadCount?) -> String {
+        let parts: [String?] = [isActive ? "Active" : nil, isLoading ? "Loading" : nil, unread.map { "\($0.label) unread" }]
+        return parts.compactMap { $0 }.joined(separator: ", ")
+    }
+
+    fileprivate func titleBarHelp(_ column: AppConfig.Column) -> String {
+        let help = "Click to scroll to top. Drag to move. Right-click for more."
+        guard let refresh = column.refresh else { return help }
+        return "\(help) \(refresh.tooltip)"
+    }
+}
+
+// MARK: - Auto refresh
+extension ContentView {
+    /// How long a due refresh waits before trying again when the column is in use.
+    private static let refreshRetryDelay: TimeInterval = 30
+
+    /// Auto Refresh: saves how often the column reloads on its own (nil: never). Nothing reloads now.
+    fileprivate func setColumnRefresh(_ id: UUID, to refresh: AppConfig.Column.Refresh?) {
+        guard let index = appConfig.columns.firstIndex(where: { $0.id == id }),
+              appConfig.columns[index].refresh != refresh else { return }
+        appConfig.columns[index].refresh = refresh
+        do {
+            try AppConfig.saveColumns(appConfig.columns)
+        } catch {
+            alertMessage = "Couldn't save settings.json. The new Auto Refresh setting will be lost when the app quits."
+        }
+    }
+
+    fileprivate func autoRefreshMenu(for column: AppConfig.Column) -> some View {
+        Menu("Auto Refresh") {
+            autoRefreshItem("Off", refresh: nil, column: column)
+            ForEach(AppConfig.Column.Refresh.allCases, id: \.self) { refresh in
+                autoRefreshItem(refresh.title, refresh: refresh, column: column)
+            }
+        }
+    }
+
+    private func autoRefreshItem(
+        _ title: String, refresh: AppConfig.Column.Refresh?, column: AppConfig.Column
+    ) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { column.refresh == refresh },
+            set: { _ in setColumnRefresh(column.id, to: refresh) }
+        ))
+    }
+
+    /// Each auto-refreshing column's interval, so the timers restart when one changes.
+    fileprivate var refreshPlan: [UUID: AppConfig.Column.Refresh] {
+        var plan: [UUID: AppConfig.Column.Refresh] = [:]
+        for column in appConfig.columns {
+            if let refresh = column.refresh { plan[column.id] = refresh }
+        }
+        return plan
+    }
+
+    /// Starts a timer for each column that refreshes on its own and has none for its interval yet,
+    /// and drops the timers of columns that no longer do (or are gone).
+    fileprivate func updateRefreshTimers() {
+        let plan = refreshPlan
+        for id in Array(refreshTimers.keys) where plan[id] == nil {
+            refreshTimers[id] = nil
+        }
+        for (id, refresh) in plan where refreshTimers[id]?.refresh != refresh {
+            scheduleRefresh(id, refresh: refresh, after: refresh.interval)
+        }
+    }
+
+    /// Replaces the column's timer; the one it replaces does nothing when it goes off.
+    private func scheduleRefresh(_ id: UUID, refresh: AppConfig.Column.Refresh, after delay: TimeInterval) {
+        refreshTimerToken += 1
+        let timer = AutoRefreshTimer(refresh: refresh, token: refreshTimerToken)
+        refreshTimers[id] = timer
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            guard refreshTimers[id] == timer else { return }
+            autoRefreshIsDue(id)
+        }
+    }
+
+    /// The column's timer went off. When nothing around it is in use, asks its page whether it's
+    /// at the top with nothing being typed (`idleCheckDidFinish`); until a refresh happens, it
+    /// tries again every 30 seconds.
+    private func autoRefreshIsDue(_ id: UUID) {
+        guard let column = appConfig.columns.first(where: { $0.id == id }), let refresh = column.refresh
+        else { return }
+        scheduleRefresh(id, refresh: refresh, after: Self.refreshRetryDelay)
+        if canAutoRefresh(column) {
+            navigate(column, .checkIdle)
+        }
+    }
+
+    /// The page answered: it reloads (as Reload Column does) if it's idle and still nothing around
+    /// it is in use, and its next refresh is a whole interval away.
+    fileprivate func idleCheckDidFinish(_ id: UUID, isIdle: Bool) {
+        guard isIdle, let column = appConfig.columns.first(where: { $0.id == id }),
+              let refresh = column.refresh, canAutoRefresh(column) else { return }
+        navigate(column, .start)
+        scheduleRefresh(id, refresh: refresh, after: refresh.interval)
+    }
+
+    /// Whether the window is on screen and the column isn't in use: not the active column, not
+    /// loading, no error card, at its own page, and no photo or video fills the window.
+    private func canAutoRefresh(_ column: AppConfig.Column) -> Bool {
+        let id = column.id
+        let isDeckIdle = Self.isDeckWindowVisible && pendingLoginAccountKey == nil
+            && expandedColumnID == nil && draggingColumnID == nil
+        let isColumnIdle = activeColumn?.id != id && !loadingColumnIDs.contains(id)
+            && !columnsThatCanGoBack.contains(id)
+        let hasNoProblem = columnLoadErrors[id] == nil && !stoppedColumnIDs.contains(id)
+        return isDeckIdle && isColumnIdle && hasNoProblem && columnHasPage(column)
+    }
+
+    /// Not minimized, and the app isn't hidden.
+    private static var isDeckWindowVisible: Bool {
+        guard !NSApp.isHidden else { return false }
+        return NSApp.windows.contains { $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized }
+    }
+}
+
+// MARK: - Appearance
+extension ContentView {
+    /// How long macOS's appearance has to stay changed before Match System follows it.
+    private static let systemAppearanceDebounce: TimeInterval = 2
+    /// How soon after switching the pages back a page's theme can make Match System do it again.
+    private static let pageAppearanceCorrectionInterval: TimeInterval = 60
+
+    /// macOS switched between light and dark (or Auto did).
+    fileprivate static let systemAppearanceChanges: AnyPublisher<Void, Never> = Publishers.Merge(
+        DistributedNotificationCenter.default()
+            .publisher(for: Notification.Name("AppleInterfaceThemeChangedNotification"))
+            .map { _ in () },
+        NSApplication.shared.publisher(for: \.effectiveAppearance, options: [.new])
+            .map { _ in () }
+    )
+    .receive(on: DispatchQueue.main)
+    .eraseToAnyPublisher()
+
+    /// The toolbar's switch: choosing light or dark there leaves Match System.
+    fileprivate var appearanceSwitchBinding: Binding<Bool> {
+        Binding(get: { isDarkMode }, set: { setAppearance($0 ? .dark : .light) })
+    }
+
+    fileprivate var appearanceSwitchHelp: String {
+        if appearanceMode == .system { return "Matching the system (right-click for options)" }
+        return isDarkMode ? "Switch to light mode" : "Switch to dark mode"
+    }
+
+    /// Light, Dark and Match System, for the switch's right-click menu.
+    fileprivate func appearanceMenuItems() -> some View {
+        ForEach(AppearanceMode.allCases, id: \.self) { mode in
+            Toggle(mode.title, isOn: Binding(
+                get: { appearanceMode == mode },
+                set: { _ in setAppearance(mode) }
+            ))
+        }
+    }
+
+    fileprivate func setAppearance(_ mode: AppearanceMode) {
+        appearanceMode = mode
+        switch mode {
+        case .light: isDarkMode = false
+        case .dark: isDarkMode = true
+        case .system: isDarkMode = AppearanceMode.systemIsDark
+        }
+    }
+
+    /// Sets 𝕏's night_mode cookie in every column and reloads them (the toolbar's switch, Match
+    /// System, or a page's own theme).
+    fileprivate func applyDarkMode(_ isDark: Bool) {
+        // Light or Dark follows what the pages report, as the switch always has.
+        if appearanceMode != .system {
+            let mode: AppearanceMode = isDark ? .dark : .light
+            if appearanceMode != mode { appearanceMode = mode }
+        }
+        scriptExecutionRequest = Self.setNightModeCookieScript(isDarkMode: isDark)
+        scriptExecutionToken += 1
+        backgroundColor = Self.defaultBackgroundColor(isDarkMode: isDark)
+        isDarkModeUpdating = true
+        let requestToken = scriptExecutionToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.darkModeUpdateTimeout) {
+            if scriptExecutionToken == requestToken {
+                isDarkModeUpdating = false
+            }
+        }
+    }
+
+    /// A page reported 𝕏's theme. With Match System, one that differs from macOS's is switched
+    /// back after the usual wait.
+    fileprivate func pageThemeDidChange(isDark: Bool) {
+        isDarkMode = isDark
+        scheduleSystemAppearanceCheck(fromPage: true)
+    }
+
+    /// Match System: once macOS's appearance has stayed the same for 2 seconds, switches to it.
+    fileprivate func scheduleSystemAppearanceCheck(fromPage: Bool = false) {
+        guard appearanceMode == .system else { return }
+        // A change of macOS's appearance stays one even if pages report their theme meanwhile.
+        let isFromPage = fromPage && (pendingAppearanceCheckIsFromPage ?? true)
+        pendingAppearanceCheckIsFromPage = isFromPage
+        appearanceCheckToken += 1
+        let token = appearanceCheckToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.systemAppearanceDebounce) {
+            guard appearanceCheckToken == token else { return }
+            pendingAppearanceCheckIsFromPage = nil
+            followSystemAppearance(fromPage: isFromPage)
+        }
+    }
+
+    /// Only when it actually changes the deck; while the pages are still switching, waits again.
+    private func followSystemAppearance(fromPage: Bool) {
+        let isDark = AppearanceMode.systemIsDark
+        guard appearanceMode == .system, isDark != isDarkMode else { return }
+        if isDarkModeUpdating {
+            scheduleSystemAppearanceCheck(fromPage: fromPage)
+            return
+        }
+        if fromPage {
+            if let last = lastPageAppearanceCorrection,
+               Date().timeIntervalSince(last) < Self.pageAppearanceCorrectionInterval { return }
+            lastPageAppearanceCorrection = Date()
+        }
+        isDarkMode = isDark
+    }
+}
+
+/// A column's pending auto refresh: the interval it was started for, and a token that a newer timer
+/// (or none at all) makes stale.
+private struct AutoRefreshTimer: Equatable {
+    let refresh: AppConfig.Column.Refresh
+    let token: Int
+}
+
+/// An account's unread count on its column's title bar, right after the title.
+private struct UnreadPill: View {
+    let count: UnreadCount
+
+    var body: some View {
+        Text(count.label)
+            .font(.system(size: 11, weight: .semibold))
+            .monospacedDigit()
+            .foregroundColor(.white)
+            .lineLimit(1)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 16)
+            .frame(height: 16)
+            .background(Capsule().fill(Color(hex: "#1D9BF0")))
+            .fixedSize()
+            // The title bar says it in its accessibility value instead.
+            .accessibilityHidden(true)
     }
 }
 

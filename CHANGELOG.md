@@ -2,6 +2,13 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.11.0
+
+### Added
+- **Unread counts.** 𝕏 puts each account's unread notifications and messages in its page title; XDeck Multi shows that number as a blue pill on the account's Notifications column (or its first column), lists it in the Columns menu on macOS, and puts the total on the Dock icon (macOS), the launcher (Linux) or the taskbar icon (Windows). **Show Unread Counts** turns it off (View menu on macOS, the title bar's menu on Windows and Linux).
+- **Auto Refresh per column.** Right-click a title bar → **Auto Refresh** → every minute, 5 or 15 minutes. It only reloads a column when it's at the top, at its own page, not the active column, and you're not typing in it; otherwise it waits. Saved as `refresh` in `settings.json`.
+- **Match System appearance.** Right-click the dark mode switch (or View → Appearance on macOS) for Light, Dark or **Match System**, which follows your computer's light and dark mode. New installs start in Match System; the switch still picks Light or Dark.
+
 ## 1.10.0
 
 ### Added

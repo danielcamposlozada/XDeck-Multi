@@ -3,6 +3,7 @@ import {
   ACCOUNT_COLORS,
   COLUMN_WIDTH_WEIGHTS,
   ConfigError,
+  REFRESH_INTERVALS,
   accountColors,
   accountKey,
   accountKeys,
@@ -20,10 +21,12 @@ import {
   parseConfig,
   partitionFor,
   profileUrlFor,
+  refreshDescription,
   sanitizeColumns,
   searchColumn,
   searchQuery,
   sideHeaderColumnIndices,
+  withColumnRefresh,
   withColumnWidth,
   withColumns,
   type AppConfig,
@@ -267,5 +270,40 @@ describe('saving columns', () => {
     ]);
     expect(sanitizeColumns([{ type: 'bogus' }])).toBeNull();
     expect(sanitizeColumns('nope')).toBeNull();
+  });
+});
+
+describe('auto refresh', () => {
+  it('reads 1, 5 or 15 minutes and ignores anything else', () => {
+    expect(REFRESH_INTERVALS).toEqual([1, 5, 15]);
+    const config = parseConfig(
+      '{"columns": [{"type": "following", "refresh": 5}, {"type": "forYou", "refresh": 1}, {"type": "notifications", "refresh": 15}, {"type": "profile", "refresh": 10}, {"type": "search", "refresh": "5"}, {"type": "forYou", "refresh": null}]}',
+    );
+    expect(config.columns.map((column) => column.refresh)).toEqual([5, 1, 15, undefined, undefined, undefined]);
+  });
+
+  it('saves the interval, and drops it when off', () => {
+    expect(withColumnRefresh({ type: 'forYou', title: 'Mine' }, 5)).toEqual({ type: 'forYou', title: 'Mine', refresh: 5 });
+    expect(withColumnRefresh({ type: 'forYou', refresh: 5 }, null)).toEqual({ type: 'forYou' });
+    expect(withColumnRefresh({ type: 'forYou', refresh: 5 }, 7)).toEqual({ type: 'forYou' });
+    const text = withColumns('{"$schema":"./schema.json","columns":[]}', [
+      withColumnRefresh({ type: 'following', width: 420 }, 15),
+      withColumnRefresh({ type: 'forYou', refresh: 1 }, null),
+    ]);
+    expect(JSON.parse(text)).toEqual({
+      $schema: './schema.json',
+      columns: [{ type: 'following', width: 420, refresh: 15 }, { type: 'forYou' }],
+    });
+    expect(parseConfig(text).columns.map((column) => column.refresh)).toEqual([15, undefined]);
+    expect(sanitizeColumns([{ type: 'following', refresh: 1 }, { type: 'forYou', refresh: 2 }])).toEqual([
+      { type: 'following', refresh: 1 },
+      { type: 'forYou' },
+    ]);
+  });
+
+  it('describes the interval for the title bar', () => {
+    expect(refreshDescription(1)).toBe('Refreshes every minute.');
+    expect(refreshDescription(5)).toBe('Refreshes every 5 minutes.');
+    expect(refreshDescription(15)).toBe('Refreshes every 15 minutes.');
   });
 });

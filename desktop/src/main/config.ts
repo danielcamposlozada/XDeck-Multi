@@ -30,6 +30,31 @@ export interface Column {
    * the default width.
    */
   width?: ColumnWidthSetting;
+  /** Auto Refresh: reload the column every 1, 5 or 15 minutes while it isn't being used. Absent is off. */
+  refresh?: RefreshInterval;
+}
+
+/** The Auto Refresh intervals, in minutes. The macOS edition uses the same. */
+export const REFRESH_INTERVALS = [1, 5, 15] as const;
+export type RefreshInterval = (typeof REFRESH_INTERVALS)[number];
+
+/** 1, 5 or 15; anything else means off (no key), like an unknown key. */
+function parseRefresh(value: unknown): RefreshInterval | undefined {
+  return (REFRESH_INTERVALS as readonly unknown[]).includes(value) ? (value as RefreshInterval) : undefined;
+}
+
+/** The column with an Auto Refresh interval; null drops the key (off). */
+export function withColumnRefresh(column: Column, minutes: number | null): Column {
+  const next: Column = { ...column };
+  delete next.refresh;
+  const refresh = parseRefresh(minutes);
+  if (refresh !== undefined) next.refresh = refresh;
+  return next;
+}
+
+/** The title bar's tooltip adds this while Auto Refresh is on. */
+export function refreshDescription(minutes: RefreshInterval): string {
+  return minutes === 1 ? 'Refreshes every minute.' : `Refreshes every ${minutes} minutes.`;
 }
 
 /** The narrowest and widest a column can be dragged, in points at 100% zoom. The macOS edition uses the same. */
@@ -157,6 +182,8 @@ export function parseConfig(text: string): AppConfig {
     // An unknown width is ignored, like an unknown key, so a newer settings.json still opens.
     const width = parseColumnWidth(item.width);
     if (width !== undefined) column.width = width;
+    const refresh = parseRefresh(item.refresh);
+    if (refresh !== undefined) column.refresh = refresh;
     config.columns.push(column);
   });
   return config;
@@ -344,6 +371,8 @@ export function sanitizeColumns(value: unknown): Column[] | null {
     if (typeof item.title === 'string' && item.title.trim() !== '') column.title = item.title;
     const width = parseColumnWidth(item.width);
     if (width !== undefined) column.width = width;
+    const refresh = parseRefresh(item.refresh);
+    if (refresh !== undefined) column.refresh = refresh;
     columns.push(column);
   }
   return columns;
@@ -370,6 +399,8 @@ export function withColumns(settingsText: string | null, columns: readonly Colum
     if (column.title !== undefined && column.title.trim() !== '') item.title = column.title;
     const width = parseColumnWidth(column.width);
     if (width !== undefined) item.width = width;
+    const refresh = parseRefresh(column.refresh);
+    if (refresh !== undefined) item.refresh = refresh;
     return item;
   });
   return `${JSON.stringify(root, null, 2)}\n`;

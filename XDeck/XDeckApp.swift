@@ -59,6 +59,9 @@ final class DeckCommands: ObservableObject {
         case moveLeft, moveRight
         case removeColumn
         case goToColumnOrSearch, editColumns, showShortcuts
+        case setAutoRefresh(AppConfig.Column.Refresh?)
+        case setShowUnreadCounts(Bool)
+        case setAppearance(AppearanceMode)
     }
 
     struct State: Equatable {
@@ -77,6 +80,12 @@ final class DeckCommands: ObservableObject {
         var hasFixedColumnWidth = false
         var canZoomIn = true
         var canZoomOut = true
+        /// The active column's Auto Refresh (nil: Off).
+        var activeRefresh: AppConfig.Column.Refresh? = nil
+        var showsUnreadCounts = true
+        var appearanceMode: AppearanceMode = .system
+        /// Whether the pages are still switching to the last light or dark chosen.
+        var isAppearanceUpdating = false
     }
 
     @Published var state = State()
@@ -128,6 +137,9 @@ struct DeckMenuCommands: Commands {
                 .keyboardShortcut("f")
                 .disabled(!state.hasDeck || !state.hasFixedColumnWidth)
             Divider()
+            showUnreadCountsItem
+            appearanceMenu
+            Divider()
         }
 
         CommandMenu("Columns") {
@@ -159,6 +171,8 @@ struct DeckMenuCommands: Commands {
                     .disabled(!state.activeHasWidth)
             }
             .disabled(!hasActive)
+            autoRefreshMenu
+                .disabled(!hasActive)
             Button("Scroll to Top") { deck.send(.scrollToTop) }
                 .disabled(!hasActive || !state.hasPage)
             Button("Move Left") { deck.send(.moveLeft) }
@@ -190,6 +204,46 @@ struct DeckMenuCommands: Commands {
 }
 
 extension DeckMenuCommands {
+    private var showUnreadCountsItem: some View {
+        let state = deck.state
+        return Toggle("Show Unread Counts", isOn: Binding(
+            get: { state.showsUnreadCounts },
+            set: { deck.send(.setShowUnreadCounts($0)) }
+        ))
+        .disabled(!state.hasDeck)
+    }
+
+    private var appearanceMenu: some View {
+        let state = deck.state
+        return Menu("Appearance") {
+            ForEach(AppearanceMode.allCases, id: \.self) { mode in
+                Toggle(mode.title, isOn: Binding(
+                    get: { state.appearanceMode == mode },
+                    set: { _ in deck.send(.setAppearance(mode)) }
+                ))
+            }
+        }
+        .disabled(!state.hasDeck || state.isAppearanceUpdating)
+    }
+
+    /// Auto Refresh for the active column.
+    private var autoRefreshMenu: some View {
+        Menu("Auto Refresh") {
+            autoRefreshItem("Off", refresh: nil)
+            ForEach(AppConfig.Column.Refresh.allCases, id: \.self) { refresh in
+                autoRefreshItem(refresh.title, refresh: refresh)
+            }
+        }
+    }
+
+    private func autoRefreshItem(_ title: String, refresh: AppConfig.Column.Refresh?) -> some View {
+        let state = deck.state
+        return Toggle(title, isOn: Binding(
+            get: { state.activeRefresh == refresh },
+            set: { _ in deck.send(.setAutoRefresh(refresh)) }
+        ))
+    }
+
     private func columnItem(index: Int, title: String) -> some View {
         let state = deck.state
         return Toggle(isOn: Binding(
