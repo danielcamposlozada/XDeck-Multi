@@ -2,6 +2,25 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.5.0
+
+A pass over navigation, feedback and accessibility in both editions.
+
+### Added
+- **Go to a column with ⌘1…⌘9** (Ctrl on Windows and Linux): it scrolls into view, takes the keyboard focus and its title bar flashes.
+- **Click a title bar to scroll that column to the top.**
+- **Each column shows when it's loading**, with a thin bar under its title, and **when it fails**, with a card that says why and a **Try Again** button, instead of staying blank.
+- A fuller menu on each title bar: Back, Back to…, **Reload Column**, Move Left, Move Right, **Remove Column** and Edit Columns….
+- **Keyboard Shortcuts** button (?) and ⌘/ to see every shortcut. ⌘E opens Columns, ⌘0 resets the zoom.
+
+### Changed
+- The download notice sits at the end of the toolbar, so the buttons no longer shift when a download starts or ends.
+- ⌘, and the settings button both open the settings folder directly.
+- Taller title bars (30 px) and a bigger Back button.
+- The off state of the switches has enough contrast to see (3.5:1 on white).
+- macOS: the switches work from the keyboard, and the rows of the Columns sheet have Move Up / Move Down in their menu.
+- Windows and Linux: the keyboard focus no longer jumps away while the app updates; the Columns window keeps the focus on the row you moved, closes with Esc from anywhere and blocks the window behind it; an empty account name shows a message under the field.
+
 ## 1.4.2
 
 ### Added

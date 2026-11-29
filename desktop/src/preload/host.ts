@@ -12,6 +12,11 @@ const api: XDeckHostApi = {
       callback(deltaX);
     });
   },
+  onFocusColumn(callback) {
+    ipcRenderer.on('xdeck:host-focus-column', (_event, id: number) => {
+      callback(id);
+    });
+  },
   send(action) {
     ipcRenderer.send('xdeck:host-action', action);
   },

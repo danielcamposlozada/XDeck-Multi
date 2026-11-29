@@ -38,18 +38,6 @@
         </div>
       </div>
       <footer id="toolbar">
-        <div id="notice" class="notice" role="status" hidden>
-          <span id="notice-icon" class="notice-icon" aria-hidden="true"></span>
-          <span class="notice-body">
-            <span id="notice-text"></span>
-            <span id="notice-bar" class="progress" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100"><span id="notice-bar-fill"></span></span>
-          </span>
-          <span id="notice-detail" class="notice-detail"></span>
-          <button id="notice-show" type="button" class="link accent">Show in folder</button>
-          <button id="notice-dismiss" type="button" class="icon" title="Dismiss" aria-label="Dismiss">
-            <span data-icon="close" aria-hidden="true"></span>
-          </button>
-        </div>
         <button id="open-columns" type="button" class="pill" title="Add, remove or reorder columns">
           <span data-icon="columns" aria-hidden="true"></span>Columns
         </button>
@@ -72,7 +60,7 @@
           <button id="zoom-out" type="button" class="icon-button" title="Zoom Out (Ctrl+-)" aria-label="Zoom Out">
             <span data-icon="minus" aria-hidden="true"></span>
           </button>
-          <button id="zoom-reset" type="button" class="zoom-level" title="Reset Zoom (Ctrl+.)"></button>
+          <button id="zoom-reset" type="button" class="zoom-level" title="Reset Zoom (Ctrl+0)"></button>
           <button id="zoom-in" type="button" class="icon-button" title="Zoom In (Ctrl++)" aria-label="Zoom In">
             <span data-icon="plus" aria-hidden="true"></span>
           </button>
@@ -83,8 +71,11 @@
         <button id="fit-window" type="button" class="icon-button" title="Fit Window to Columns (Ctrl+F)" aria-label="Fit Window to Columns">
           <span data-icon="fit" aria-hidden="true"></span>
         </button>
-        <button id="settings" type="button" class="icon-button" title="Open Settings Folder (Ctrl+,)" aria-label="Open Settings Folder">
+        <button id="settings" type="button" class="icon-button" title="Open Settings Folder (Ctrl+,) — edit settings.json, then restart" aria-label="Open Settings Folder">
           <span data-icon="settings" aria-hidden="true"></span>
+        </button>
+        <button id="shortcuts" type="button" class="icon-button" title="Keyboard Shortcuts (Ctrl+/)" aria-label="Keyboard Shortcuts" aria-haspopup="dialog">
+          <span data-icon="help" aria-hidden="true"></span>
         </button>
 
         <span class="divider" aria-hidden="true"></span>
@@ -95,10 +86,24 @@
           </button>
           <span id="version"></span>
         </div>
+
+        <!-- Last and pushed to the end, so the controls stay put when a download starts or ends. -->
+        <div id="notice" class="notice" role="status" hidden>
+          <span id="notice-icon" class="notice-icon" aria-hidden="true"></span>
+          <span class="notice-body">
+            <span id="notice-text"></span>
+            <span id="notice-bar" class="progress" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100"><span id="notice-bar-fill"></span></span>
+          </span>
+          <span id="notice-detail" class="notice-detail"></span>
+          <button id="notice-show" type="button" class="link accent">Show in folder</button>
+          <button id="notice-dismiss" type="button" class="icon" title="Dismiss" aria-label="Dismiss">
+            <span data-icon="close" aria-hidden="true"></span>
+          </button>
+        </div>
       </footer>
     </section>
 
-    <section id="columns-dialog" role="dialog" aria-modal="true" aria-labelledby="columns-dialog-title" hidden>
+    <section id="columns-dialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="columns-dialog-title" hidden>
       <div class="sheet">
         <h1 id="columns-dialog-title">Columns</h1>
         <ul id="dialog-rows"></ul>
@@ -132,7 +137,8 @@
 
           <label for="new-account-name" data-for-account="new">Account name</label>
           <div data-for-account="new">
-            <input id="new-account-name" type="text" placeholder="work" />
+            <input id="new-account-name" type="text" placeholder="work" aria-describedby="new-account-error" />
+            <p id="new-account-error" class="error field-error" role="alert" hidden></p>
             <p class="hint">You'll be asked to log in to this account after saving.</p>
           </div>
 
@@ -148,6 +154,29 @@
         <div class="actions">
           <button id="dialog-cancel" type="button" class="bordered">Cancel</button>
           <button id="dialog-save" type="button" class="primary">Save</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="shortcuts-dialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title" hidden>
+      <div class="sheet">
+        <h1 id="shortcuts-title">Keyboard Shortcuts</h1>
+        <dl class="shortcuts">
+          <div><dt>Go to column 1–9</dt><dd><kbd>Ctrl+1</kbd> … <kbd>Ctrl+9</kbd></dd></div>
+          <div><dt>Zoom in / out</dt><dd><kbd>Ctrl++</kbd> / <kbd>Ctrl+−</kbd></dd></div>
+          <div><dt>Reset zoom</dt><dd><kbd>Ctrl+0</kbd></dd></div>
+          <div><dt>Refresh all columns</dt><dd><kbd>Ctrl+R</kbd> or <kbd>F5</kbd></dd></div>
+          <div id="shortcut-fit"><dt>Fit window to columns</dt><dd><kbd>Ctrl+F</kbd></dd></div>
+          <div><dt>Edit columns</dt><dd><kbd>Ctrl+E</kbd></dd></div>
+          <div><dt>Open settings folder</dt><dd><kbd>Ctrl+,</kbd></dd></div>
+          <div><dt>Keyboard shortcuts</dt><dd><kbd>Ctrl+/</kbd></dd></div>
+        </dl>
+        <hr />
+        <p class="hint">Click a column's title bar to scroll it to the top.</p>
+        <p class="hint">Drag a title bar to move the column; right-click it for more.</p>
+        <p class="hint">Alt+← / Alt+→ on a focused title bar moves the column.</p>
+        <div class="actions">
+          <button id="shortcuts-done" type="button" class="primary">Done</button>
         </div>
       </div>
     </section>

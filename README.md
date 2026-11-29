@@ -79,12 +79,17 @@ On Windows and Linux, use Ctrl instead of ⌘.
 
 | Shortcut | Action |
 |---|---|
+| ⌘ 1 … ⌘ 9 | Go to column 1–9 |
 | ⌘ + / ⌘ − | Zoom in / out |
-| ⌘ . | Reset zoom |
-| ⌘ R | Refresh all columns |
+| ⌘ 0 or ⌘ . | Reset zoom |
+| ⌘ R | Refresh all columns (also F5 on Windows and Linux) |
 | ⌘ F | Fit the window to the columns |
+| ⌘ E | Edit columns |
 | ⌘ , | Open the settings folder |
+| ⌘ / | Show the keyboard shortcuts |
 | Alt ← / Alt → | Move the focused column's title bar left or right (Windows and Linux) |
+
+Click a column's title bar to scroll it to the top. Right-click it for Back, Reload Column, Move Left/Right, Remove Column and Edit Columns….
 
 ### Configuration
 

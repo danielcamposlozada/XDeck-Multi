@@ -29,3 +29,9 @@ extension Color {
         )
     }
 }
+
+extension Color {
+    /// Track of a switch that is off. At least 3:1 against both toolbar backgrounds (WCAG non-text
+    /// contrast): 3.51:1 on white, 4.69:1 on #17202A, 5.99:1 on black.
+    static let switchOffTrack = Color(hex: "#7B8B98")
+}

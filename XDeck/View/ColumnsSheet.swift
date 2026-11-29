@@ -238,6 +238,21 @@ struct ColumnsSheet: View {
             .accessibilityLabel("Remove \(column.displayTitle)")
         }
         .padding(.vertical, 2)
+        // Alternatives to dragging the row, for the keyboard, VoiceOver and right-click.
+        .contextMenu {
+            Button("Move Up") { moveRow(column, by: -1) }
+                .disabled(columns.first?.id == column.id)
+            Button("Move Down") { moveRow(column, by: 1) }
+                .disabled(columns.last?.id == column.id)
+        }
+        .accessibilityAction(named: "Move Up") { moveRow(column, by: -1) }
+        .accessibilityAction(named: "Move Down") { moveRow(column, by: 1) }
+    }
+
+    private func moveRow(_ column: AppConfig.Column, by delta: Int) {
+        guard let index = columns.firstIndex(where: { $0.id == column.id }),
+              columns.indices.contains(index + delta) else { return }
+        columns.swapAt(index, index + delta)
     }
 
     private func addColumn() {

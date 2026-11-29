@@ -38,6 +38,7 @@ import {
 } from './config';
 import { combinedFraction, parseVideoRequest, progressText, uniqueVideoPath } from './download';
 import { computeLayout } from './layout';
+import { isLoadFailure, loadErrorText } from './loading';
 import { decideNavigation, isWebUrl } from './navigation';
 import {
   MAX_ZOOM,
@@ -96,6 +97,10 @@ interface ColumnEntry {
   url: string | null;
   /** Whether the page hides X's side navigation (it isn't its account's first column). */
   isCompact: boolean;
+  /** The main frame is loading a new document (not 𝕏's own in-page navigations). */
+  isLoading: boolean;
+  /** Why the last load failed, until a load succeeds. */
+  loadError: string | null;
 }
 
 interface VideoDownload {
@@ -149,6 +154,7 @@ export class Deck {
   /** Where the host page has the columns while one is being dragged. */
   private dragFrame: XDeckIpc.DragFrame | null = null;
   private columnsDraft: { rows: DraftColumn[]; error: string | null } | null = null;
+  private isShortcutsOpen = false;
   /** Video downloads of this session, newest last. */
   private downloads: VideoDownload[] = [];
   /** The last finished download stays in the toolbar for a while. */
@@ -236,7 +242,15 @@ export class Deck {
   }
 
   private newEntry(column: Column): ColumnEntry {
-    return { id: this.nextColumnId++, column, view: null, url: null, isCompact: false };
+    return {
+      id: this.nextColumnId++,
+      column,
+      view: null,
+      url: null,
+      isCompact: false,
+      isLoading: false,
+      loadError: null,
+    };
   }
 
   private start(): void {
@@ -312,6 +326,7 @@ export class Deck {
       this.window.contentView.addChildView(view);
       view.setVisible(false);
       this.watchHistory(entry, view);
+      this.watchLoading(entry, view);
       this.loadColumnStart(entry);
     }
     this.mode = 'deck';
@@ -332,6 +347,37 @@ export class Deck {
     view.webContents.on('did-navigate-in-page', update);
   }
 
+  /**
+   * The title bar shows a loading bar while the main frame loads, and the column shows an error
+   * card instead of its page when the load fails. The card stays until a load succeeds.
+   */
+  private watchLoading(entry: ColumnEntry, view: WebContentsView): void {
+    let failed = false;
+    const update = (isLoading: boolean, loadError: string | null): void => {
+      if (entry.view !== view || (entry.isLoading === isLoading && entry.loadError === loadError)) return;
+      const errorChanged = entry.loadError !== loadError;
+      entry.isLoading = isLoading;
+      entry.loadError = loadError;
+      if (this.mode !== 'deck') return;
+      this.sendState();
+      // The page's view is hidden while the card shows in its place.
+      if (errorChanged) this.layoutViews();
+    };
+    view.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+      if (!isMainFrame || isInPlace) return;
+      failed = false;
+      update(true, entry.loadError);
+    });
+    view.webContents.on('did-fail-load', (_event, errorCode, errorDescription, _url, isMainFrame) => {
+      if (!isLoadFailure(errorCode, isMainFrame)) return;
+      failed = true;
+      update(false, loadErrorText(errorCode, errorDescription));
+    });
+    view.webContents.on('did-stop-loading', () => {
+      update(false, failed ? entry.loadError : null);
+    });
+  }
+
   /** Opens the column's own page again, with no history to go back through. */
   private loadColumnStart(entry: ColumnEntry): void {
     const { view, url } = entry;
@@ -346,6 +392,25 @@ export class Deck {
       });
   }
 
+  /** Ctrl+1…9: brings the column into view, gives its page the keyboard and flashes its title bar. */
+  private focusColumn(index: number): void {
+    const entry = this.entries[index];
+    if (this.mode !== 'deck' || this.columnsDraft !== null || entry?.view == null) return;
+    const slot = this.computeColumnsLayout(this.hostLayout?.area.width ?? 0).slots[index];
+    if (slot?.visible !== true) return;
+    this.host.webContents.send('xdeck:host-focus-column', entry.id);
+    // A failed column's page is hidden, so the host page focuses its Try Again button instead.
+    if (entry.loadError === null) entry.view.webContents.focus();
+    else this.host.webContents.focus();
+  }
+
+  /** A click on the title bar, like on macOS: back to the newest posts. */
+  private scrollColumnToTop(id: number): void {
+    const script =
+      "window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });";
+    void this.entryById(id)?.view?.webContents.executeJavaScript(script).catch(() => undefined);
+  }
+
   private goBack(id: number): void {
     const history = this.entryById(id)?.view?.webContents.navigationHistory;
     if (history?.canGoBack() === true) history.goBack();
@@ -358,6 +423,8 @@ export class Deck {
     entry.view.webContents.close();
     entry.view = null;
     entry.url = null;
+    entry.isLoading = false;
+    entry.loadError = null;
   }
 
   /**
@@ -448,9 +515,12 @@ export class Deck {
       if (key === '+' || key === '=' || key === 'add') this.changeZoom(ZOOM_STEP);
       else if (key === '-' || key === '_' || key === 'subtract') this.changeZoom(-ZOOM_STEP);
       else if (key === '.' || key === '0') this.setZoom(1);
+      else if (key >= '1' && key <= '9' && key.length === 1) this.focusColumn(Number(key) - 1);
       else if (key === 'r') this.refresh();
       else if (key === 'f') this.fitWindowToContent();
-      else if (key === ',') this.confirmOpenSettings();
+      else if (key === 'e') this.openColumnsDialog();
+      else if (key === ',') this.openSettingsFolder();
+      else if (key === '/') this.openShortcuts();
       else if (key === 'i' && input.shift && !app.isPackaged) contents.openDevTools({ mode: 'detach' });
       else handled = false;
       if (handled) event.preventDefault();
@@ -482,8 +552,8 @@ export class Deck {
     const config = this.config;
     if (this.mode !== 'deck' || config === null) return;
 
-    // The Columns window covers the whole deck.
-    const isDialogOpen = this.columnsDraft !== null;
+    // The Columns window and the shortcuts sheet cover the whole deck.
+    const isDialogOpen = this.columnsDraft !== null || this.isShortcutsOpen;
     const layout = this.computeColumnsLayout(area.width);
     const dragged = new Map((this.dragFrame?.positions ?? []).map(({ id, x }) => [id, x]));
     layout.slots.forEach((slot, index) => {
@@ -492,7 +562,7 @@ export class Deck {
       const contentX = dragged.get(entry.id) ?? slot.x;
       const x = area.x + contentX - hostLayout.scrollLeft;
       const isOnScreen = x + slot.width > area.x && x < area.x + area.width;
-      entry.view.setVisible(!isDialogOpen && slot.visible && isOnScreen);
+      entry.view.setVisible(!isDialogOpen && slot.visible && isOnScreen && entry.loadError === null);
       if (slot.visible) {
         entry.view.setBounds(roundRect({ x, y: area.y, width: slot.width, height: area.height }));
       }
@@ -608,8 +678,11 @@ export class Deck {
             x: layout.slots[index]?.x ?? 0,
             width: layout.slots[index]?.width ?? 0,
             canGoBack: entry.view?.webContents.navigationHistory.canGoBack() ?? false,
+            isLoading: entry.isLoading,
+            loadError: entry.loadError,
           })),
           dialog: this.columnsDialogState(),
+          isShortcutsOpen: this.isShortcutsOpen,
           notice: this.downloadNotice(),
           version: {
             current: app.getVersion(),
@@ -672,7 +745,7 @@ export class Deck {
         this.toggleHideAds();
         break;
       case 'open-settings-folder':
-        void shell.openPath(this.options.configDirectory);
+        this.openSettingsFolder();
         break;
       case 'zoom':
         if (action.direction === 'reset') this.setZoom(1);
@@ -687,6 +760,14 @@ export class Deck {
       case 'column-back':
         this.goBack(action.id);
         break;
+      case 'column-scroll-top':
+        this.scrollColumnToTop(action.id);
+        break;
+      case 'column-retry': {
+        const entry = this.entryById(action.id);
+        if (entry !== undefined) this.loadColumnStart(entry);
+        break;
+      }
       case 'column-menu':
         this.showColumnMenu(action.id);
         break;
@@ -698,6 +779,14 @@ export class Deck {
         break;
       case 'columns-open':
         this.openColumnsDialog();
+        break;
+      case 'shortcuts-open':
+        this.openShortcuts();
+        break;
+      case 'shortcuts-close':
+        this.isShortcutsOpen = false;
+        this.sendState();
+        this.layoutViews();
         break;
       case 'columns-cancel':
         this.closeColumnsDialog();
@@ -764,6 +853,13 @@ export class Deck {
           if (entry !== undefined) this.loadColumnStart(entry);
         },
       },
+      {
+        label: 'Reload Column',
+        enabled: entry?.view != null,
+        click: () => {
+          if (entry !== undefined) this.loadColumnStart(entry);
+        },
+      },
       { type: 'separator' },
       {
         label: 'Move Left',
@@ -781,6 +877,13 @@ export class Deck {
       },
       { type: 'separator' },
       {
+        label: 'Remove Column',
+        enabled: this.entries.length > 1,
+        click: () => {
+          this.removeColumn(id);
+        },
+      },
+      {
         label: 'Edit Columns…',
         click: () => {
           this.openColumnsDialog();
@@ -797,6 +900,19 @@ export class Deck {
     order.splice(index, 1);
     order.splice(target, 0, id);
     this.reorderColumns(order);
+  }
+
+  /** Removes a column and saves, without asking. The other columns keep their pages. */
+  private removeColumn(id: number): void {
+    const entry = this.entryById(id);
+    if (this.mode !== 'deck' || entry === undefined || this.entries.length <= 1) return;
+    this.closeColumnView(entry);
+    this.entries = this.entries.filter((item) => item !== entry);
+    if (this.expandedColumnId === id) this.expandedColumnId = null;
+    this.updateCompactRoles();
+    this.saveColumns();
+    this.sendState();
+    this.layoutViews();
   }
 
   /** Puts the columns in the order the host page sent and saves it. No page reloads. */
@@ -825,11 +941,23 @@ export class Deck {
   // MARK: Columns window
 
   private openColumnsDialog(): void {
-    if (this.mode !== 'deck') return;
+    // Already open (Ctrl+E again): keep the edits.
+    if (this.mode !== 'deck' || this.columnsDraft !== null) return;
     this.columnsDraft = {
       rows: this.entries.map((entry) => ({ id: entry.id, column: { ...entry.column } })),
       error: null,
     };
+    this.isShortcutsOpen = false;
+    // Opened with Ctrl+E from a page, the keyboard has to move to the dialog.
+    this.host.webContents.focus();
+    this.sendState();
+    this.layoutViews();
+  }
+
+  private openShortcuts(): void {
+    if (this.mode !== 'deck' || this.columnsDraft !== null || this.isShortcutsOpen) return;
+    this.isShortcutsOpen = true;
+    this.host.webContents.focus();
     this.sendState();
     this.layoutViews();
   }
@@ -1203,20 +1331,9 @@ export class Deck {
     this.window.setContentSize(Math.round(width), contentHeight);
   }
 
-  private confirmOpenSettings(): void {
-    void dialog
-      .showMessageBox(this.window, {
-        type: 'question',
-        message: 'Open the settings folder?',
-        detail:
-          'Edit settings.json, then restart XDeck Multi. To add, remove or move columns, use the Columns button instead.',
-        buttons: ['Open Folder', 'Cancel'],
-        defaultId: 0,
-        cancelId: 1,
-      })
-      .then(({ response }) => {
-        if (response === 0) void shell.openPath(this.options.configDirectory);
-      });
+  /** Ctrl+, and the gear do the same, with no confirmation; the gear's tooltip says to restart. */
+  private openSettingsFolder(): void {
+    void shell.openPath(this.options.configDirectory);
   }
 
   private savePrefs(): void {
