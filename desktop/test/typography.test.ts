@@ -9,7 +9,7 @@ import { createFontLoader, postFontCallScript } from '../src/main/typography';
 const root = join(__dirname, '..', '..');
 const fontsDirectory = join(root, 'shared', 'fonts');
 const applyPostFont = readFileSync(join(root, 'shared', 'scripts', 'applyPostFont.js'), 'utf8');
-const hostCss = readFileSync(join(__dirname, '..', 'src', 'renderer', 'host.css'), 'utf8');
+const hostCss = readFileSync(join(__dirname, '..', 'src', 'renderer', 'host.css'), 'utf8').replaceAll('\r\n', '\n');
 const data = loadSkinData(join(root, 'shared', 'skins.json'));
 const loadFont = createFontLoader(fontsDirectory);
 const call = (id: string, loader = loadFont): string => postFontCallScript(data.postFonts, id, loader);
