@@ -53,6 +53,7 @@ const ICONS: Readonly<Record<string, string>> = {
   close: `<path ${STROKE} d="M6 6l12 12M18 6 6 18"/>`,
   download: `<path ${STROKE} d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/>`,
   check: `<g ${STROKE}><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></g>`,
+  palette: `<g ${STROKE}><path d="M12 3a9 9 0 0 0 0 18c1 0 1.7-.8 1.7-1.7 0-.4-.2-.8-.4-1.1-.3-.3-.5-.7-.5-1.1 0-.9.8-1.7 1.7-1.7H16a5 5 0 0 0 5-5c0-4-4-7.4-9-7.4z"/><circle cx="7.5" cy="11.5" r=".6"/><circle cx="10" cy="7.5" r=".6"/><circle cx="14.5" cy="7.5" r=".6"/><circle cx="17" cy="11.5" r=".6"/></g>`,
   help: `<g ${STROKE}><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-.9.8-.9 1.4v.3M12 17h.01"/></g>`,
   warning: `<g ${STROKE}><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></g>`,
 };
@@ -80,6 +81,7 @@ const sections = {
   deck: byId('deck'),
   dialog: byId('columns-dialog'),
   shortcuts: byId('shortcuts-dialog'),
+  themes: byId('themes-dialog'),
   rename: byId('rename-dialog'),
   search: byId('search-dialog'),
   error: byId('error'),
@@ -1000,6 +1002,7 @@ newAccountName.addEventListener('input', () => {
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || deckState === null) return;
   if (deckState.isShortcutsOpen) window.xdeckHost.send({ type: 'shortcuts-close' });
+  else if (deckState.themes !== null) window.xdeckHost.send({ type: 'themes-close' });
   else if (deckState.rename !== null) window.xdeckHost.send({ type: 'rename-cancel' });
   else if (deckState.quickSearch !== null) cancelQuickSearch();
   else if (deckState.dialog !== null) window.xdeckHost.send({ type: 'columns-cancel' });
@@ -1010,7 +1013,7 @@ document.addEventListener('keydown', (event) => {
 /** Tab and Shift+Tab go around the open sheet instead of leaving it. */
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Tab') return;
-  const sheet = [sections.dialog, sections.shortcuts, sections.rename, sections.search].find(
+  const sheet = [sections.dialog, sections.shortcuts, sections.themes, sections.rename, sections.search].find(
     (section) => !section.hidden,
   );
   if (sheet === undefined) return;
@@ -1029,6 +1032,114 @@ document.addEventListener('keydown', (event) => {
     first.focus();
   }
 });
+
+// MARK: Themes
+
+const themeGrid = byId('theme-grid');
+const accentSwatches = byId('accent-swatches');
+let themesWereOpen = false;
+
+/**
+ * A radio button of the Themes sheet. Like a radio group, only the selected one is in the Tab
+ * order and the arrow keys move the selection (which applies right away).
+ */
+function radioButton(className: string, label: string, onSelect: () => void): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = className;
+  button.setAttribute('role', 'radio');
+  button.setAttribute('aria-label', label);
+  button.addEventListener('click', onSelect);
+  return button;
+}
+
+function moveRadioSelection(group: HTMLElement, event: KeyboardEvent): void {
+  const radios = [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+  const index = radios.indexOf(event.target as HTMLButtonElement);
+  if (index === -1) return;
+  const step: Readonly<Record<string, number>> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+  let next: number;
+  if (event.key === 'Home') next = 0;
+  else if (event.key === 'End') next = radios.length - 1;
+  else if (step[event.key] !== undefined) next = (index + (step[event.key] ?? 0) + radios.length) % radios.length;
+  else return;
+  event.preventDefault();
+  const target = radios[next];
+  target?.focus();
+  target?.click();
+}
+themeGrid.addEventListener('keydown', (event) => {
+  moveRadioSelection(themeGrid, event);
+});
+accentSwatches.addEventListener('keydown', (event) => {
+  moveRadioSelection(accentSwatches, event);
+});
+
+function setRadioChecked(button: HTMLButtonElement, isChecked: boolean): void {
+  button.setAttribute('aria-checked', String(isChecked));
+  button.tabIndex = isChecked ? 0 : -1;
+}
+
+function renderThemes(sheet: XDeckIpc.ThemesSheet | null): void {
+  if (sheet === null) return;
+  // Built once per opening; later states only update them, so the keyboard stays where it is.
+  if (themeGrid.childElementCount !== sheet.cards.length) {
+    themeGrid.replaceChildren(
+      ...sheet.cards.map((card) => {
+        const button = radioButton('theme-card', card.name, () => {
+          window.xdeckHost.send({ type: 'set-theme', theme: card.id });
+        });
+        button.dataset.theme = card.id;
+        const preview = document.createElement('span');
+        preview.className = 'theme-preview';
+        preview.setAttribute('aria-hidden', 'true');
+        for (const name of ['theme-line', 'theme-line short', 'theme-pill']) {
+          const part = document.createElement('span');
+          part.className = name;
+          preview.append(part);
+        }
+        const title = document.createElement('span');
+        title.className = 'theme-name';
+        title.textContent = card.name;
+        button.append(preview, title);
+        return button;
+      }),
+    );
+  }
+  for (const button of themeGrid.querySelectorAll<HTMLButtonElement>('.theme-card')) {
+    const card = sheet.cards.find((item) => item.id === button.dataset.theme);
+    if (card === undefined) continue;
+    button.style.setProperty('--theme-bg', card.bg);
+    button.style.setProperty('--theme-fg', card.fg);
+    button.style.setProperty('--theme-brand', card.brand);
+    setRadioChecked(button, card.id === sheet.theme);
+  }
+
+  const swatches: { name: string; color: string | null }[] = [
+    { name: 'Theme Default', color: null },
+    ...sheet.accents,
+  ];
+  if (accentSwatches.childElementCount !== swatches.length) {
+    accentSwatches.replaceChildren(
+      ...swatches.map((swatch) => {
+        const button = radioButton(swatch.color === null ? 'swatch theme-default' : 'swatch', swatch.name, () => {
+          window.xdeckHost.send({ type: 'set-accent', accent: swatch.color });
+        });
+        button.title = swatch.name;
+        button.dataset.color = swatch.color ?? '';
+        if (swatch.color !== null) button.style.setProperty('--swatch', swatch.color);
+        return button;
+      }),
+    );
+  }
+  const brand = sheet.cards.find((card) => card.id === sheet.theme)?.brand ?? '';
+  for (const button of accentSwatches.querySelectorAll<HTMLButtonElement>('.swatch')) {
+    const color = button.dataset.color === '' ? null : (button.dataset.color ?? null);
+    // Theme Default: half the theme's own brand color, half neutral.
+    if (color === null) button.style.setProperty('--swatch', brand);
+    setRadioChecked(button, color === sheet.accent);
+  }
+}
 
 // MARK: Rename Column
 
@@ -1345,6 +1456,12 @@ function render(state: XDeckIpc.HostState): void {
   sections.error.hidden = state.mode !== 'error';
   sections.dialog.hidden = state.mode !== 'deck' || state.dialog === null;
   sections.shortcuts.hidden = state.mode !== 'deck' || !state.isShortcutsOpen;
+  sections.themes.hidden = state.mode !== 'deck' || state.themes === null;
+  // The app's own accent: the active column, the unread pills, the Sign In chips, focus rings…
+  if (state.mode === 'login' || state.mode === 'deck') {
+    document.documentElement.style.setProperty('--accent', state.accent);
+    document.documentElement.style.setProperty('--on-accent', state.accentText);
+  }
   sections.rename.hidden = state.mode !== 'deck' || state.rename === null;
   sections.search.hidden = state.mode !== 'deck' || state.quickSearch === null;
 
@@ -1353,6 +1470,7 @@ function render(state: XDeckIpc.HostState): void {
       deckState = null;
       dialogWasOpen = false;
       shortcutsWereOpen = false;
+      themesWereOpen = false;
       renamingId = null;
       isSearchOpen = false;
       renderUndo(null);
@@ -1373,13 +1491,16 @@ function render(state: XDeckIpc.HostState): void {
       renderErrorCards(state.columns);
       renderDividers(state.columns);
       setSwitch(darkModeSwitch, state.isDarkMode);
-      darkModeSwitch.disabled = state.isDarkModeUpdating;
+      // A theme sets 𝕏's mode (its right-click menu is off too, since a disabled button gets no clicks).
+      darkModeSwitch.disabled = state.isDarkModeUpdating || state.themeLock !== null;
       darkModeSwitch.title =
-        state.appearance === 'system'
-          ? 'Matching the system (right-click for options)'
-          : state.isDarkMode
-            ? 'Switch to light mode'
-            : 'Switch to dark mode';
+        state.themeLock !== null
+          ? `Set by the ${state.themeLock} theme`
+          : state.appearance === 'system'
+            ? 'Matching the system (right-click for options)'
+            : state.isDarkMode
+              ? 'Switch to light mode'
+              : 'Switch to dark mode';
       setSwitch(hideAdsSwitch, state.hideAds);
       buttonById('fit-window').hidden = !state.isWindowFittingEnabled;
       zoomReset.textContent = `${state.zoomPercent}%`;
@@ -1391,7 +1512,11 @@ function render(state: XDeckIpc.HostState): void {
       renderBadge(state.badge);
       // The deck can't be reached behind a sheet, by keyboard or by a screen reader.
       sections.deck.inert =
-        state.dialog !== null || state.isShortcutsOpen || state.rename !== null || state.quickSearch !== null;
+        state.dialog !== null ||
+        state.isShortcutsOpen ||
+        state.themes !== null ||
+        state.rename !== null ||
+        state.quickSearch !== null;
       if (state.dialog !== null) renderDialog(state.dialog);
       else if (dialogWasOpen) buttonById('open-columns').focus();
       dialogWasOpen = state.dialog !== null;
@@ -1399,6 +1524,13 @@ function render(state: XDeckIpc.HostState): void {
       if (state.isShortcutsOpen && !shortcutsWereOpen) buttonById('shortcuts-done').focus();
       else if (!state.isShortcutsOpen && shortcutsWereOpen && state.dialog === null) buttonById('shortcuts').focus();
       shortcutsWereOpen = state.isShortcutsOpen;
+      renderThemes(state.themes);
+      if (state.themes !== null && !themesWereOpen) {
+        themeGrid.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
+      } else if (state.themes === null && themesWereOpen && state.dialog === null) {
+        buttonById('themes').focus();
+      }
+      themesWereOpen = state.themes !== null;
       renderRename(state.rename);
       renderQuickSearch(state.quickSearch);
       renderUndo(state.undo);
@@ -1408,6 +1540,7 @@ function render(state: XDeckIpc.HostState): void {
       deckState = null;
       dialogWasOpen = false;
       shortcutsWereOpen = false;
+      themesWereOpen = false;
       renamingId = null;
       byId('error-message').textContent = state.message;
       byId('error-path').textContent = state.settingsPath;
@@ -1452,6 +1585,8 @@ onClick('fit-window', { type: 'fit-window' });
 onClick('settings', { type: 'open-settings-folder' });
 onClick('shortcuts', { type: 'shortcuts-open' });
 onClick('shortcuts-done', { type: 'shortcuts-close' });
+onClick('themes', { type: 'themes-open' });
+onClick('themes-done', { type: 'themes-close' });
 onClick('github', { type: 'open-link', link: 'github' });
 onClick('open-settings', { type: 'open-settings-folder' });
 onClick('dialog-cancel', { type: 'columns-cancel' });

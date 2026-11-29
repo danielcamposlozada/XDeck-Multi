@@ -36,6 +36,7 @@
 - Contador de novedades: una pastilla azul en la columna de notificaciones de cada cuenta (o en su primera columna) y el total en el ícono del Dock o de la barra de tareas. Se apaga con **Show Unread Counts**.
 - **Auto Refresh** por columna (clic derecho en su barra de título): cada 1, 5 o 15 minutos, solo mientras no estés leyendo ni escribiendo ahí.
 - Claro, oscuro o **Match System**: clic derecho en el interruptor de modo oscuro.
+- **Temas** (botón de paleta en la barra de abajo, o View → Theme en macOS): Nord, Dracula, Solarized oscuro y claro, Sepia y Alto contraste, más un color de acento a elección. Cambian los colores de las páginas de 𝕏 y de las barras de la app.
 - ¿Quitaste una columna sin querer? Tocá **Undo** en el aviso que aparece unos segundos.
 - Al abrir una foto o un video, esa columna ocupa toda la ventana.
 

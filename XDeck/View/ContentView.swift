@@ -177,6 +177,10 @@ struct ContentView: View {
     @AppStorage(AppearanceMode.storageKey) var appearanceMode: AppearanceMode = .system
     /// Whether the title bars show each account's unread count, and the Dock their sum.
     @AppStorage("showUnreadCounts") var showUnreadCounts: Bool = true
+    /// The theme's id (see `DeckTheme`); 𝕏 Default unless one was chosen.
+    @AppStorage("theme") var themeID: String = DeckTheme.x.id
+    /// The chosen accent ('#rrggbb'), or nil for the theme's own.
+    @AppStorage("accentColor") var accentColorHex: String?
 
     @State var isShowingAlert: Bool = false
     @State var alertMessage: String? = nil
@@ -228,6 +232,7 @@ struct ContentView: View {
     @State var expandedColumnID: UUID? = nil
     @State var isShowingColumnsSheet = false
     @State private var isShowingShortcuts = false
+    @State private var isShowingThemes = false
     /// The column whose Rename sheet is open.
     @State private var renamingColumn: AppConfig.Column? = nil
     /// Whether the Go to Column or Search sheet (⌘K) is open.
@@ -305,11 +310,15 @@ struct ContentView: View {
     private static func defaultBackgroundColor(isDarkMode: Bool) -> Color {
         isDarkMode ? Color(hex: "#17202A") : Color(hex: "#FFFFFF")
     }
+    /// White, or a light theme's background (Sepia, Solarized Light).
+    private static func isLight(_ backgroundColor: Color) -> Bool {
+        backgroundColor == Color.white || backgroundColor.relativeLuminance > 0.5
+    }
     private static func borderColor(for backgroundColor: Color) -> Color {
-        backgroundColor == Color.white ? Color(hex: "#EFF3F4") : Color(hex: "#38444D")
+        isLight(backgroundColor) ? Color(hex: "#EFF3F4") : Color(hex: "#38444D")
     }
     private static func textColor(for backgroundColor: Color) -> Color {
-        backgroundColor == Color.white ? Color(hex: "#536471") : Color(hex: "#8b98a5")
+        isLight(backgroundColor) ? Color(hex: "#536471") : Color(hex: "#8b98a5")
     }
     private static func setNightModeCookieScript(isDarkMode: Bool) -> String {
         return """
@@ -466,7 +475,7 @@ struct ContentView: View {
             let fraction = VideoDownload.combinedFraction(of: active)
             HStack(spacing: 8) {
                 Image(systemName: "arrow.down.circle")
-                    .foregroundColor(.accentColor)
+                    .foregroundColor(deckAccent)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(active.count == 1 ? "Downloading \(active[0].fileName)" : "Downloading \(active.count) videos")
                         .lineLimit(1)
@@ -486,7 +495,7 @@ struct ContentView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+            .background(Capsule().fill(deckAccent.opacity(0.14)))
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Downloading. \(VideoDownload.progressText(of: active))")
         } else if let finished {
@@ -789,7 +798,10 @@ struct ContentView: View {
             activeRefresh: active?.refresh,
             showsUnreadCounts: showUnreadCounts,
             appearanceMode: appearanceMode,
-            isAppearanceUpdating: isDarkModeUpdating)
+            isAppearanceUpdating: isDarkModeUpdating,
+            themeID: currentTheme.id,
+            accentHex: chosenAccent,
+            appearanceThemeName: appearanceTheme?.name)
     }
 
     /// Carries out a menu bar command. The menus already disable what can't apply right now.
@@ -839,6 +851,8 @@ struct ContentView: View {
             if pendingLoginAccountKey == nil, let column = activeColumn { setColumnRefresh(column.id, to: refresh) }
         case .setShowUnreadCounts(let shows): showUnreadCounts = shows
         case .setAppearance(let mode): setAppearance(mode)
+        case .setTheme(let id): setTheme(DeckTheme.named(id))
+        case .setAccent(let hex): accentColorHex = DeckAccent.saved(hex)
         }
     }
 
@@ -1099,7 +1113,7 @@ struct ContentView: View {
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(deckAccent)
                         .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
@@ -1112,7 +1126,7 @@ struct ContentView: View {
                 .font(.system(size: 10, weight: .semibold))
                 .opacity(isDragging ? 1 : 0.55)
             Image(systemName: column.displaySystemImage)
-                .foregroundColor(isActive ? .accentColor : Self.textColor(for: backgroundColor))
+                .foregroundColor(isActive ? deckAccent : Self.textColor(for: backgroundColor))
             Text(title)
                 .fontWeight(.semibold)
                 .lineLimit(1)
@@ -1159,7 +1173,7 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             if isActive {
                 Rectangle()
-                    .fill(Color.accentColor)
+                    .fill(deckAccent)
                     .frame(height: 2)
                     .accessibilityHidden(true)
             }
@@ -1172,9 +1186,9 @@ struct ContentView: View {
         )
         // The flash after ⌘1…⌘9 fades through the view's opacity, which always animates.
         .background(
-            Color.accentColor.opacity(isDragging ? 0.16 : 0.3)
+            deckAccent.opacity(isDragging ? 0.16 : 0.3)
                 .opacity(isDragging || isFlashing ? 1 : 0))
-        .foregroundColor(isDragging ? .accentColor : Self.textColor(for: backgroundColor))
+        .foregroundColor(isDragging ? deckAccent : Self.textColor(for: backgroundColor))
         .clipped()
         .contentShape(Rectangle())
         // set() rather than push()/pop(): unbalanced hover events (a drag, a sheet opening) can't
@@ -1324,6 +1338,7 @@ struct ContentView: View {
     private func resizeHandle(for column: AppConfig.Column) -> some View {
         ColumnResizeHandle(
             isResizing: columnResize?.columnID == column.id,
+            accent: NSColor(deckAccent),
             onChanged: { translation in updateColumnResize(column, translation: translation) },
             onEnded: { endColumnResize(column) },
             onReset: { setColumnWidth(column.id, to: .normal) })
@@ -1420,14 +1435,17 @@ struct ContentView: View {
                 scriptExecutionRequest: scriptExecutionRequest,
                 scriptExecutionToken: scriptExecutionToken,
                 refreshSwitch: refreshSwitch,
-                makeConfiguration: { [hideAds] in
+                makeConfiguration: { [hideAds, pageTheme = currentTheme.id, pageAccent = chosenAccent] in
                     var scripts: [WebViewConfigurations.OnLoadScript] = [
                         .global, .detectMediaOverlay(columnID: column.id.uuidString),
                     ]
                     if column.isXColumn {
                         // Every 𝕏 column reports the theme (they all share it), so no column has to
                         // be rebuilt when a different one becomes the leftmost.
-                        scripts.append(contentsOf: [.findThemeColor, .hideBottomBar, .videoDownload])
+                        scripts.append(contentsOf: [
+                            .applyTheme, .setTheme(theme: pageTheme, accent: pageAccent),
+                            .findThemeColor, .hideBottomBar, .videoDownload,
+                        ])
                         if !showsSideHeader {
                             scripts.append(contentsOf: [.hideSideHeader, .hidePostArea])
                         }
@@ -1439,6 +1457,7 @@ struct ContentView: View {
                         onLoadScripts: scripts + typeScripts, accountKey: column.accountKey)
                 },
                 isCompact: column.isXColumn ? !showsSideHeader : nil,
+                themeScript: column.isXColumn ? themeScript : nil,
                 downloadStatesScript: downloadStatesToken == 0 ? nil : downloadStatesScript,
                 downloadStatesToken: downloadStatesToken,
                 onCanGoBackChange: { [columnID = column.id] canGoBack in
@@ -1558,7 +1577,7 @@ struct ContentView: View {
                                                     // opaque backing, since the web view itself can't cast one.
                                                     .overlay {
                                                         if isDragging {
-                                                            Rectangle().strokeBorder(Color.accentColor, lineWidth: 2)
+                                                            Rectangle().strokeBorder(deckAccent, lineWidth: 2)
                                                         }
                                                     }
                                                     .background(
@@ -1573,11 +1592,11 @@ struct ContentView: View {
                                                     .background {
                                                         if isDragging {
                                                             RoundedRectangle(cornerRadius: 10)
-                                                                .fill(Color.accentColor.opacity(0.08))
+                                                                .fill(deckAccent.opacity(0.08))
                                                                 .overlay(
                                                                     RoundedRectangle(cornerRadius: 10)
                                                                         .strokeBorder(
-                                                                            Color.accentColor.opacity(0.55),
+                                                                            deckAccent.opacity(0.55),
                                                                             style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
                                                                 )
                                                                 .padding(8)
@@ -1668,10 +1687,16 @@ struct ContentView: View {
                                             .accessibilityLabel("Dark Mode")
                                             .help(appearanceSwitchHelp)
                                             .contextMenu { appearanceMenuItems() }
-                                            .disabled(isDarkModeUpdating)
+                                            .disabled(isDarkModeUpdating || appearanceTheme != nil)
                                             .onChange(of: isDarkMode) { newValue in
                                                 applyDarkMode(newValue)
                                             }
+                                        ToolbarIconButton(systemImage: "paintpalette", help: "Themes") {
+                                            isShowingThemes.toggle()
+                                        }
+                                        .popover(isPresented: $isShowingThemes, arrowEdge: .top) {
+                                            themesView
+                                        }
 
                                         toolbarDivider
 
@@ -1841,6 +1866,7 @@ struct ContentView: View {
                     .onPreferenceChange(ContentWidthPreferenceKey.self) { measuredContentWidth = $0 }
                     .modifier(WidthTracker(width: geometry.size.width, trackedWidth: $columnsAreaWidth))
                     .colorScheme(isDarkMode ? .dark : .light)
+                    .environment(\.deckAccent, deckAccent)
                     // The onChange modifiers for loginViewMessage, webViewMessage, and alertMessage remain unchanged.
                     .onChange(of: loginViewMessage) { loginViewMessage in
                         if let messageText = loginViewMessage,
@@ -1863,9 +1889,7 @@ struct ContentView: View {
                                     }
                                 }
                             case .themeColor:
-                                let color = Color(hex: message.body)
-                                backgroundColor = color
-                                pageThemeDidChange(isDark: color != Color.white)
+                                pageThemeDidChange(message.body)
                             case .mediaOverlay, .downloadVideo:
                                 break
                             }
@@ -1882,9 +1906,7 @@ struct ContentView: View {
                                 // Usernames come from the login screen, one per account.
                                 break
                             case .themeColor:
-                                let color = Color(hex: message.body)
-                                backgroundColor = color
-                                pageThemeDidChange(isDark: color != Color.white)
+                                pageThemeDidChange(message.body)
                                 isDarkModeUpdating = false
                             case .mediaOverlay:
                                 if message.body == "close" {
@@ -2122,6 +2144,7 @@ extension ContentView {
     }
 
     fileprivate var appearanceSwitchHelp: String {
+        if let theme = appearanceTheme { return "Set by the \(theme.name) theme" }
         if appearanceMode == .system { return "Matching the system (right-click for options)" }
         return isDarkMode ? "Switch to light mode" : "Switch to dark mode"
     }
@@ -2133,11 +2156,14 @@ extension ContentView {
                 get: { appearanceMode == mode },
                 set: { _ in setAppearance(mode) }
             ))
+            .disabled(appearanceTheme != nil)
         }
     }
 
     fileprivate func setAppearance(_ mode: AppearanceMode) {
         appearanceMode = mode
+        // A theme keeps 𝕏 in its own mode; the setting applies again with 𝕏 Default.
+        guard appearanceTheme == nil else { return }
         switch mode {
         case .light: isDarkMode = false
         case .dark: isDarkMode = true
@@ -2148,14 +2174,16 @@ extension ContentView {
     /// Sets 𝕏's night_mode cookie in every column and reloads them (the toolbar's switch, Match
     /// System, or a page's own theme).
     fileprivate func applyDarkMode(_ isDark: Bool) {
-        // Light or Dark follows what the pages report, as the switch always has.
-        if appearanceMode != .system {
+        // Light or Dark follows what the pages report, as the switch always has (not the mode a
+        // theme switched to).
+        if appearanceMode != .system && appearanceTheme == nil {
             let mode: AppearanceMode = isDark ? .dark : .light
             if appearanceMode != mode { appearanceMode = mode }
         }
         scriptExecutionRequest = Self.setNightModeCookieScript(isDarkMode: isDark)
         scriptExecutionToken += 1
-        backgroundColor = Self.defaultBackgroundColor(isDarkMode: isDark)
+        backgroundColor = currentTheme.background.map { Color(hex: $0) }
+            ?? Self.defaultBackgroundColor(isDarkMode: isDark)
         isDarkModeUpdating = true
         let requestToken = scriptExecutionToken
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.darkModeUpdateTimeout) {
@@ -2165,16 +2193,30 @@ extension ContentView {
         }
     }
 
-    /// A page reported 𝕏's theme. With Match System, one that differs from macOS's is switched
+    /// A page reported its theme color (𝕏's, or the theme's background, which applyTheme.js keeps
+    /// there). With Match System or a theme, a mode that differs from the one needed is switched
     /// back after the usual wait.
-    fileprivate func pageThemeDidChange(isDark: Bool) {
-        isDarkMode = isDark
+    fileprivate func pageThemeDidChange(_ hex: String) {
+        let color = Color(hex: hex)
+        backgroundColor = color
+        let theme = currentTheme
+        // A themed page's background says nothing about 𝕏's mode (Sepia is light, not white).
+        let isThemed = theme.background?.caseInsensitiveCompare(hex.trimmingCharacters(in: .whitespaces)) == .orderedSame
+        isDarkMode = isThemed ? theme.isDark == true : color != Color.white
         scheduleSystemAppearanceCheck(fromPage: true)
     }
 
-    /// Match System: once macOS's appearance has stayed the same for 2 seconds, switches to it.
+    /// The mode the deck keeps on its own: the theme's, or macOS's with Match System. Nil when it's
+    /// the Light or Dark chosen.
+    private var requiredDarkMode: Bool? {
+        if let isDark = currentTheme.isDark { return isDark }
+        return appearanceMode == .system ? AppearanceMode.systemIsDark : nil
+    }
+
+    /// Match System (or a theme): once macOS's appearance has stayed the same for 2 seconds,
+    /// switches to the mode needed.
     fileprivate func scheduleSystemAppearanceCheck(fromPage: Bool = false) {
-        guard appearanceMode == .system else { return }
+        guard appearanceMode == .system || appearanceTheme != nil else { return }
         // A change of macOS's appearance stays one even if pages report their theme meanwhile.
         let isFromPage = fromPage && (pendingAppearanceCheckIsFromPage ?? true)
         pendingAppearanceCheckIsFromPage = isFromPage
@@ -2189,8 +2231,7 @@ extension ContentView {
 
     /// Only when it actually changes the deck; while the pages are still switching, waits again.
     private func followSystemAppearance(fromPage: Bool) {
-        let isDark = AppearanceMode.systemIsDark
-        guard appearanceMode == .system, isDark != isDarkMode else { return }
+        guard let isDark = requiredDarkMode, isDark != isDarkMode else { return }
         if isDarkModeUpdating {
             scheduleSystemAppearanceCheck(fromPage: fromPage)
             return
@@ -2204,6 +2245,60 @@ extension ContentView {
     }
 }
 
+/// The deck's accent (the chosen one, or the theme's), for the views inside it.
+private struct DeckAccentKey: EnvironmentKey {
+    static let defaultValue = Color(hex: DeckTheme.x.brand)
+}
+
+extension EnvironmentValues {
+    var deckAccent: Color {
+        get { self[DeckAccentKey.self] }
+        set { self[DeckAccentKey.self] = newValue }
+    }
+}
+
+// MARK: - Themes
+extension ContentView {
+    fileprivate var currentTheme: DeckTheme { DeckTheme.named(themeID) }
+
+    /// The saved accent, if it's one of the list.
+    fileprivate var chosenAccent: String? { DeckAccent.saved(accentColorHex) }
+
+    /// The theme that sets 𝕏's mode, which the Appearance setting can't change while it's on.
+    fileprivate var appearanceTheme: DeckTheme? {
+        currentTheme.isDark == nil ? nil : currentTheme
+    }
+
+    /// The accent of the deck's own views: the chosen one, or the theme's (𝕏's blue for 𝕏 Default).
+    fileprivate var deckAccent: Color {
+        Color(hex: chosenAccent ?? currentTheme.brand)
+    }
+
+    /// Picks the theme on a page; each 𝕏 column runs it at every load and whenever it changes.
+    fileprivate var themeScript: String {
+        WebViewConfigurations.setThemeScript(theme: currentTheme.id, accent: chosenAccent)
+    }
+
+    fileprivate var themesView: some View {
+        ThemesView(
+            themeID: currentTheme.id, accentHex: chosenAccent, isDarkMode: isDarkMode, accent: deckAccent,
+            onSelectTheme: setTheme,
+            onSelectAccent: { accentColorHex = DeckAccent.saved($0) })
+    }
+
+    /// The pages change in place; only a theme that needs 𝕏's other mode reloads them (through
+    /// the dark-mode switch, leaving the Appearance setting as it was).
+    fileprivate func setTheme(_ theme: DeckTheme) {
+        themeID = theme.id
+        if let isDark = theme.isDark {
+            if isDark != isDarkMode { isDarkMode = isDark }
+        } else {
+            // 𝕏 Default: the Appearance setting is in charge again.
+            setAppearance(appearanceMode)
+        }
+    }
+}
+
 /// A column's pending auto refresh: the interval it was started for, and a token that a newer timer
 /// (or none at all) makes stale.
 private struct AutoRefreshTimer: Equatable {
@@ -2213,18 +2308,19 @@ private struct AutoRefreshTimer: Equatable {
 
 /// An account's unread count on its column's title bar, right after the title.
 private struct UnreadPill: View {
+    @Environment(\.deckAccent) private var deckAccent
     let count: UnreadCount
 
     var body: some View {
         Text(count.label)
             .font(.system(size: 11, weight: .semibold))
             .monospacedDigit()
-            .foregroundColor(.white)
+            .foregroundColor(deckAccent.textOnFill)
             .lineLimit(1)
             .padding(.horizontal, 5)
             .frame(minWidth: 16)
             .frame(height: 16)
-            .background(Capsule().fill(Color(hex: "#1D9BF0")))
+            .background(Capsule().fill(deckAccent))
             .fixedSize()
             // The title bar says it in its accessibility value instead.
             .accessibilityHidden(true)
@@ -2275,6 +2371,8 @@ private struct ColumnResize: Equatable {
 /// clicks), and the title bar's move drag never sees these events.
 private struct ColumnResizeHandle: NSViewRepresentable {
     var isResizing: Bool
+    /// The deck's accent, for the line shown on hover.
+    var accent: NSColor
     /// The pointer's horizontal travel since the mouse went down, in points.
     var onChanged: (CGFloat) -> Void
     var onEnded: () -> Void
@@ -2289,6 +2387,7 @@ private struct ColumnResizeHandle: NSViewRepresentable {
         view.onEnded = onEnded
         view.onReset = onReset
         view.isResizing = isResizing
+        view.accent = accent
     }
 
     final class HandleView: NSView {
@@ -2297,6 +2396,9 @@ private struct ColumnResizeHandle: NSViewRepresentable {
         var onReset: (() -> Void)?
         var isResizing = false {
             didSet { updateLine() }
+        }
+        var accent = NSColor.controlAccentColor {
+            didSet { if accent != oldValue { updateLine() } }
         }
         private var isHovering = false {
             didSet { updateLine() }
@@ -2333,7 +2435,7 @@ private struct ColumnResizeHandle: NSViewRepresentable {
         private func updateLine() {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            line.backgroundColor = NSColor.controlAccentColor.cgColor
+            line.backgroundColor = accent.cgColor
             line.isHidden = !(isHovering || isResizing)
             CATransaction.commit()
         }
@@ -2436,6 +2538,7 @@ private struct WidthTracker: ViewModifier {
 
 /// "Removed “Name”  Undo", floating above the toolbar for a few seconds after Remove Column.
 private struct UndoRemoveToast: View {
+    @Environment(\.deckAccent) private var deckAccent
     let title: String
     let backgroundColor: Color
     let borderColor: Color
@@ -2449,7 +2552,7 @@ private struct UndoRemoveToast: View {
             Button(action: undo) {
                 Text("Undo")
                     .fontWeight(.semibold)
-                    .foregroundColor(.accentColor)
+                    .foregroundColor(deckAccent)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -2631,13 +2734,14 @@ private struct KeyboardShortcutsView: View {
 /// A thin indeterminate bar along a column's title bar while its page loads. Still, at half
 /// opacity, when the user asked macOS to reduce motion.
 private struct ColumnLoadingBar: View {
+    @Environment(\.deckAccent) private var deckAccent
     private static let height: CGFloat = 2
     private static let period: TimeInterval = 1.2
 
     var body: some View {
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             Rectangle()
-                .fill(Color.accentColor)
+                .fill(deckAccent)
                 .opacity(0.5)
                 .frame(height: Self.height)
                 .accessibilityHidden(true)
@@ -2648,7 +2752,7 @@ private struct ColumnLoadingBar: View {
                 GeometryReader { geometry in
                     let segment = geometry.size.width * 0.3
                     Rectangle()
-                        .fill(Color.accentColor)
+                        .fill(deckAccent)
                         .frame(width: segment)
                         .offset(x: (geometry.size.width + segment) * phase - segment)
                 }
@@ -2695,6 +2799,7 @@ private struct ColumnLoadErrorView: View {
 /// Fills a profile column whose account isn't signed in, so it doesn't sit empty; styled like
 /// `ColumnLoadErrorView`.
 private struct ColumnSignInView: View {
+    @Environment(\.deckAccent) private var deckAccent
     let backgroundColor: Color
     let secondaryTextColor: Color
     let signIn: () -> Void
@@ -2703,7 +2808,7 @@ private struct ColumnSignInView: View {
         VStack(spacing: 10) {
             Image(systemName: "person.crop.circle")
                 .font(.system(size: 28))
-                .foregroundColor(.accentColor)
+                .foregroundColor(deckAccent)
             Text("Sign in to see this profile")
                 .font(.headline)
             Text("This account isn't signed in yet.")
@@ -2726,6 +2831,7 @@ private struct ColumnSignInView: View {
 /// profile column's card. Its own gestures win over the title bar's, so it never starts a drag nor
 /// scrolls the column to the top.
 private struct ColumnSignInChip: View {
+    @Environment(\.deckAccent) private var deckAccent
     /// The account's name; nil for the default session.
     let accountName: String?
     let signIn: () -> Void
@@ -2737,10 +2843,10 @@ private struct ColumnSignInChip: View {
     var body: some View {
         Text("Sign In")
             .font(.system(size: 11, weight: .semibold))
-            .foregroundColor(.accentColor)
+            .foregroundColor(deckAccent)
             .padding(.horizontal, 8)
             .frame(height: 18)
-            .overlay(Capsule().strokeBorder(Color.accentColor, lineWidth: 1))
+            .overlay(Capsule().strokeBorder(deckAccent, lineWidth: 1))
             .contentShape(Capsule())
             .fixedSize()
             .gesture(
@@ -3024,6 +3130,7 @@ private struct QuickOpenSheet: View {
 
 /// One row of the ⌘K sheet: a column (icon, title, account dot, shortcut) or the search.
 private struct QuickOpenRowView: View {
+    @Environment(\.deckAccent) private var deckAccent
     let row: QuickOpen.Row
     let isSelected: Bool
 
@@ -3036,7 +3143,7 @@ private struct QuickOpenRowView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 5)
-                .fill(isSelected ? Color.accentColor.opacity(0.2) : Color.clear))
+                .fill(isSelected ? deckAccent.opacity(0.2) : Color.clear))
         .contentShape(Rectangle())
     }
 

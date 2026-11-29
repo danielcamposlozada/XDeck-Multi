@@ -4,6 +4,8 @@
   --text-strong: #0f1419;
   --border: #eff3f4;
   --accent: #1d9bf0;
+  /* Text on the accent: white, or dark on light accents like Yellow (the main process picks it). */
+  --on-accent: #ffffff;
   /* 3.51:1 against white, 4.69:1 against the dark background (#17202A), 5.99:1 against black. */
   --switch-off: #7b8b98;
   --switch-dark: #606d7c;
@@ -95,7 +97,7 @@ button:disabled {
   border: 0;
   border-radius: 6px;
   background: var(--accent);
-  color: #ffffff;
+  color: var(--on-accent);
   font-weight: 600;
 }
 
@@ -263,7 +265,7 @@ button:disabled {
   white-space: nowrap;
 }
 
-/* The account's unread count, right after the name: 16 px tall, 11 px semibold, white on the accent. */
+/* The account's unread count, right after the name: 16 px tall, 11 px semibold, on the accent. */
 .title-bar .unread-pill {
   display: inline-flex;
   flex: none;
@@ -274,8 +276,8 @@ button:disabled {
   height: 16px;
   padding: 0 5px;
   border-radius: 8px;
-  background: #1d9bf0;
-  color: #ffffff;
+  background: var(--accent);
+  color: var(--on-accent);
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
@@ -1203,4 +1205,116 @@ kbd {
 
 #error code {
   color: var(--text-strong);
+}
+
+/* Themes: 3 cards per row, 112×76 each (a preview, then the name), and the accent swatches. */
+
+.sheet.themes {
+  width: auto;
+}
+
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 112px);
+  gap: 12px;
+}
+
+.theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 112px;
+  height: 76px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-strong);
+}
+
+.theme-card:focus-visible {
+  outline: none;
+}
+
+.theme-preview {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: 56px;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--theme-bg);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.theme-card:hover .theme-preview {
+  filter: brightness(1.06);
+}
+
+/* The selected card: a 2 px accent ring. */
+.theme-card[aria-checked='true'] .theme-preview {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.theme-card:focus-visible .theme-preview {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.theme-line {
+  width: 70%;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--theme-fg);
+}
+
+.theme-line.short {
+  width: 45%;
+  background: color-mix(in srgb, var(--theme-fg) 50%, transparent);
+}
+
+.theme-pill {
+  position: absolute;
+  right: 10px;
+  bottom: 9px;
+  width: 26px;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--theme-brand);
+}
+
+.theme-name {
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 14px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.accent-swatches {
+  display: flex;
+  gap: 12px;
+  padding: 2px;
+}
+
+/* 24 px circles; the selected one has a 2 px ring. */
+.swatch {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--swatch);
+}
+
+/* Theme Default: half the theme's brand color, half neutral. */
+.swatch.theme-default {
+  background: linear-gradient(135deg, var(--swatch) 50%, var(--switch-off) 50%);
+}
+
+.swatch[aria-checked='true'] {
+  box-shadow:
+    0 0 0 2px var(--sheet),
+    0 0 0 4px var(--text-strong);
 }

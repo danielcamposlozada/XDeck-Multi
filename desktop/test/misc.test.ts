@@ -56,7 +56,7 @@ describe('navigation', () => {
 
 describe('prefs', () => {
   it('falls back to the defaults', () => {
-    const defaults = { pageZoom: 1, isDarkMode: false, appearance: 'system', hideAds: false, showUnreadCounts: true };
+    const defaults = { pageZoom: 1, isDarkMode: false, appearance: 'system', hideAds: false, showUnreadCounts: true, theme: 'x', accentColor: null };
     expect(parsePrefs(null)).toEqual(defaults);
     expect(parsePrefs('garbage')).toEqual(defaults);
     expect(parsePrefs('{"pageZoom": 9, "isDarkMode": true, "hideAds": "yes", "showUnreadCounts": 0}')).toEqual({
@@ -65,8 +65,16 @@ describe('prefs', () => {
       appearance: 'dark',
       hideAds: false,
       showUnreadCounts: true,
+      theme: 'x',
+      accentColor: null,
     });
     expect(parsePrefs('{"showUnreadCounts": false}').showUnreadCounts).toBe(false);
+  });
+
+  it('reads the theme and the accent', () => {
+    expect(parsePrefs('{"theme": "nord", "accentColor": "#FFD400"}')).toMatchObject({ theme: 'nord', accentColor: '#ffd400' });
+    expect(parsePrefs('{"theme": "solarized", "accentColor": "red"}')).toMatchObject({ theme: 'x', accentColor: null });
+    expect(parsePrefs('{"accentColor": "#ffd400\'); alert(1); (\'"}').accentColor).toBeNull();
   });
 
   it('matches the system on new installs, and keeps the mode of older preferences', () => {
@@ -111,6 +119,8 @@ describe('window and active column', () => {
       appearance: 'light',
       hideAds: false,
       showUnreadCounts: true,
+      theme: 'x',
+      accentColor: null,
       window: { x: 10, y: 40, width: 900, height: 700, isMaximized: true, isFullScreen: false },
       activeColumnIndex: 3,
     });
@@ -120,6 +130,8 @@ describe('window and active column', () => {
       appearance: 'light',
       hideAds: false,
       showUnreadCounts: true,
+      theme: 'x',
+      accentColor: null,
     });
     expect(parsePrefs('{"window": {"x": "0", "y": 0, "width": 800, "height": 500}, "activeColumnIndex": 1.5}')).toEqual({
       pageZoom: 1,
@@ -127,6 +139,8 @@ describe('window and active column', () => {
       appearance: 'light',
       hideAds: false,
       showUnreadCounts: true,
+      theme: 'x',
+      accentColor: null,
     });
   });
 

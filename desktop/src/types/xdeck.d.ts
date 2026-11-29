@@ -17,12 +17,36 @@ declare namespace XDeckIpc {
     latest: string | null;
   }
 
+  type ThemeId = 'x' | 'nord' | 'dracula' | 'solarizedDark' | 'solarizedLight' | 'sepia' | 'highContrast';
+
+  /** A card of the Themes sheet: the theme's name and its preview's colors. */
+  interface ThemeCard {
+    id: ThemeId;
+    name: string;
+    bg: string;
+    fg: string;
+    brand: string;
+  }
+
+  /** The Themes sheet, while it is open. */
+  interface ThemesSheet {
+    cards: ThemeCard[];
+    theme: ThemeId;
+    /** null is Theme Default. */
+    accent: string | null;
+    /** The six accent swatches after Theme Default. */
+    accents: { name: string; color: string }[];
+  }
+
   type HostState =
     | { mode: 'loading'; background: string }
     | {
         mode: 'login';
         background: string;
         isDarkMode: boolean;
+        /** The app's own accent (the chosen one, else the theme's), and the text color on it. */
+        accent: string;
+        accentText: string;
         /** The account being signed in, named in the banner; null for the default account ("Sign in to 𝕏"). */
         accountLabel: string | null;
         /** "Account 2 of 3", when there is more than one account. */
@@ -36,6 +60,16 @@ declare namespace XDeckIpc {
         isDarkModeUpdating: boolean;
         /** Light, Dark or Match System (the switch's right-click menu). */
         appearance: 'light' | 'dark' | 'system';
+        /**
+         * The theme that sets 𝕏's mode, by name ("Nord"); the switch and its menu are disabled
+         * meanwhile. null with 𝕏 Default.
+         */
+        themeLock: string | null;
+        /** The app's own accent (the chosen one, else the theme's), and the text color on it. */
+        accent: string;
+        accentText: string;
+        /** The Themes sheet, while it is open. */
+        themes: ThemesSheet | null;
         hideAds: boolean;
         /** Total width of the columns, in CSS pixels of the host page. */
         contentWidth: number;
@@ -207,6 +241,11 @@ declare namespace XDeckIpc {
     | { type: 'columns-open' }
     | { type: 'shortcuts-open' }
     | { type: 'shortcuts-close' }
+    | { type: 'themes-open' }
+    | { type: 'themes-close' }
+    | { type: 'set-theme'; theme: ThemeId }
+    /** null is Theme Default. */
+    | { type: 'set-accent'; accent: string | null }
     | { type: 'columns-cancel' }
     | { type: 'rename-cancel' }
     /** Empty goes back to the default name. */

@@ -56,6 +56,9 @@ struct WebView: NSViewRepresentable {
     /// Whether 𝕏's side navigation is hidden. It can change while the page is open (columns were
     /// moved), and is then applied in place instead of rebuilding and reloading the web view.
     var isCompact: Bool? = nil
+    /// Picks 𝕏's theme and accent on the page (`WebViewConfigurations.setThemeScript`). When it
+    /// changes, it's applied in place too, like `isCompact`.
+    var themeScript: String? = nil
     /// Reports video downloads to the page's download buttons; runs again whenever the token changes.
     var downloadStatesScript: String? = nil
     var downloadStatesToken: Int = 0
@@ -108,6 +111,12 @@ struct WebView: NSViewRepresentable {
     }
 
     func updateNSView(_ webView: DeckWebView, context: Context) {
+        // First, so a reload in this same update already gets the new theme's scripts.
+        if themeScript != context.coordinator.lastThemeScript, let themeScript {
+            context.coordinator.lastThemeScript = themeScript
+            webView.evaluateJavaScript(themeScript)
+            replaceUserScripts(of: webView)
+        }
         if url != context.coordinator.lastUrl {
             context.coordinator.lastUrl = url
             context.coordinator.load(url, in: webView)
@@ -122,12 +131,7 @@ struct WebView: NSViewRepresentable {
         if isCompact != context.coordinator.lastIsCompact, let isCompact {
             context.coordinator.lastIsCompact = isCompact
             webView.evaluateJavaScript(WebViewConfigurations.setCompactScript(isCompact))
-            // Future loads (a refresh, a navigation) get the scripts for the new role too.
-            if let scripts = makeConfiguration?().userContentController.userScripts {
-                let controller = webView.configuration.userContentController
-                controller.removeAllUserScripts()
-                scripts.forEach(controller.addUserScript)
-            }
+            replaceUserScripts(of: webView)
         }
         if downloadStatesToken != context.coordinator.lastDownloadStatesToken, let downloadStatesScript {
             context.coordinator.lastDownloadStatesToken = downloadStatesToken
@@ -152,6 +156,14 @@ struct WebView: NSViewRepresentable {
         if webView.pageZoom != pageZoom {
             webView.pageZoom = CGFloat(pageZoom)
         }
+    }
+
+    /// Future loads (a refresh, a navigation) get the scripts for the column's current role and theme.
+    private func replaceUserScripts(of webView: WKWebView) {
+        guard let scripts = makeConfiguration?().userContentController.userScripts else { return }
+        let controller = webView.configuration.userContentController
+        controller.removeAllUserScripts()
+        scripts.forEach(controller.addUserScript)
     }
 
     /// The content controller holds its message handler strongly, so a removed column's web view
@@ -183,6 +195,7 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
     var refreshSwitch: Bool
     var lastHandledScriptToken: Int
     var lastIsCompact: Bool?
+    var lastThemeScript: String?
     var lastDownloadStatesToken: Int = 0
     var lastNavigationToken: Int
     var urlObservation: NSKeyValueObservation?
@@ -204,6 +217,7 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
         self.refreshSwitch = owner.refreshSwitch
         self.lastHandledScriptToken = owner.scriptExecutionToken
         self.lastIsCompact = owner.isCompact
+        self.lastThemeScript = owner.themeScript
         self.lastNavigationToken = owner.navigationRequest?.token ?? 0
         super.init()
     }

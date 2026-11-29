@@ -62,6 +62,8 @@ final class DeckCommands: ObservableObject {
         case setAutoRefresh(AppConfig.Column.Refresh?)
         case setShowUnreadCounts(Bool)
         case setAppearance(AppearanceMode)
+        case setTheme(String)
+        case setAccent(String?)
     }
 
     struct State: Equatable {
@@ -86,6 +88,11 @@ final class DeckCommands: ObservableObject {
         var appearanceMode: AppearanceMode = .system
         /// Whether the pages are still switching to the last light or dark chosen.
         var isAppearanceUpdating = false
+        var themeID = DeckTheme.x.id
+        /// The chosen accent; nil for the theme's own.
+        var accentHex: String? = nil
+        /// The theme that sets 𝕏's light or dark mode, if one is on; Appearance can't change then.
+        var appearanceThemeName: String? = nil
     }
 
     @Published var state = State()
@@ -139,6 +146,8 @@ struct DeckMenuCommands: Commands {
             Divider()
             showUnreadCountsItem
             appearanceMenu
+            themeMenu
+            accentMenu
             Divider()
         }
 
@@ -223,7 +232,34 @@ extension DeckMenuCommands {
                 ))
             }
         }
-        .disabled(!state.hasDeck || state.isAppearanceUpdating)
+        .disabled(!state.hasDeck || state.isAppearanceUpdating || state.appearanceThemeName != nil)
+        .help(state.appearanceThemeName.map { "Set by the \($0) theme" } ?? "")
+    }
+
+    private var themeMenu: some View {
+        let state = deck.state
+        return Menu("Theme") {
+            ForEach(DeckTheme.all) { theme in
+                Toggle(theme.name, isOn: Binding(
+                    get: { state.themeID == theme.id },
+                    set: { _ in deck.send(.setTheme(theme.id)) }
+                ))
+            }
+        }
+        .disabled(!state.hasDeck)
+    }
+
+    private var accentMenu: some View {
+        let state = deck.state
+        return Menu("Accent") {
+            ForEach(DeckAccent.all) { accent in
+                Toggle(accent.name, isOn: Binding(
+                    get: { state.accentHex == accent.hex },
+                    set: { _ in deck.send(.setAccent(accent.hex)) }
+                ))
+            }
+        }
+        .disabled(!state.hasDeck)
     }
 
     /// Auto Refresh for the active column.
