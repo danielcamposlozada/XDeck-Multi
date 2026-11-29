@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // The deck is one window; macOS's tab bar would only take space above the columns.
         NSWindow.allowsAutomaticWindowTabbing = false
+        // Before any view asks for them (the Typography and Post Font settings).
+        BundledFonts.register()
         let defaults = UserDefaults.standard
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("NSWindow Frame ") {
             defaults.removeObject(forKey: key)
@@ -64,6 +66,8 @@ final class DeckCommands: ObservableObject {
         case setAppearance(AppearanceMode)
         case setTheme(String)
         case setAccent(String?)
+        case setTypography(String)
+        case setPostFont(String)
     }
 
     struct State: Equatable {
@@ -93,6 +97,8 @@ final class DeckCommands: ObservableObject {
         var accentHex: String? = nil
         /// The theme that sets 𝕏's light or dark mode, if one is on; Appearance can't change then.
         var appearanceThemeName: String? = nil
+        var typographyID = DeckTypography.system.id
+        var postFontID = PostFont.x.id
     }
 
     @Published var state = State()
@@ -148,6 +154,8 @@ struct DeckMenuCommands: Commands {
             appearanceMenu
             themeMenu
             accentMenu
+            typographyMenu
+            postFontMenu
             Divider()
         }
 
@@ -262,6 +270,32 @@ extension DeckMenuCommands {
         .disabled(!state.hasDeck)
     }
 
+    private var typographyMenu: some View {
+        let state = deck.state
+        return Menu("Typography") {
+            ForEach(DeckTypography.all) { typography in
+                Toggle(typography.name, isOn: Binding(
+                    get: { state.typographyID == typography.id },
+                    set: { _ in deck.send(.setTypography(typography.id)) }
+                ))
+            }
+        }
+        .disabled(!state.hasDeck)
+    }
+
+    private var postFontMenu: some View {
+        let state = deck.state
+        return Menu("Post Font") {
+            ForEach(PostFont.all) { font in
+                Toggle(font.name, isOn: Binding(
+                    get: { state.postFontID == font.id },
+                    set: { _ in deck.send(.setPostFont(font.id)) }
+                ))
+            }
+        }
+        .disabled(!state.hasDeck)
+    }
+
     /// Auto Refresh for the active column.
     private var autoRefreshMenu: some View {
         Menu("Auto Refresh") {
@@ -308,14 +342,22 @@ private struct ColumnNumberShortcut: ViewModifier {
 
 /// Shown when settings.json can't be read, with a way to go fix it.
 struct ConfigErrorView: View {
+    @AppStorage(DeckTypography.storageKey) private var typographyID = DeckTypography.system.id
+
     var body: some View {
+        let typography = DeckTypography.named(typographyID)
+        return content(typography)
+    }
+
+    private func content(_ typography: DeckTypography) -> some View {
         VStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 40))
                 .foregroundColor(.orange)
             Text("Couldn't load settings.json")
-                .font(.title2.bold())
+                .font(typography.display(size: 17, fallback: .title2.bold()))
             Text("Check the file for a typo, or delete it and restart XDeck Multi to start over with the default columns.")
+                .font(typography.text(size: 13, fallback: .body))
                 .multilineTextAlignment(.center)
                 .foregroundColor(.secondary)
                 .frame(maxWidth: 380)

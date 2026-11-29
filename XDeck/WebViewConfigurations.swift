@@ -51,7 +51,15 @@ struct WebViewConfigurations {
         case videoDownload
         case applyTheme
         /// The generated call that picks the theme; goes right after `applyTheme`.
-        case setTheme(theme: String, accent: String?)
+        case setTheme(theme: String, accent: String?, accentText: String?)
+        /// The loading skeleton (shared/scripts/skeleton.js) and, right after it, its generated call.
+        case skeleton
+        case showSkeleton(kind: SkeletonKind, background: String, foreground: String, delay: Double)
+        case applyPostFont
+        /// The generated call that picks the Post Font; goes right after `applyPostFont`.
+        case setPostFont(id: String)
+        /// Tells the app which link a right click is on, for the "Open Link in…" menu items.
+        case contextLink
 
         var scriptContent: String {
             switch self {
@@ -67,7 +75,15 @@ struct WebViewConfigurations {
             case .detectMediaOverlay(let columnID): return WebViewConfigurations.detectMediaOverlay(columnID: columnID)
             case .videoDownload: return WebViewConfigurations.videoDownload
             case .applyTheme: return WebViewConfigurations.applyTheme
-            case .setTheme(let theme, let accent): return WebViewConfigurations.setThemeScript(theme: theme, accent: accent)
+            case .setTheme(let theme, let accent, let accentText):
+                return WebViewConfigurations.setThemeScript(theme: theme, accent: accent, accentText: accentText)
+            case .skeleton: return WebViewConfigurations.skeleton
+            case .showSkeleton(let kind, let background, let foreground, let delay):
+                return WebViewConfigurations.showSkeletonScript(
+                    kind: kind, background: background, foreground: foreground, delay: delay)
+            case .applyPostFont: return WebViewConfigurations.applyPostFont
+            case .setPostFont(let id): return WebViewConfigurations.setPostFontScript(id: id)
+            case .contextLink: return WebViewConfigurations.contextLink
             }
         }
 
@@ -75,13 +91,25 @@ struct WebViewConfigurations {
             switch self {
             case .findUserName, .findThemeColor, .clickForYouTab, .clickFollowingTab, .hideSideHeader, .hidePostArea, .hideAds, .hideBottomBar:
                 return true
-            case .global, .detectMediaOverlay, .videoDownload, .applyTheme, .setTheme:
+            case .global, .detectMediaOverlay, .videoDownload, .applyTheme, .setTheme, .applyPostFont, .setPostFont,
+                 .contextLink, .skeleton, .showSkeleton:
                 return false
             }
         }
     }
 
     static let handlerName = "handler";
+    /// Receives the link under a right click (`contextLink`), or "" when there's none.
+    static let contextLinkHandlerName = "contextLink"
+
+    /// Mac only: Electron gets the link from its own context-menu event. Capturing, so it runs before
+    /// 𝕏's own handlers, and before WebKit builds its menu.
+    private static let contextLink: String = """
+        document.addEventListener('contextmenu', (event) => {
+            const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+            webkit.messageHandlers.\(Self.contextLinkHandlerName).postMessage(link ? link.href : '');
+        }, true);
+        """
 
     static func makeConfiguration(onLoadScripts: [OnLoadScript], accountKey: String = "") -> WKWebViewConfiguration {
         let script = [
@@ -261,6 +289,38 @@ struct WebViewConfigurations {
                     bg: '#000000', bg2: '#0d0d0d', bg3: '#1a1a1a', fg: '#ffffff', fg2: '#e6e6e6', fg3: '#c7c7c7',
                     brand: '#ffd400', brandHover: '#ffe042', brandPressed: '#dcab00', onBrand: '#000000', border: '#8c8c8c',
                 },
+                catppuccinMocha: {
+                    bg: '#1e1e2e', bg2: '#313244', bg3: '#45475a', fg: '#cdd6f4', fg2: '#bac2de', fg3: '#9399b2',
+                    brand: '#cba6f7', brandHover: '#d5b8f9', brandPressed: '#b48ef0', onBrand: '#1e1e2e', border: '#45475a',
+                },
+                catppuccinLatte: {
+                    bg: '#eff1f5', bg2: '#e6e9ef', bg3: '#dce0e8', fg: '#4c4f69', fg2: '#5c5f77', fg3: '#6c6f85',
+                    brand: '#8839ef', brandHover: '#9a55f2', brandPressed: '#7429d6', onBrand: '#ffffff', border: '#ccd0da',
+                },
+                tokyoNight: {
+                    bg: '#1a1b26', bg2: '#24283b', bg3: '#2f3549', fg: '#c0caf5', fg2: '#a9b1d6', fg3: '#7f84a3',
+                    brand: '#7aa2f7', brandHover: '#8db0f8', brandPressed: '#6690e8', onBrand: '#1a1b26', border: '#3b4261',
+                },
+                gruvboxDark: {
+                    bg: '#282828', bg2: '#3c3836', bg3: '#504945', fg: '#ebdbb2', fg2: '#d5c4a1', fg3: '#a89984',
+                    brand: '#fe8019', brandHover: '#fe9440', brandPressed: '#d65d0e', onBrand: '#282828', border: '#504945',
+                },
+                gruvboxLight: {
+                    bg: '#fbf1c7', bg2: '#f2e5bc', bg3: '#ebdbb2', fg: '#3c3836', fg2: '#504945', fg3: '#7c6f64',
+                    brand: '#af3a03', brandHover: '#c24a0f', brandPressed: '#8f3002', onBrand: '#fbf1c7', border: '#d5c4a1',
+                },
+                rosePine: {
+                    bg: '#191724', bg2: '#1f1d2e', bg3: '#26233a', fg: '#e0def4', fg2: '#bfbbd9', fg3: '#908caa',
+                    brand: '#ebbcba', brandHover: '#f0cbc9', brandPressed: '#d9a3a1', onBrand: '#191724', border: '#403d52',
+                },
+                oneDark: {
+                    bg: '#282c34', bg2: '#2f343e', bg3: '#3a3f4b', fg: '#dcdfe4', fg2: '#abb2bf', fg3: '#8b919c',
+                    brand: '#61afef', brandHover: '#7bbdf2', brandPressed: '#4d9de0', onBrand: '#282c34', border: '#3e4451',
+                },
+                everforest: {
+                    bg: '#2d353b', bg2: '#343f44', bg3: '#3d484d', fg: '#d3c6aa', fg2: '#b9b096', fg3: '#939f91',
+                    brand: '#a7c080', brandHover: '#b5cb93', brandPressed: '#93ab6d', onBrand: '#2d353b', border: '#475258',
+                },
             };
 
             // Text on an accent color: dark on light accents (yellow), white on the others.
@@ -334,8 +394,9 @@ struct WebViewConfigurations {
             window.addEventListener('load', pinThemeColor);
 
             // name: a key of `themes`, or anything else for 𝕏's own look. accent: '#rrggbb' or null for the
-            // theme's own.
-            window.__xdeckSetTheme = (name, accent) => {
+            // theme's own. accentText: '#rrggbb' for links and accent-colored text when the accent itself is
+            // too light to read on the page (the lime on a light page), or null to use the accent.
+            window.__xdeckSetTheme = (name, accent, accentText) => {
                 const theme = themes[name] || null;
                 let tokens = theme ? themeTokens(theme) : {};
                 if (accent) {
@@ -346,6 +407,10 @@ struct WebViewConfigurations {
                         'color-mix(in srgb, ' + accent + ' 76%, ' + on + ')',
                         on
                     ));
+                    if (accentText) {
+                        tokens['--x-fg-brand'] = accentText;
+                        tokens['--x-blue-500'] = accentText;
+                    }
                 }
                 const declarations = Object.keys(tokens).map((key) => key + ': ' + tokens[key] + ' !important;').join(' ');
                 let style = document.getElementById('xdeck-theme');
@@ -354,7 +419,7 @@ struct WebViewConfigurations {
                     new MutationObserver((records, observer) => {
                         if (!document.documentElement) return;
                         observer.disconnect();
-                        window.__xdeckSetTheme(name, accent);
+                        window.__xdeckSetTheme(name, accent, accentText);
                     }).observe(document, { childList: true });
                     return;
                 }
@@ -378,10 +443,209 @@ struct WebViewConfigurations {
         """
 
     /// Picks the theme (and accent) on the page: at document start on every load, and on the page
-    /// already open when they change.
-    static func setThemeScript(theme: String, accent: String?) -> String {
-        let accentArgument = accent.map { "'\($0)'" } ?? "null"
-        return "window.__xdeckSetTheme && window.__xdeckSetTheme('\(theme)', \(accentArgument));"
+    /// already open when they change. Only a known theme id and '#rrggbb' colors reach the page
+    /// (anything else is 𝕏's own look, or null).
+    static func setThemeScript(theme: String, accent: String?, accentText: String?) -> String {
+        let themeArgument = DeckTheme.all.contains { $0.id == theme } ? theme : DeckTheme.x.id
+        let accentArgument = colorArgument(accent)
+        let accentTextArgument = accent == nil ? "null" : colorArgument(accentText)
+        return "window.__xdeckSetTheme && window.__xdeckSetTheme('\(themeArgument)', \(accentArgument), "
+            + "\(accentTextArgument));"
+    }
+
+    /// '#rrggbb' as a quoted JavaScript string, or null for anything else.
+    private static func colorArgument(_ hex: String?) -> String {
+        guard let hex = hex?.lowercased(), isHexColor(hex) else { return "null" }
+        return "'\(hex)'"
+    }
+
+    static func isHexColor(_ hex: String) -> Bool {
+        hex.count == 7 && hex.hasPrefix("#") && hex.dropFirst().allSatisfy(\.isHexDigit)
+    }
+
+    /// What a column's skeleton outlines (shared/scripts/skeleton.js).
+    enum SkeletonKind: String {
+        case timeline, notifications, search, explore, profile, page
+    }
+
+    // Covers a column's page while it loads with the outline of its content, in the page's colors,
+    // and fades away once 𝕏 draws its first item. Runs at document start; the generated
+    // showSkeletonScript call right after it mounts it (shared/scripts/skeleton.js).
+    private static let skeleton: String = """
+        (() => {
+            if (window.__xdeckSkeleton) return;
+            // While a column's page loads, covers it with the outline of what's coming (posts, notifications,
+            // trends…) in the page's colors, then fades it away once 𝕏 has drawn its first item (or after
+            // 10 s, so a column never stays covered). kind: 'timeline', 'notifications', 'search', 'explore',
+            // 'profile' or 'page'. bg, fg: '#rrggbb'. delay: seconds the shimmer waits, so columns ripple.
+            window.__xdeckSkeleton = (kind, bg, fg, delay) => {
+                const shownAt = Date.now();
+                const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                const block = 'color-mix(in srgb, ' + fg + ' 9%, ' + bg + ')';
+                const shine = 'color-mix(in srgb, ' + fg + ' 15%, ' + bg + ')';
+                const css = '#xdeck-skeleton { position: fixed; inset: 0; z-index: 2147483647; background: ' + bg + ';'
+                    + ' overflow: hidden; transition: opacity 200ms ease-out; }'
+                    + ' #xdeck-skeleton.xdeck-gone { opacity: 0; }'
+                    + ' #xdeck-skeleton .s { background: ' + block + '; border-radius: 6px; position: relative; overflow: hidden; }'
+                    + (reduced ? '' : ' #xdeck-skeleton .s::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%);'
+                        + ' background: linear-gradient(90deg, transparent, ' + shine + ', transparent);'
+                        + ' animation: xdeck-shimmer 1.4s ease-in-out ' + (Number(delay) || 0) + 's infinite; }'
+                        + ' @keyframes xdeck-shimmer { to { transform: translateX(100%); } }')
+                    + ' #xdeck-skeleton .row { display: grid; grid-template-columns: 40px 1fr; gap: 12px; padding: 12px 16px;'
+                    + ' border-bottom: 1px solid ' + block + '; }'
+                    + ' #xdeck-skeleton .lines { display: grid; gap: 9px; padding-top: 3px; }'
+                    + ' #xdeck-skeleton .av { width: 40px; height: 40px; border-radius: 50%; }'
+                    + ' #xdeck-skeleton .l { height: 10px; }'
+                    + ' #xdeck-skeleton .media { aspect-ratio: 16 / 9; border-radius: 16px; margin-top: 3px; }'
+                    + ' #xdeck-skeleton .acts { display: flex; justify-content: space-between; max-width: 85%; margin-top: 3px; }'
+                    + ' #xdeck-skeleton .acts .s { width: 28px; height: 8px; }'
+                    + ' #xdeck-skeleton .tabs { display: flex; gap: 28px; padding: 16px; border-bottom: 1px solid ' + block + '; }'
+                    + ' #xdeck-skeleton .tabs .s { width: 72px; height: 10px; }'
+                    + ' #xdeck-skeleton .box { height: 40px; border-radius: 999px; margin: 8px 16px; }'
+                    + ' #xdeck-skeleton .ic { width: 26px; height: 26px; justify-self: end; }'
+                    + ' #xdeck-skeleton .avs { display: flex; gap: 5px; }'
+                    + ' #xdeck-skeleton .avs .s { width: 30px; height: 30px; border-radius: 50%; }'
+                    + ' #xdeck-skeleton .banner { aspect-ratio: 3 / 1; border-radius: 0; }'
+                    + ' #xdeck-skeleton .pav { width: 84px; height: 84px; border-radius: 50%; margin: -42px 16px 0;'
+                    + ' outline: 4px solid ' + bg + '; }'
+                    + ' #xdeck-skeleton .pad { padding: 12px 16px; display: grid; gap: 10px; }';
+
+                const s = (cls, width) => '<div class="s ' + cls + '"' + (width ? ' style="width:' + width + '"' : '') + '></div>';
+                const acts = '<div class="acts">' + s('') + s('') + s('') + s('') + '</div>';
+                const post = (widths, media) => '<div class="row">' + s('av') + '<div class="lines">'
+                    + widths.map((width) => s('l', width)).join('') + (media ? s('media') : '') + acts + '</div></div>';
+                const notification = (avatars, widths) => '<div class="row">' + s('ic') + '<div class="lines"><div class="avs">'
+                    + new Array(avatars).fill(s('')).join('') + '</div>' + widths.map((width) => s('l', width)).join('') + '</div></div>';
+                const trend = (widths) => '<div class="pad">' + widths.map((width) => s('l', width)).join('') + '</div>';
+                const tabs = (count) => '<div class="tabs">' + new Array(count).fill(s('')).join('') + '</div>';
+                const posts = post(['55%', '95%', '80%'], true) + post(['45%', '90%', '60%'], false)
+                    + post(['50%', '85%', '92%', '40%'], false) + post(['40%', '70%'], true);
+                const layouts = {
+                    timeline: tabs(2) + posts,
+                    notifications: tabs(3) + notification(3, ['85%', '50%']) + notification(1, ['75%'])
+                        + post(['50%', '92%', '70%'], false) + notification(2, ['80%']) + notification(1, ['65%', '40%']),
+                    search: s('box') + tabs(4) + posts,
+                    explore: s('box') + tabs(4) + trend(['30%', '55%', '25%']) + trend(['35%', '45%', '20%'])
+                        + trend(['25%', '60%', '30%']) + trend(['30%', '50%', '25%']) + trend(['35%', '40%', '20%']),
+                    profile: s('banner') + s('pav') + '<div class="pad">' + s('l', '45%') + s('l', '30%') + s('l', '85%')
+                        + s('l', '60%') + '</div>' + tabs(4) + post(['50%', '90%', '70%'], false) + post(['45%', '80%'], true),
+                    page: '<div class="pad">' + s('l', '40%') + s('l', '95%') + s('l', '90%') + s('l', '70%') + '</div>'
+                        + '<div class="pad">' + s('media') + s('l', '85%') + s('l', '60%') + '</div>',
+                };
+
+                let overlay = null;
+                let finished = false;
+                const mount = () => {
+                    if (finished || overlay || !document.documentElement) return;
+                    const style = document.createElement('style');
+                    style.id = 'xdeck-skeleton-style';
+                    style.textContent = css;
+                    overlay = document.createElement('div');
+                    overlay.id = 'xdeck-skeleton';
+                    overlay.setAttribute('aria-hidden', 'true');
+                    overlay.innerHTML = layouts[kind] || layouts.page;
+                    document.documentElement.appendChild(style);
+                    document.documentElement.appendChild(overlay);
+                };
+                const remove = () => {
+                    const style = document.getElementById('xdeck-skeleton-style');
+                    if (overlay) overlay.remove();
+                    if (style) style.remove();
+                };
+                const finish = () => {
+                    if (finished) return;
+                    finished = true;
+                    observer.disconnect();
+                    if (!overlay) return;
+                    // At least 300 ms on screen, so a fast load doesn't flash it.
+                    setTimeout(() => {
+                        if (reduced) return remove();
+                        overlay.classList.add('xdeck-gone');
+                        setTimeout(remove, 220);
+                    }, Math.max(0, 300 - (Date.now() - shownAt)));
+                };
+
+                // Ready: 𝕏 drew its first list item, trend or form, or (outside 𝕏) the page loaded.
+                const isX = /(^|\\.)(x|twitter)\\.com$/.test(location.hostname);
+                const readySelector = '[data-testid="primaryColumn"] [data-testid="cellInnerDiv"], [data-testid="trend"],'
+                    + ' [data-testid="primaryColumn"] article, main article, input[name="text"], input[autocomplete="username"]';
+                const check = () => {
+                    mount();
+                    if (isX ? document.querySelector(readySelector) : document.readyState === 'complete') finish();
+                };
+                const observer = new MutationObserver(check);
+                observer.observe(document, { childList: true, subtree: true });
+                window.addEventListener('load', check);
+                setTimeout(finish, 10000);
+                check();
+            };
+        })();
+        """
+
+    /// Mounts the skeleton at document start. Colors that aren't '#rrggbb' fall back to 𝕏's dark
+    /// page; the delay (the shimmer's ripple across columns) stays between 0 and 1 second.
+    static func showSkeletonScript(kind: SkeletonKind, background: String, foreground: String, delay: Double) -> String {
+        let background = isHexColor(background.lowercased()) ? background.lowercased() : "#000000"
+        let foreground = isHexColor(foreground.lowercased()) ? foreground.lowercased() : "#e7e9ea"
+        let delay = delay.isFinite ? min(max(delay, 0), 1) : 0
+        let delayArgument = String(format: "%.2f", delay)
+        return "window.__xdeckSkeleton && window.__xdeckSkeleton('\(kind.rawValue)', '\(background)', "
+            + "'\(foreground)', \(delayArgument));"
+    }
+
+    // Sets the font of 𝕏's pages (Post Font). Runs at document start; the generated
+    // setPostFontScript call right after it picks the font (shared/scripts/applyPostFont.js).
+    private static let applyPostFont: String = """
+        (() => {
+            if (window.__xdeckSetPostFont) return;
+            // Sets the font of 𝕏's pages (Post Font). stack: a CSS font-family list, or null for 𝕏's own
+            // font. src: a data: URL with the woff2 of a font the app brings (it goes first in the list as
+            // 'XDeck Post'), or null for one the system has. 𝕏's policy allows fonts from data: URLs.
+            // SVG text (𝕏's icons) keeps its own font.
+            window.__xdeckSetPostFont = (stack, src) => {
+                if (!document.documentElement) {
+                    // Too early for any element: try again once the root exists.
+                    new MutationObserver((records, observer) => {
+                        if (!document.documentElement) return;
+                        observer.disconnect();
+                        window.__xdeckSetPostFont(stack, src);
+                    }).observe(document, { childList: true });
+                    return;
+                }
+                let style = document.getElementById('xdeck-post-font');
+                if (!style) {
+                    style = document.createElement('style');
+                    style.id = 'xdeck-post-font';
+                    (document.head || document.documentElement).appendChild(style);
+                }
+                if (!stack) {
+                    style.textContent = '';
+                    return;
+                }
+                const face = src
+                    ? "@font-face { font-family: 'XDeck Post'; src: url(" + src + ") format('woff2');"
+                        + ' font-weight: 100 900; font-style: normal; font-display: swap; } '
+                    : '';
+                const family = (src ? "'XDeck Post', " : '') + stack;
+                style.textContent = face + 'body, body *:not(svg):not(svg *) { font-family: ' + family + ' !important; }';
+            };
+        })();
+        """
+
+    private static var postFontScripts: [String: String] = [:]
+
+    /// Picks the Post Font on the page: at document start on every load, and on the pages already
+    /// open when it changes. Only the fixed fonts of `PostFont.all` reach the page (any other id is
+    /// 𝕏 Default), with the bundled file as a data URL. Cached, so the same font is the same string.
+    static func setPostFontScript(id: String) -> String {
+        let font = PostFont.named(id)
+        if let cached = postFontScripts[font.id] { return cached }
+        let stack = font.stack.map { "\"\($0)\"" } ?? "null"
+        let src = font.stack == nil ? nil : font.file.flatMap(BundledFonts.base64(of:))
+        let srcArgument = src.map { "\"data:font/woff2;base64,\($0)\"" } ?? "null"
+        let script = "window.__xdeckSetPostFont && window.__xdeckSetPostFont(\(stack), \(srcArgument));"
+        postFontScripts[font.id] = script
+        return script
     }
 
     // Adds a download button to 𝕏 videos and GIFs. Runs at document start, so it sees the API

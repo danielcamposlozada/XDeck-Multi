@@ -7,6 +7,7 @@ import {
   Menu,
   WebContentsView,
   app,
+  clipboard,
   dialog,
   ipcMain,
   nativeImage,
@@ -15,6 +16,7 @@ import {
   screen,
   session,
   shell,
+  type ContextMenuParams,
   type IpcMainEvent,
   type Session,
   type WebContents,
@@ -61,7 +63,7 @@ import {
   type LayoutInput,
 } from './layout';
 import { isLoadFailure, loadErrorText, shouldAutoRecover } from './loading';
-import { decideNavigation, isWebUrl } from './navigation';
+import { decideNavigation, isWebUrl, isXLink } from './navigation';
 import {
   MAX_ZOOM,
   MIN_ZOOM,
@@ -83,17 +85,30 @@ import {
   nightModeScript,
   type ScriptLibrary,
 } from './scripts';
+import { skeletonCallScript, skeletonDelay, skeletonKind } from './skeleton';
 import {
   ACCENTS,
+  accentTextOn,
   effectiveAccent,
   isThemeId,
   normalizeAccent,
+  pageColors,
   textOnAccent,
   themeById,
   themeCallScript,
   themeCards,
   type ThemeId,
 } from './themes';
+import {
+  POST_FONTS,
+  TYPOGRAPHIES,
+  isPostFontId,
+  isTypographyId,
+  postFontCallScript,
+  type FontLoader,
+  type PostFontId,
+  type TypographyId,
+} from './typography';
 import { badgeText, parseUnreadCount, unreadPillIndices, unreadText, type UnreadCount } from './unread';
 import {
   LATEST_RELEASE_URL,
@@ -139,6 +154,8 @@ export interface DeckOptions {
   configDirectory: string;
   settingsPath: string;
   library: ScriptLibrary;
+  /** The fonts of Post Font, as data: URLs (typography.ts). */
+  loadFont: FontLoader;
   prefsPath: string;
   prefs: Prefs;
   userAgent: string;
@@ -914,7 +931,7 @@ export class Deck {
         webSecurity: true,
       },
     });
-    view.setBackgroundColor(this.background);
+    view.setBackgroundColor(this.pageBackground());
     const contents = view.webContents;
     this.attachCommonHandlers(contents);
     contents.setZoomFactor(this.options.prefs.pageZoom);
@@ -934,7 +951,93 @@ export class Deck {
       event.preventDefault();
       if (decision === 'external') void shell.openExternal(event.url);
     });
+    contents.on('context-menu', (_event, params) => {
+      this.showPageMenu(contents, params);
+    });
     return view;
+  }
+
+  /**
+   * Right click in a column's page: for links, Open Link in New Column and Open Link in Column ▸
+   * (X pages only), Open Link in Browser and Copy Link; Copy for selected text.
+   */
+  private showPageMenu(contents: WebContents, params: ContextMenuParams): void {
+    const info = this.pages.get(contents.id);
+    if (info?.kind !== 'column' || this.mode !== 'deck') return;
+    const sourceId = info.id;
+    const link = params.linkURL;
+    const template: Electron.MenuItemConstructorOptions[] = [];
+    if (isXLink(link)) {
+      template.push({
+        label: 'Open Link in New Column',
+        click: () => {
+          this.openLinkInNewColumn(sourceId, link);
+        },
+      });
+      const showsAccount = this.deckAccounts().length > 1;
+      const targets = this.entries.filter((entry) => entry.id !== sourceId && entry.view !== null);
+      if (targets.length > 0) {
+        template.push({
+          label: 'Open Link in Column',
+          submenu: targets.map((entry) => {
+            const account = (entry.column.account ?? '').trim();
+            const title = columnTitle(entry.column);
+            return {
+              label:
+                showsAccount && isXColumn(entry.column)
+                  ? `${title} · ${account === '' ? 'Default account' : account}`
+                  : title,
+              click: () => {
+                this.openLinkInColumn(entry.id, link);
+              },
+            };
+          }),
+        });
+      }
+    }
+    if (isWebUrl(link)) {
+      template.push(
+        {
+          label: 'Open Link in Browser',
+          click: () => {
+            void shell.openExternal(link);
+          },
+        },
+        {
+          label: 'Copy Link',
+          click: () => {
+            void clipboard.writeText(link);
+          },
+        },
+      );
+    }
+    if (params.selectionText.trim() !== '') {
+      if (template.length > 0) template.push({ type: 'separator' });
+      template.push({ role: 'copy' });
+    }
+    if (template.length > 0) Menu.buildFromTemplate(template).popup();
+  }
+
+  /** A column for the link right after the one it was in, with the same account. */
+  private openLinkInNewColumn(sourceId: number, link: string): void {
+    if (this.mode !== 'deck') return;
+    const index = this.entries.findIndex((entry) => entry.id === sourceId);
+    const source = this.entries[index];
+    const column: Column = { type: 'custom', url: link };
+    const account = source?.column.account?.trim() ?? '';
+    if (account !== '') column.account = account;
+    this.insertColumn(column, index === -1 ? this.entries.length : index + 1);
+  }
+
+  /** The column goes to the link (Back brings it back to where it was) and becomes active. */
+  private openLinkInColumn(targetId: number, link: string): void {
+    if (this.mode !== 'deck') return;
+    const index = this.entries.findIndex((entry) => entry.id === targetId);
+    const view = this.entries[index]?.view;
+    if (view == null || view.webContents.isDestroyed()) return;
+    void view.webContents.loadURL(link).catch(() => undefined);
+    this.setActiveColumn(targetId);
+    this.focusColumn(index);
   }
 
   private entryById(id: number): ColumnEntry | undefined {
@@ -1137,10 +1240,16 @@ export class Deck {
     const background = this.background;
     switch (this.mode) {
       case 'loading':
-        return { mode: 'loading', background };
+        return { mode: 'loading', background, typography: prefs.typography };
       case 'error': {
         const message = 'error' in this.options.config ? this.options.config.error : '';
-        return { mode: 'error', background, message, settingsPath: this.options.settingsPath };
+        return {
+          mode: 'error',
+          background,
+          typography: prefs.typography,
+          message,
+          settingsPath: this.options.settingsPath,
+        };
       }
       case 'login': {
         const config = this.config;
@@ -1152,6 +1261,7 @@ export class Deck {
         return {
           mode: 'login',
           background,
+          typography: prefs.typography,
           isDarkMode: prefs.isDarkMode,
           ...this.accentState(),
           accountLabel: key === '' ? null : key,
@@ -1170,6 +1280,7 @@ export class Deck {
         return {
           mode: 'deck',
           background,
+          typography: prefs.typography,
           isDarkMode: prefs.isDarkMode,
           isDarkModeUpdating: this.isDarkModeUpdating,
           appearance: prefs.appearance,
@@ -1181,6 +1292,9 @@ export class Deck {
                 theme: prefs.theme,
                 accent: prefs.accentColor,
                 accents: ACCENTS.map((accent) => ({ ...accent })),
+                typographies: TYPOGRAPHIES.map((typography) => ({ ...typography })),
+                postFonts: POST_FONTS.map(({ id, name }) => ({ id, name })),
+                postFont: prefs.postFont,
               }
             : null,
           hideAds: prefs.hideAds,
@@ -1366,6 +1480,12 @@ export class Deck {
         break;
       case 'set-accent':
         this.setAccent(action.accent === null ? null : normalizeAccent(action.accent));
+        break;
+      case 'set-typography':
+        if (isTypographyId(action.typography)) this.setTypography(action.typography);
+        break;
+      case 'set-post-font':
+        if (isPostFontId(action.postFont)) this.setPostFont(action.postFont);
         break;
       case 'columns-cancel':
         this.closeColumnsDialog();
@@ -2196,8 +2316,21 @@ export class Deck {
         hideAds: prefs.hideAds,
         theme: prefs.theme,
         accent: prefs.accentColor,
+        isDarkMode: prefs.isDarkMode,
+        postFontCall: postFontCallScript(prefs.postFont, this.options.loadFont),
+        skeletonCall: this.skeletonCall(column, index),
       }),
     );
+  }
+
+  /**
+   * The loading skeleton of a column's page, in the page's colors, at the start of every page the
+   * column loads (first load, Reload Column, Try Again, crash recovery, Refresh, Auto Refresh,
+   * Open Link in Column). Never on the login screen.
+   */
+  private skeletonCall(column: Column, index: number): string | null {
+    const { bg, fg } = pageColors(this.options.prefs.theme, this.options.prefs.isDarkMode);
+    return skeletonCallScript(skeletonKind(column), bg, fg, skeletonDelay(index));
   }
 
   private readonly onPageMessage = (event: IpcMainEvent, raw: unknown): void => {
@@ -2220,6 +2353,7 @@ export class Deck {
         const color = normalizeThemeColor(message.body);
         if (color === null) return;
         const changed = color !== this.background;
+        const wasDarkMode = this.options.prefs.isDarkMode;
         this.setBackground(color);
         const { prefs } = this.options;
         const theme = themeById(prefs.theme);
@@ -2234,6 +2368,11 @@ export class Deck {
           prefs.isDarkMode = isDarkThemeColor(color);
         }
         if (changed) this.savePrefs();
+        if (prefs.isDarkMode !== wasDarkMode) {
+          // 𝕏's mode changed in place: links in the accent are picked against the new background.
+          this.broadcast(themeCallScript(prefs.theme, prefs.accentColor, prefs.isDarkMode), true);
+          this.updatePageBackgrounds();
+        }
         if (info.kind === 'column') this.setDarkModeUpdating(false);
         // Every X column reports the theme, so only redraw when something changed.
         if (changed || info.kind === 'column') this.sendState();
@@ -2306,6 +2445,22 @@ export class Deck {
     this.background = color;
     this.window.setBackgroundColor(color);
     this.host.setBackgroundColor(color);
+    this.updatePageBackgrounds();
+  }
+
+  /**
+   * What a page's view shows before its document exists: the page's own background (the same as
+   * the skeleton's), so a load never flashes white or another theme's color.
+   */
+  private pageBackground(): string {
+    return pageColors(this.options.prefs.theme, this.options.prefs.isDarkMode).bg;
+  }
+
+  private updatePageBackgrounds(): void {
+    const color = this.pageBackground();
+    for (const view of this.pageViews()) {
+      if (!view.webContents.isDestroyed()) view.setBackgroundColor(color);
+    }
   }
 
   private setDarkModeUpdating(isUpdating: boolean): void {
@@ -2424,9 +2579,15 @@ export class Deck {
     return bg === null ? defaultBackground(isDarkMode) : bg.toUpperCase();
   }
 
-  private accentState(): { accent: string; accentText: string } {
+  /**
+   * The app's accent: fills use `accent` with `onAccent` text; lines and accent-colored text use
+   * `accentText`, the accent made readable on the app's background when it's too light (lime on white).
+   */
+  private accentState(): { accent: string; onAccent: string; accentText: string } {
     const accent = effectiveAccent(this.options.prefs.theme, this.options.prefs.accentColor);
-    return { accent, accentText: textOnAccent(accent) };
+    // 𝕏 can report '#FFF'.
+    const background = this.background.replace(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i, '#$1$1$2$2$3$3');
+    return { accent, onAccent: textOnAccent(accent), accentText: accentTextOn(accent, background) ?? accent };
   }
 
   /** Every 𝕏 column changes in place; only a theme for 𝕏's other mode reloads them (dark-mode path). */
@@ -2436,7 +2597,8 @@ export class Deck {
     const wasThemed = themeById(prefs.theme).isDark !== null;
     prefs.theme = id;
     this.savePrefs();
-    this.broadcast(themeCallScript(id, prefs.accentColor), true);
+    this.broadcast(themeCallScript(id, prefs.accentColor, prefs.isDarkMode), true);
+    this.updatePageBackgrounds();
     if (themeById(id).isDark === null) {
       if (wasThemed) {
         this.isRestoringAppearance = true;
@@ -2454,7 +2616,26 @@ export class Deck {
     if (this.mode !== 'deck' || prefs.accentColor === accent) return;
     prefs.accentColor = accent;
     this.savePrefs();
-    this.broadcast(themeCallScript(prefs.theme, accent), true);
+    this.broadcast(themeCallScript(prefs.theme, accent, prefs.isDarkMode), true);
+    this.sendState();
+  }
+
+  /** The app's own fonts: only the host page changes (host.css, data-typography). */
+  private setTypography(id: TypographyId): void {
+    const { prefs } = this.options;
+    if (prefs.typography === id) return;
+    prefs.typography = id;
+    this.savePrefs();
+    this.sendState();
+  }
+
+  /** 𝕏's font, in place in every 𝕏 column (no reload). */
+  private setPostFont(id: PostFontId): void {
+    const { prefs } = this.options;
+    if (this.mode !== 'deck' || prefs.postFont === id) return;
+    prefs.postFont = id;
+    this.savePrefs();
+    this.broadcast(postFontCallScript(id, this.options.loadFont), true);
     this.sendState();
   }
 

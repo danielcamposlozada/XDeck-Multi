@@ -181,6 +181,10 @@ struct ContentView: View {
     @AppStorage("theme") var themeID: String = DeckTheme.x.id
     /// The chosen accent ('#rrggbb'), or nil for the theme's own.
     @AppStorage("accentColor") var accentColorHex: String?
+    /// The typography of the deck's own views (see `DeckTypography`); System unless one was chosen.
+    @AppStorage(DeckTypography.storageKey) var typographyID: String = DeckTypography.system.id
+    /// The font of 𝕏's pages (see `PostFont`); 𝕏's own unless one was chosen.
+    @AppStorage(PostFont.storageKey) var postFontID: String = PostFont.x.id
 
     @State var isShowingAlert: Bool = false
     @State var alertMessage: String? = nil
@@ -475,7 +479,7 @@ struct ContentView: View {
             let fraction = VideoDownload.combinedFraction(of: active)
             HStack(spacing: 8) {
                 Image(systemName: "arrow.down.circle")
-                    .foregroundColor(deckAccent)
+                    .foregroundColor(deckAccentText)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(active.count == 1 ? "Downloading \(active[0].fileName)" : "Downloading \(active.count) videos")
                         .lineLimit(1)
@@ -483,14 +487,16 @@ struct ContentView: View {
                     if let fraction {
                         ProgressView(value: fraction)
                             .progressViewStyle(.linear)
+                            .tint(deckAccentText)
                     } else {
                         ProgressView()
                             .progressViewStyle(.linear)
+                            .tint(deckAccentText)
                     }
                 }
                 .frame(width: 200)
                 Text(VideoDownload.progressText(of: active))
-                    .monospacedDigit()
+                    .font(typography.numeric(size: 13))
                     .foregroundColor(Self.textColor(for: backgroundColor))
             }
             .padding(.horizontal, 10)
@@ -801,7 +807,9 @@ struct ContentView: View {
             isAppearanceUpdating: isDarkModeUpdating,
             themeID: currentTheme.id,
             accentHex: chosenAccent,
-            appearanceThemeName: appearanceTheme?.name)
+            appearanceThemeName: appearanceTheme?.name,
+            typographyID: typography.id,
+            postFontID: postFont.id)
     }
 
     /// Carries out a menu bar command. The menus already disable what can't apply right now.
@@ -853,6 +861,8 @@ struct ContentView: View {
         case .setAppearance(let mode): setAppearance(mode)
         case .setTheme(let id): setTheme(DeckTheme.named(id))
         case .setAccent(let hex): accentColorHex = DeckAccent.saved(hex)
+        case .setTypography(let id): typographyID = DeckTypography.named(id).id
+        case .setPostFont(let id): postFontID = PostFont.named(id).id
         }
     }
 
@@ -1046,6 +1056,48 @@ struct ContentView: View {
         }
     }
 
+    /// The columns a right-clicked link can be opened in: every other column with a page of its
+    /// own, by name (and account, with more than one).
+    private func linkTargets(besides column: AppConfig.Column) -> [LinkTarget] {
+        let showsAccount = hasMultipleAccounts
+        return appConfig.columns.filter { $0.id != column.id && columnHasPage($0) }.map { other in
+            let account = other.account?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let title = showsAccount && other.isXColumn
+                ? "\(other.displayTitle) · \(account.isEmpty ? "Default account" : account)"
+                : other.displayTitle
+            return LinkTarget(id: other.id, title: title)
+        }
+    }
+
+    /// "Open Link in New Column" (no target: a column for the link, right after the one it was in,
+    /// with the same account) or "Open Link in Column ▸" (the target goes to the link, and Back
+    /// brings it back).
+    private func openLink(_ link: URL, from sourceID: UUID, in targetID: UUID?) {
+        guard draggingColumnID == nil else { return }
+        if let targetID {
+            guard let target = appConfig.columns.first(where: { $0.id == targetID }) else { return }
+            navigate(target, .open(link))
+            // Later, so the focus request doesn't replace the open one before the column gets it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                guard let target = appConfig.columns.first(where: { $0.id == targetID }) else { return }
+                goToColumn(target)
+            }
+            return
+        }
+        var columns = appConfig.columns
+        let sourceIndex = columns.firstIndex { $0.id == sourceID }
+        let account = sourceIndex.map { columns[$0].account } ?? activeColumn?.account
+        let column = AppConfig.Column(type: .custom, url: link.absoluteString, account: account)
+        columns.insert(column, at: sourceIndex.map { $0 + 1 } ?? columns.endIndex)
+        withAnimation(reorderAnimation) {
+            applyColumns(columns)
+        }
+        activeColumnID = column.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            goToColumn(column)
+        }
+    }
+
     /// The column the column commands act on; the first one until another becomes active.
     private var activeColumn: AppConfig.Column? {
         appConfig.columns.first { $0.id == activeColumnID } ?? appConfig.columns.first
@@ -1113,7 +1165,7 @@ struct ContentView: View {
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(deckAccent)
+                        .foregroundColor(deckAccentText)
                         .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
@@ -1126,9 +1178,9 @@ struct ContentView: View {
                 .font(.system(size: 10, weight: .semibold))
                 .opacity(isDragging ? 1 : 0.55)
             Image(systemName: column.displaySystemImage)
-                .foregroundColor(isActive ? deckAccent : Self.textColor(for: backgroundColor))
+                .foregroundColor(isActive ? deckAccentText : Self.textColor(for: backgroundColor))
             Text(title)
-                .fontWeight(.semibold)
+                .font(typography.display(size: 12, fallback: .system(size: 12, weight: .semibold)))
                 .lineLimit(1)
                 .truncationMode(.middle)
             if let unread {
@@ -1173,7 +1225,7 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             if isActive {
                 Rectangle()
-                    .fill(deckAccent)
+                    .fill(deckAccentText)
                     .frame(height: 2)
                     .accessibilityHidden(true)
             }
@@ -1188,7 +1240,7 @@ struct ContentView: View {
         .background(
             deckAccent.opacity(isDragging ? 0.16 : 0.3)
                 .opacity(isDragging || isFlashing ? 1 : 0))
-        .foregroundColor(isDragging ? deckAccent : Self.textColor(for: backgroundColor))
+        .foregroundColor(isDragging ? deckAccentText : Self.textColor(for: backgroundColor))
         .clipped()
         .contentShape(Rectangle())
         // set() rather than push()/pop(): unbalanced hover events (a drag, a sheet opening) can't
@@ -1338,7 +1390,7 @@ struct ContentView: View {
     private func resizeHandle(for column: AppConfig.Column) -> some View {
         ColumnResizeHandle(
             isResizing: columnResize?.columnID == column.id,
-            accent: NSColor(deckAccent),
+            accent: NSColor(deckAccentText),
             onChanged: { translation in updateColumnResize(column, translation: translation) },
             onEnded: { endColumnResize(column) },
             onReset: { setColumnWidth(column.id, to: .normal) })
@@ -1349,7 +1401,7 @@ struct ContentView: View {
     /// The width being dragged, in points at 100% zoom, or "Default" where it snaps to the default.
     private func resizeLabel(_ resize: ColumnResize) -> some View {
         Text(resize.isAtDefault ? "Default" : "\(Int(resize.width.rounded()))")
-            .font(.system(size: 11).monospacedDigit())
+            .font(typography.numeric(size: 11))
             .foregroundColor(Self.textColor(for: backgroundColor))
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
@@ -1429,22 +1481,28 @@ struct ContentView: View {
         }()
 
         if let url {
+            let skeleton = skeletonScript(for: column)
+            let pageBackground = Color(hex: pageColors.background)
             WebView(
                 url: url, alertMessage: $alertMessage,
                 messageFromWebView: $webViewMessage,
                 scriptExecutionRequest: scriptExecutionRequest,
                 scriptExecutionToken: scriptExecutionToken,
                 refreshSwitch: refreshSwitch,
-                makeConfiguration: { [hideAds, pageTheme = currentTheme.id, pageAccent = chosenAccent] in
+                makeConfiguration: {
+                    [hideAds, pageTheme = currentTheme.id, themeAccent = pageAccent, themeAccentText = pageAccentText,
+                     pageFont = postFont.id] in
+                    // The skeleton first, so it covers the page as soon as the document has a root.
                     var scripts: [WebViewConfigurations.OnLoadScript] = [
-                        .global, .detectMediaOverlay(columnID: column.id.uuidString),
+                        .global, .skeleton, skeleton, .detectMediaOverlay(columnID: column.id.uuidString),
                     ]
                     if column.isXColumn {
                         // Every 𝕏 column reports the theme (they all share it), so no column has to
                         // be rebuilt when a different one becomes the leftmost.
                         scripts.append(contentsOf: [
-                            .applyTheme, .setTheme(theme: pageTheme, accent: pageAccent),
-                            .findThemeColor, .hideBottomBar, .videoDownload,
+                            .applyTheme, .setTheme(theme: pageTheme, accent: themeAccent, accentText: themeAccentText),
+                            .applyPostFont, .setPostFont(id: pageFont),
+                            .findThemeColor, .hideBottomBar, .videoDownload, .contextLink,
                         ])
                         if !showsSideHeader {
                             scripts.append(contentsOf: [.hideSideHeader, .hidePostArea])
@@ -1458,6 +1516,10 @@ struct ContentView: View {
                 },
                 isCompact: column.isXColumn ? !showsSideHeader : nil,
                 themeScript: column.isXColumn ? themeScript : nil,
+                postFontScript: column.isXColumn ? postFontScript : nil,
+                skeletonScript: skeleton.scriptContent,
+                pageBackground: NSColor(pageBackground),
+                pageDrawsOwnBackground: column.isXColumn,
                 downloadStatesScript: downloadStatesToken == 0 ? nil : downloadStatesScript,
                 downloadStatesToken: downloadStatesToken,
                 onCanGoBackChange: { [columnID = column.id] canGoBack in
@@ -1491,8 +1553,15 @@ struct ContentView: View {
                 },
                 onIdleCheck: { [columnID = column.id] isIdle in
                     idleCheckDidFinish(columnID, isIdle: isIdle)
+                },
+                linkTargets: linkTargets(besides: column),
+                onOpenLink: { [columnID = column.id] link, targetID in
+                    openLink(link, from: columnID, in: targetID)
                 }
             )
+            // Behind the web view, which draws no background of its own until its page paints, so
+            // a load starts in the page's colors rather than white.
+            .background(pageBackground)
             // An overlay, not a replacement, so the web view (and its page) stays in place.
             .overlay {
                 columnProblemCard(column)
@@ -1577,7 +1646,7 @@ struct ContentView: View {
                                                     // opaque backing, since the web view itself can't cast one.
                                                     .overlay {
                                                         if isDragging {
-                                                            Rectangle().strokeBorder(deckAccent, lineWidth: 2)
+                                                            Rectangle().strokeBorder(deckAccentText, lineWidth: 2)
                                                         }
                                                     }
                                                     .background(
@@ -1596,7 +1665,7 @@ struct ContentView: View {
                                                                 .overlay(
                                                                     RoundedRectangle(cornerRadius: 10)
                                                                         .strokeBorder(
-                                                                            deckAccent.opacity(0.55),
+                                                                            deckAccentText.opacity(0.55),
                                                                             style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
                                                                 )
                                                                 .padding(8)
@@ -1696,6 +1765,7 @@ struct ContentView: View {
                                         }
                                         .popover(isPresented: $isShowingThemes, arrowEdge: .top) {
                                             themesView
+                                                .environment(\.deckTypography, typography)
                                         }
 
                                         toolbarDivider
@@ -1710,7 +1780,7 @@ struct ContentView: View {
                                                 pageZoom = 1
                                             } label: {
                                                 Text("\(Int((pageZoom * 100).rounded()))%")
-                                                    .monospacedDigit()
+                                                    .font(typography.numeric(size: 13))
                                                     .frame(minWidth: 42)
                                                     .contentShape(Rectangle())
                                             }
@@ -1743,6 +1813,7 @@ struct ContentView: View {
                                         }
                                         .popover(isPresented: $isShowingShortcuts, arrowEdge: .top) {
                                             KeyboardShortcutsView(showsFitWindow: isWindowFittingEnabled)
+                                                .environment(\.deckTypography, typography)
                                         }
 
                                         toolbarDivider
@@ -1842,16 +1913,19 @@ struct ContentView: View {
                             hideUndoToast()
                             applyColumns(columns)
                         }
+                        .environment(\.deckTypography, typography)
                     }
                     .sheet(isPresented: $isShowingQuickSearch) {
                         QuickOpenSheet(
                             columns: quickOpenColumns, accounts: quickSearchAccounts,
                             onGoTo: goToColumnFromQuickOpen, onSearch: addSearchColumn)
+                        .environment(\.deckTypography, typography)
                     }
                     .sheet(item: $renamingColumn) { column in
                         RenameColumnSheet(title: column.displayTitle) { newTitle in
                             renameColumn(column.id, to: newTitle)
                         }
+                        .environment(\.deckTypography, typography)
                     }
                     .background {
                         WindowFrameKeeper(restoredFrame: Self.launchWindowFrame)
@@ -1867,6 +1941,8 @@ struct ContentView: View {
                     .modifier(WidthTracker(width: geometry.size.width, trackedWidth: $columnsAreaWidth))
                     .colorScheme(isDarkMode ? .dark : .light)
                     .environment(\.deckAccent, deckAccent)
+                    .environment(\.deckAccentText, deckAccentText)
+                    .environment(\.deckTypography, typography)
                     // The onChange modifiers for loginViewMessage, webViewMessage, and alertMessage remain unchanged.
                     .onChange(of: loginViewMessage) { loginViewMessage in
                         if let messageText = loginViewMessage,
@@ -2250,10 +2326,21 @@ private struct DeckAccentKey: EnvironmentKey {
     static let defaultValue = Color(hex: DeckTheme.x.brand)
 }
 
+/// The deck's accent for text and lines (links, rings, the active column's line, progress bars):
+/// the accent, or a darker shade where it's too light to read on the deck's background.
+private struct DeckAccentTextKey: EnvironmentKey {
+    static let defaultValue = Color(hex: AccentContrast.limeText)
+}
+
 extension EnvironmentValues {
     var deckAccent: Color {
         get { self[DeckAccentKey.self] }
         set { self[DeckAccentKey.self] = newValue }
+    }
+
+    var deckAccentText: Color {
+        get { self[DeckAccentTextKey.self] }
+        set { self[DeckAccentTextKey.self] = newValue }
     }
 }
 
@@ -2269,21 +2356,93 @@ extension ContentView {
         currentTheme.isDark == nil ? nil : currentTheme
     }
 
-    /// The accent of the deck's own views: the chosen one, or the theme's (𝕏's blue for 𝕏 Default).
-    fileprivate var deckAccent: Color {
-        Color(hex: chosenAccent ?? currentTheme.brand)
+    /// The accent of the deck's own views: the chosen one, or the theme's (the lime for 𝕏 Default).
+    fileprivate var deckAccentHex: String { chosenAccent ?? currentTheme.brand }
+
+    /// For fills (the unread pill, selected rows), with `textOnFill` on top.
+    fileprivate var deckAccent: Color { Color(hex: deckAccentHex) }
+
+    /// For text and lines in the accent color, readable on the deck's background.
+    fileprivate var deckAccentText: Color {
+        let text = AccentContrast.accentText(deckAccentHex, backgroundLuminance: backgroundColor.relativeLuminance)
+        return Color(hex: text ?? deckAccentHex)
+    }
+
+    /// The page's background and text for the theme and 𝕏's mode.
+    fileprivate var pageColors: (background: String, foreground: String) {
+        currentTheme.pageColors(isDarkMode: isDarkMode)
+    }
+
+    /// The accent the pages get: the chosen one; with none, the lime under 𝕏 Default (other themes
+    /// keep their own brand, so nil).
+    fileprivate var pageAccent: String? {
+        chosenAccent ?? (currentTheme.id == DeckTheme.x.id ? DeckTheme.x.brand : nil)
+    }
+
+    /// A readable shade of `pageAccent` for links and accent text on the page, when it needs one.
+    /// Changes with 𝕏's mode under 𝕏 Default (the lime needs it on light pages only).
+    fileprivate var pageAccentText: String? {
+        pageAccent.flatMap { AccentContrast.accentText($0, on: pageColors.background) }
     }
 
     /// Picks the theme on a page; each 𝕏 column runs it at every load and whenever it changes.
     fileprivate var themeScript: String {
-        WebViewConfigurations.setThemeScript(theme: currentTheme.id, accent: chosenAccent)
+        WebViewConfigurations.setThemeScript(theme: currentTheme.id, accent: pageAccent, accentText: pageAccentText)
+    }
+
+    /// The outline a column's skeleton shows while its page loads.
+    fileprivate static func skeletonKind(for column: AppConfig.Column) -> WebViewConfigurations.SkeletonKind {
+        switch column.type {
+        case .forYou, .following: return .timeline
+        case .notifications: return .notifications
+        case .search: return .explore
+        case .profile: return .profile
+        case .custom:
+            guard column.isXColumn else { return .page }
+            if column.searchQuery != nil { return .search }
+            let path = column.url.flatMap { URL(string: $0) }?.path() ?? ""
+            let segments = path.split(separator: "/")
+            guard segments.count == 1, let segment = segments.first else { return .timeline }
+            return xPageKinds[segment.lowercased()] ?? .profile
+        }
+    }
+
+    /// 𝕏 pages with a one-segment path that aren't profiles, and the outline they get (the same
+    /// list as the Electron edition).
+    private static let xPageKinds: [String: WebViewConfigurations.SkeletonKind] = [
+        "home": .timeline, "notifications": .notifications, "explore": .explore, "search": .explore,
+        "messages": .page, "settings": .page, "i": .timeline, "compose": .page, "login": .page,
+        "logout": .page, "signup": .page,
+    ]
+
+    /// The skeleton's call for a column: its kind, the page's colors, and a delay that ripples the
+    /// shimmer across the columns (0.12 s each, at most 1 s).
+    fileprivate func skeletonScript(for column: AppConfig.Column) -> WebViewConfigurations.OnLoadScript {
+        let index = appConfig.columns.firstIndex { $0.id == column.id } ?? 0
+        let colors = pageColors
+        return .showSkeleton(
+            kind: Self.skeletonKind(for: column), background: colors.background, foreground: colors.foreground,
+            delay: min(Double(index) * 0.12, 1))
+    }
+
+    fileprivate var typography: DeckTypography { DeckTypography.named(typographyID) }
+
+    fileprivate var postFont: PostFont { PostFont.named(postFontID) }
+
+    /// Picks the Post Font on a page, like `themeScript` (cached: the same font is the same string).
+    fileprivate var postFontScript: String {
+        WebViewConfigurations.setPostFontScript(id: postFont.id)
     }
 
     fileprivate var themesView: some View {
         ThemesView(
             themeID: currentTheme.id, accentHex: chosenAccent, isDarkMode: isDarkMode, accent: deckAccent,
+            accentText: deckAccentText,
+            typographyID: typography.id, postFontID: postFont.id,
             onSelectTheme: setTheme,
-            onSelectAccent: { accentColorHex = DeckAccent.saved($0) })
+            onSelectAccent: { accentColorHex = DeckAccent.saved($0) },
+            onSelectTypography: { typographyID = $0.id },
+            onSelectPostFont: { postFontID = $0.id })
     }
 
     /// The pages change in place; only a theme that needs 𝕏's other mode reloads them (through
@@ -2309,12 +2468,12 @@ private struct AutoRefreshTimer: Equatable {
 /// An account's unread count on its column's title bar, right after the title.
 private struct UnreadPill: View {
     @Environment(\.deckAccent) private var deckAccent
+    @Environment(\.deckTypography) private var typography
     let count: UnreadCount
 
     var body: some View {
         Text(count.label)
-            .font(.system(size: 11, weight: .semibold))
-            .monospacedDigit()
+            .font(typography.numeric(size: 11, weight: .semibold))
             .foregroundColor(deckAccent.textOnFill)
             .lineLimit(1)
             .padding(.horizontal, 5)
@@ -2538,7 +2697,8 @@ private struct WidthTracker: ViewModifier {
 
 /// "Removed “Name”  Undo", floating above the toolbar for a few seconds after Remove Column.
 private struct UndoRemoveToast: View {
-    @Environment(\.deckAccent) private var deckAccent
+    @Environment(\.deckAccentText) private var deckAccentText
+    @Environment(\.deckTypography) private var typography
     let title: String
     let backgroundColor: Color
     let borderColor: Color
@@ -2547,12 +2707,13 @@ private struct UndoRemoveToast: View {
     var body: some View {
         HStack(spacing: 14) {
             Text("Removed “\(title)”")
+                .font(typography.display(size: 13, fallback: .system(size: 13)))
                 .lineLimit(1)
                 .truncationMode(.middle)
             Button(action: undo) {
                 Text("Undo")
                     .fontWeight(.semibold)
-                    .foregroundColor(deckAccent)
+                    .foregroundColor(deckAccentText)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -2681,6 +2842,7 @@ enum VideoDownloader {
 private struct KeyboardShortcutsView: View {
     /// ⌘F only does something when settings.json sets a fixed columnWidth.
     let showsFitWindow: Bool
+    @Environment(\.deckTypography) private var typography
 
     private var shortcuts: [(action: String, keys: String)] {
         [
@@ -2703,11 +2865,12 @@ private struct KeyboardShortcutsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Keyboard Shortcuts")
-                .font(.headline)
+                .font(typography.display(size: 13, fallback: .headline))
             Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 6) {
                 ForEach(shortcuts, id: \.action) { shortcut in
                     GridRow {
                         Text(shortcut.action)
+                            .font(typography.text(size: 13, fallback: .system(size: 13)))
                         Text(shortcut.keys)
                             .monospacedDigit()
                             .foregroundColor(.secondary)
@@ -2721,7 +2884,7 @@ private struct KeyboardShortcutsView: View {
                 Text("Click a column's title bar to scroll it to the top.")
                 Text("Drag a title bar to move the column; right-click it for more.")
             }
-            .font(.caption)
+            .font(typography.text(size: 10, fallback: .caption))
             .foregroundColor(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -2734,7 +2897,7 @@ private struct KeyboardShortcutsView: View {
 /// A thin indeterminate bar along a column's title bar while its page loads. Still, at half
 /// opacity, when the user asked macOS to reduce motion.
 private struct ColumnLoadingBar: View {
-    @Environment(\.deckAccent) private var deckAccent
+    @Environment(\.deckAccentText) private var deckAccent
     private static let height: CGFloat = 2
     private static let period: TimeInterval = 1.2
 
@@ -2772,6 +2935,7 @@ private struct ColumnLoadErrorView: View {
     let backgroundColor: Color
     let secondaryTextColor: Color
     let retry: () -> Void
+    @Environment(\.deckTypography) private var typography
 
     var body: some View {
         VStack(spacing: 10) {
@@ -2779,9 +2943,9 @@ private struct ColumnLoadErrorView: View {
                 .font(.system(size: 28))
                 .foregroundColor(.orange)
             Text(title)
-                .font(.headline)
+                .font(typography.display(size: 13, fallback: .headline))
             Text(message)
-                .font(.system(size: 12))
+                .font(typography.text(size: 12, fallback: .system(size: 12)))
                 .foregroundColor(secondaryTextColor)
                 .multilineTextAlignment(.center)
                 .lineLimit(3)
@@ -2799,7 +2963,8 @@ private struct ColumnLoadErrorView: View {
 /// Fills a profile column whose account isn't signed in, so it doesn't sit empty; styled like
 /// `ColumnLoadErrorView`.
 private struct ColumnSignInView: View {
-    @Environment(\.deckAccent) private var deckAccent
+    @Environment(\.deckAccentText) private var deckAccentText
+    @Environment(\.deckTypography) private var typography
     let backgroundColor: Color
     let secondaryTextColor: Color
     let signIn: () -> Void
@@ -2808,11 +2973,11 @@ private struct ColumnSignInView: View {
         VStack(spacing: 10) {
             Image(systemName: "person.crop.circle")
                 .font(.system(size: 28))
-                .foregroundColor(deckAccent)
+                .foregroundColor(deckAccentText)
             Text("Sign in to see this profile")
-                .font(.headline)
+                .font(typography.display(size: 13, fallback: .headline))
             Text("This account isn't signed in yet.")
-                .font(.system(size: 12))
+                .font(typography.text(size: 12, fallback: .system(size: 12)))
                 .foregroundColor(secondaryTextColor)
                 .multilineTextAlignment(.center)
             Button("Sign In", action: signIn)
@@ -2831,7 +2996,7 @@ private struct ColumnSignInView: View {
 /// profile column's card. Its own gestures win over the title bar's, so it never starts a drag nor
 /// scrolls the column to the top.
 private struct ColumnSignInChip: View {
-    @Environment(\.deckAccent) private var deckAccent
+    @Environment(\.deckAccentText) private var deckAccentText
     /// The account's name; nil for the default session.
     let accountName: String?
     let signIn: () -> Void
@@ -2843,10 +3008,10 @@ private struct ColumnSignInChip: View {
     var body: some View {
         Text("Sign In")
             .font(.system(size: 11, weight: .semibold))
-            .foregroundColor(deckAccent)
+            .foregroundColor(deckAccentText)
             .padding(.horizontal, 8)
             .frame(height: 18)
-            .overlay(Capsule().strokeBorder(deckAccent, lineWidth: 1))
+            .overlay(Capsule().strokeBorder(deckAccentText, lineWidth: 1))
             .contentShape(Capsule())
             .fixedSize()
             .gesture(
@@ -2886,6 +3051,7 @@ private struct RenameColumnSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text: String
     @FocusState private var isFieldFocused: Bool
+    @Environment(\.deckTypography) private var typography
 
     init(title: String, onRename: @escaping (String) -> Void) {
         self.onRename = onRename
@@ -2895,14 +3061,14 @@ private struct RenameColumnSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Rename Column")
-                .font(.headline)
+                .font(typography.display(size: 13, fallback: .headline))
             TextField("Name", text: $text)
                 .textFieldStyle(.roundedBorder)
                 .labelsHidden()
                 .focused($isFieldFocused)
                 .onSubmit(rename)
             Text("Leave it empty to use the default name.")
-                .font(.caption)
+                .font(typography.text(size: 10, fallback: .caption))
                 .foregroundColor(.secondary)
             HStack {
                 Spacer()
@@ -2989,6 +3155,7 @@ private struct QuickOpenSheet: View {
     let onGoTo: (_ columnID: UUID) -> Void
     let onSearch: (_ query: String, _ account: String?) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.deckTypography) private var typography
     @State private var query = ""
     @State private var accountChoice: String
     @State private var selection = 0
@@ -3017,7 +3184,7 @@ private struct QuickOpenSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Go to Column or Search")
-                .font(.headline)
+                .font(typography.display(size: 13, fallback: .headline))
             TextField("Go to Column or Search", text: $query,
                       prompt: Text("Column name, or a search like from:NASA…"))
                 .textFieldStyle(.roundedBorder)

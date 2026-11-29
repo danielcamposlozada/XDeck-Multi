@@ -17,7 +17,11 @@ declare namespace XDeckIpc {
     latest: string | null;
   }
 
-  type ThemeId = 'x' | 'nord' | 'dracula' | 'solarizedDark' | 'solarizedLight' | 'sepia' | 'highContrast';
+  type ThemeId = 'x' | 'nord' | 'dracula' | 'solarizedDark' | 'solarizedLight' | 'sepia' | 'highContrast'
+    | 'catppuccinMocha' | 'catppuccinLatte' | 'tokyoNight' | 'gruvboxDark' | 'gruvboxLight' | 'rosePine' | 'oneDark' | 'everforest';
+
+  type TypographyId = 'system' | 'technical' | 'plex' | 'character' | 'editorial' | 'softSerif';
+  type PostFontId = 'x' | 'system' | 'inter' | 'atkinson' | 'plexSans' | 'literata' | 'sourceSerif';
 
   /** A card of the Themes sheet: the theme's name and its preview's colors. */
   interface ThemeCard {
@@ -34,18 +38,30 @@ declare namespace XDeckIpc {
     theme: ThemeId;
     /** null is Theme Default. */
     accent: string | null;
-    /** The six accent swatches after Theme Default. */
+    /** The accent swatches after Theme Default. */
     accents: { name: string; color: string }[];
+    /** The app's fonts (Typography cards, drawn in their own fonts by host.css). */
+    typographies: { id: TypographyId; name: string }[];
+    /** The font of 𝕏's pages (Post Font list, each name in its own font). */
+    postFonts: { id: PostFontId; name: string }[];
+    postFont: PostFontId;
   }
 
   type HostState =
-    | { mode: 'loading'; background: string }
+    | { mode: 'loading'; background: string; typography: TypographyId }
     | {
         mode: 'login';
         background: string;
+        /** The app's own fonts (Typography): host.css switches them with data-typography on <html>. */
+        typography: TypographyId;
         isDarkMode: boolean;
-        /** The app's own accent (the chosen one, else the theme's), and the text color on it. */
+        /**
+         * The app's own accent (the chosen one, else the theme's) for fills, the text color on it,
+         * and the color for lines and accent-colored text (the accent, or a darker one where it's too
+         * light to read on the app's background, like lime on white).
+         */
         accent: string;
+        onAccent: string;
         accentText: string;
         /** The account being signed in, named in the banner; null for the default account ("Sign in to 𝕏"). */
         accountLabel: string | null;
@@ -56,6 +72,7 @@ declare namespace XDeckIpc {
     | {
         mode: 'deck';
         background: string;
+        typography: TypographyId;
         isDarkMode: boolean;
         isDarkModeUpdating: boolean;
         /** Light, Dark or Match System (the switch's right-click menu). */
@@ -65,8 +82,13 @@ declare namespace XDeckIpc {
          * meanwhile. null with 𝕏 Default.
          */
         themeLock: string | null;
-        /** The app's own accent (the chosen one, else the theme's), and the text color on it. */
+        /**
+         * The app's own accent (the chosen one, else the theme's) for fills, the text color on it,
+         * and the color for lines and accent-colored text (the accent, or a darker one where it's too
+         * light to read on the app's background, like lime on white).
+         */
         accent: string;
+        onAccent: string;
         accentText: string;
         /** The Themes sheet, while it is open. */
         themes: ThemesSheet | null;
@@ -100,7 +122,7 @@ declare namespace XDeckIpc {
         badge: string;
         version: VersionInfo;
       }
-    | { mode: 'error'; background: string; message: string; settingsPath: string };
+    | { mode: 'error'; background: string; typography: TypographyId; message: string; settingsPath: string };
 
   type ColumnIcon =
     | 'forYou'
@@ -246,6 +268,8 @@ declare namespace XDeckIpc {
     | { type: 'set-theme'; theme: ThemeId }
     /** null is Theme Default. */
     | { type: 'set-accent'; accent: string | null }
+    | { type: 'set-typography'; typography: TypographyId }
+    | { type: 'set-post-font'; postFont: PostFontId }
     | { type: 'columns-cancel' }
     | { type: 'rename-cancel' }
     /** Empty goes back to the default name. */

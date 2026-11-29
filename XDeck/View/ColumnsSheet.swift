@@ -86,6 +86,7 @@ struct AccountDot: View {
 struct ColumnsSheet: View {
     let onSave: ([AppConfig.Column]) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.deckTypography) private var typography
 
     @State private var columns: [AppConfig.Column]
 
@@ -142,7 +143,7 @@ struct ColumnsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Columns")
-                .font(.title2.bold())
+                .font(typography.display(size: 17, fallback: .title2.bold()))
 
             List {
                 ForEach(columns) { column in
@@ -154,17 +155,18 @@ struct ColumnsSheet: View {
             .overlay {
                 if columns.isEmpty {
                     Text("No columns yet. Add one below.")
+                        .font(typography.text(size: 13, fallback: .body))
                         .foregroundColor(.secondary)
                 }
             }
             Text("Drag to reorder. In the main window, you can also drag a column by its title bar.")
-                .font(.caption)
+                .font(typography.text(size: 10, fallback: .caption))
                 .foregroundColor(.secondary)
 
             Divider()
 
             Text("Add a column")
-                .font(.headline)
+                .font(typography.display(size: 13, fallback: .headline))
             Form {
                 Picker("Type", selection: $newType) {
                     ForEach(AppConfig.Column.ColumnType.allCases, id: \.self) { type in
@@ -177,7 +179,7 @@ struct ColumnsSheet: View {
                 if newType == .search {
                     TextField("Search for", text: $newSearchQuery, prompt: Text("from:NASA, #design, a topic…"))
                     Text("Shows the latest posts. Leave it empty for 𝕏's Explore page.")
-                        .font(.caption)
+                        .font(typography.text(size: 10, fallback: .caption))
                         .foregroundColor(.secondary)
                 }
                 Picker("Account", selection: $newAccountChoice) {
@@ -191,7 +193,7 @@ struct ColumnsSheet: View {
                 if newAccountChoice == Self.newAccountTag {
                     TextField("Account name", text: $newAccountName, prompt: Text("work"))
                     Text("You'll be asked to log in to this account after saving.")
-                        .font(.caption)
+                        .font(typography.text(size: 10, fallback: .caption))
                         .foregroundColor(.secondary)
                 }
                 HStack {

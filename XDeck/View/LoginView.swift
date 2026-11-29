@@ -15,6 +15,7 @@ struct LoginView: View {
     @Binding var isShowingAlert: Bool
     @Binding var alertMessage: String?
     @Binding var loginViewMessage: String?
+    @Environment(\.deckTypography) private var typography
 
     var body: some View {
         VStack {
@@ -26,14 +27,14 @@ struct LoginView: View {
                     .foregroundColor(.accentColor)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(accountLabel.map { "Sign in to the “\($0)” account" } ?? "Sign in to 𝕏")
-                        .font(.headline)
+                        .font(typography.display(size: 13, fallback: .headline))
                     if let progress {
                         Text("\(progress) · Each account keeps its own session.")
-                            .font(.caption)
+                            .font(typography.text(size: 10, fallback: .caption))
                             .foregroundColor(.secondary)
                     }
                     Text("Use your username and password — passkeys and “Sign in with Google/Apple” don't work here.")
-                        .font(.caption)
+                        .font(typography.text(size: 10, fallback: .caption))
                         .foregroundColor(.secondary)
                 }
                 Spacer()

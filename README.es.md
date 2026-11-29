@@ -33,10 +33,13 @@
 - ⌘K: escribí parte del nombre de una columna para saltar a ella, o una búsqueda para agregar una columna al lado de la que estás usando.
 - XDeck Multi vuelve a abrir donde la dejaste: mismo tamaño, posición y pantalla, y la misma columna activa.
 - Si la página de una columna se cierra (a menudo para liberar memoria), se recarga sola.
-- Contador de novedades: una pastilla azul en la columna de notificaciones de cada cuenta (o en su primera columna) y el total en el ícono del Dock o de la barra de tareas. Se apaga con **Show Unread Counts**.
+- Contador de novedades: una pastilla del color de acento en la columna de notificaciones de cada cuenta (o en su primera columna) y el total en el ícono del Dock o de la barra de tareas. Se apaga con **Show Unread Counts**.
 - **Auto Refresh** por columna (clic derecho en su barra de título): cada 1, 5 o 15 minutos, solo mientras no estés leyendo ni escribiendo ahí.
 - Claro, oscuro o **Match System**: clic derecho en el interruptor de modo oscuro.
-- **Temas** (botón de paleta en la barra de abajo, o View → Theme en macOS): Nord, Dracula, Solarized oscuro y claro, Sepia y Alto contraste, más un color de acento a elección. Cambian los colores de las páginas de 𝕏 y de las barras de la app.
+- **Temas** (botón de paleta en la barra de abajo, o View → Theme en macOS): Nord, Dracula, Solarized oscuro y claro, Sepia, Alto contraste, Catppuccin Mocha y Latte, Tokyo Night, Gruvbox oscuro y claro, Rosé Pine, One Dark y Everforest, más un color de acento a elección (lima por defecto, o el azul de 𝕏 y cinco más). Cambian los colores de las páginas de 𝕏 y de las barras de la app, y mantienen legibles los links en las páginas claras.
+- **Tipografía** para los títulos, las ventanas y los números de la app (System, Technical, Plex, Character, Editorial, Soft Serif) y una **fuente para los posts** de 𝕏 (Inter, Atkinson Hyperlegible Next, IBM Plex Sans, Literata, Source Serif 4 o la del sistema). Todas vienen con la app, con licencia SIL Open Font License.
+- Clic derecho sobre un link a un perfil o un post: **Open Link in New Column**, **Open Link in Column ▸** u **Open Link in Browser**.
+- Mientras cargan, las columnas muestran la silueta de sus posts y aparecen con un fundido cuando 𝕏 ya los dibujó.
 - ¿Quitaste una columna sin querer? Tocá **Undo** en el aviso que aparece unos segundos.
 - Al abrir una foto o un video, esa columna ocupa toda la ventana.
 
@@ -103,7 +106,7 @@ En Windows y Linux, usá Ctrl en lugar de ⌘.
 | ⌘ / | Ver los atajos de teclado |
 | Alt ← / Alt → | Mover a la izquierda o a la derecha la columna cuya barra de título tiene el foco (Windows y Linux) |
 
-La columna activa, la última que tocaste o a la que saltaste, tiene una línea azul en su barra de título. En macOS todos los comandos están también en la barra de menús (View, Columns, Help). Un clic en la barra de título de una columna la sube hasta arriba. Con clic derecho tenés Back, Reload Column, Move Left/Right, Remove Column y Edit Columns….
+La columna activa, la última que tocaste o a la que saltaste, tiene una línea del color de acento en su barra de título. En macOS todos los comandos están también en la barra de menús (View, Columns, Help). Un clic en la barra de título de una columna la sube hasta arriba. Con clic derecho tenés Back, Reload Column, Move Left/Right, Remove Column y Edit Columns….
 
 ### Configuración
 

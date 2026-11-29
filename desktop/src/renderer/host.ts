@@ -1037,7 +1037,11 @@ document.addEventListener('keydown', (event) => {
 
 const themeGrid = byId('theme-grid');
 const accentSwatches = byId('accent-swatches');
+const typographyGrid = byId('typography-grid');
+const postFontList = byId('post-font-list');
 let themesWereOpen = false;
+/** The app's fonts as the last state had them, for the Typography cards. */
+let currentTypography: XDeckIpc.TypographyId = 'system';
 
 /**
  * A radio button of the Themes sheet. Like a radio group, only the selected one is in the Tab
@@ -1074,6 +1078,20 @@ themeGrid.addEventListener('keydown', (event) => {
 accentSwatches.addEventListener('keydown', (event) => {
   moveRadioSelection(accentSwatches, event);
 });
+typographyGrid.addEventListener('keydown', (event) => {
+  moveRadioSelection(typographyGrid, event);
+});
+postFontList.addEventListener('keydown', (event) => {
+  moveRadioSelection(postFontList, event);
+});
+
+/** The span of a Typography card or a Post Font row, with its class and text. */
+function textSpan(className: string, text: string): HTMLSpanElement {
+  const span = document.createElement('span');
+  span.className = className;
+  span.textContent = text;
+  return span;
+}
 
 function setRadioChecked(button: HTMLButtonElement, isChecked: boolean): void {
   button.setAttribute('aria-checked', String(isChecked));
@@ -1138,6 +1156,43 @@ function renderThemes(sheet: XDeckIpc.ThemesSheet | null): void {
     // Theme Default: half the theme's own brand color, half neutral.
     if (color === null) button.style.setProperty('--swatch', brand);
     setRadioChecked(button, color === sheet.accent);
+  }
+
+  // Each card sets data-typography, so host.css draws it in that route's fonts.
+  if (typographyGrid.childElementCount !== sheet.typographies.length) {
+    typographyGrid.replaceChildren(
+      ...sheet.typographies.map((typography) => {
+        const button = radioButton('typography-card', typography.name, () => {
+          window.xdeckHost.send({ type: 'set-typography', typography: typography.id });
+        });
+        button.dataset.typography = typography.id;
+        const sample = textSpan('typography-sample', 'Aa');
+        sample.setAttribute('aria-hidden', 'true');
+        const line = textSpan('typography-line', 'The quick brown fox');
+        line.setAttribute('aria-hidden', 'true');
+        button.append(sample, textSpan('typography-name', typography.name), line);
+        return button;
+      }),
+    );
+  }
+  for (const button of typographyGrid.querySelectorAll<HTMLButtonElement>('.typography-card')) {
+    setRadioChecked(button, button.dataset.typography === currentTypography);
+  }
+
+  if (postFontList.childElementCount !== sheet.postFonts.length) {
+    postFontList.replaceChildren(
+      ...sheet.postFonts.map((font) => {
+        const button = radioButton('post-font-row', font.name, () => {
+          window.xdeckHost.send({ type: 'set-post-font', postFont: font.id });
+        });
+        button.dataset.postFont = font.id;
+        button.append(textSpan('post-font-name', font.name));
+        return button;
+      }),
+    );
+  }
+  for (const button of postFontList.querySelectorAll<HTMLButtonElement>('.post-font-row')) {
+    setRadioChecked(button, button.dataset.postFont === sheet.postFont);
   }
 }
 
@@ -1457,10 +1512,14 @@ function render(state: XDeckIpc.HostState): void {
   sections.dialog.hidden = state.mode !== 'deck' || state.dialog === null;
   sections.shortcuts.hidden = state.mode !== 'deck' || !state.isShortcutsOpen;
   sections.themes.hidden = state.mode !== 'deck' || state.themes === null;
+  // The app's own fonts (Typography): host.css switches the display, text and numeric fonts.
+  currentTypography = state.typography;
+  document.documentElement.dataset.typography = state.typography;
   // The app's own accent: the active column, the unread pills, the Sign In chips, focus rings…
   if (state.mode === 'login' || state.mode === 'deck') {
     document.documentElement.style.setProperty('--accent', state.accent);
-    document.documentElement.style.setProperty('--on-accent', state.accentText);
+    document.documentElement.style.setProperty('--on-accent', state.onAccent);
+    document.documentElement.style.setProperty('--accent-text', state.accentText);
   }
   sections.rename.hidden = state.mode !== 'deck' || state.rename === null;
   sections.search.hidden = state.mode !== 'deck' || state.quickSearch === null;
