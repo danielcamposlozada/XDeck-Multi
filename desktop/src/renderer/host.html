@@ -38,6 +38,17 @@
           <div id="views-area"></div>
         </div>
       </div>
+      <!--
+        The Undo toast after Remove Column. The web views sit above this page, so while the toast
+        shows this strip takes room under the columns (they get a little shorter) and the toast
+        floats in it, centered just above the toolbar. Always in the page, so it's announced.
+      -->
+      <div id="undo-strip" role="status">
+        <div id="undo-toast" class="toast" hidden>
+          <span id="undo-text"></span>
+          <button id="undo-button" type="button" class="link accent">Undo</button>
+        </div>
+      </div>
       <!-- The fades show which end of the toolbar hides more controls when the window is too narrow. -->
       <div id="toolbar-frame">
         <footer id="toolbar">
@@ -176,6 +187,28 @@
       </form>
     </section>
 
+    <section id="search-dialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="search-title" hidden>
+      <form id="search-form" class="sheet small">
+        <h1 id="search-title">New Search Column</h1>
+        <input
+          id="search-input"
+          type="text"
+          placeholder="from:NASA, #design, a topic…"
+          aria-labelledby="search-title"
+          aria-describedby="search-hint"
+        />
+        <p id="search-hint" class="hint">Shows the latest posts.</p>
+        <div id="search-account-row" class="form" hidden>
+          <label for="search-account">Account</label>
+          <select id="search-account"></select>
+        </div>
+        <div class="actions">
+          <button id="search-cancel" type="button" class="bordered">Cancel</button>
+          <button id="search-add" type="submit" class="primary">Add Column</button>
+        </div>
+      </form>
+    </section>
+
     <section id="shortcuts-dialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title" hidden>
       <div class="sheet">
         <h1 id="shortcuts-title">Keyboard Shortcuts</h1>
@@ -190,6 +223,7 @@
           <div><dt>Refresh all columns</dt><dd><kbd>Ctrl+R</kbd> or <kbd>F5</kbd></dd></div>
           <div id="shortcut-fit"><dt>Fit window to columns</dt><dd><kbd>Ctrl+F</kbd></dd></div>
           <div><dt>Edit columns</dt><dd><kbd>Ctrl+E</kbd></dd></div>
+          <div><dt>New search column</dt><dd><kbd>Ctrl+K</kbd></dd></div>
           <div><dt>Open settings folder</dt><dd><kbd>Ctrl+,</kbd></dd></div>
           <div><dt>Keyboard shortcuts</dt><dd><kbd>Ctrl+/</kbd></dd></div>
         </dl>

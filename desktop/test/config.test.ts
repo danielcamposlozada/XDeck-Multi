@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ACCOUNT_COLORS,
+  COLUMN_WIDTH_WEIGHTS,
   ConfigError,
   accountColors,
   accountKey,
@@ -8,6 +9,8 @@ import {
   columnIcon,
   columnTitle,
   columnUrl,
+  columnWeight,
+  columnWidthOf,
   defaultColumnTitle,
   isXColumn,
   normalizeCustomUrl,
@@ -18,6 +21,7 @@ import {
   searchColumn,
   searchQuery,
   sideHeaderColumnIndices,
+  withColumnWidth,
   withColumns,
   type AppConfig,
 } from '../src/main/config';
@@ -191,10 +195,36 @@ describe('saving columns', () => {
     expect(parseConfig(text).columns[0]?.title).toBe('Work feed');
   });
 
+  it('keeps narrow and wide, and drops normal and unknown widths', () => {
+    const config = parseConfig(
+      '{"columns": [{"type": "following", "width": "narrow"}, {"type": "forYou", "width": "wide"}, {"type": "profile", "width": "normal"}, {"type": "notifications", "width": "huge"}, {"type": "custom", "url": "https://x.com/i/lists/1", "width": 3}]}',
+    );
+    expect(config.columns.map((column) => column.width)).toEqual(['narrow', 'wide', undefined, undefined, undefined]);
+    expect(config.columns.map(columnWidthOf)).toEqual(['narrow', 'wide', 'normal', 'normal', 'normal']);
+    expect(config.columns.map(columnWeight)).toEqual([0.75, 1.5, 1, 1, 1]);
+    expect(COLUMN_WIDTH_WEIGHTS).toEqual({ narrow: 0.75, normal: 1, wide: 1.5 });
+
+    const text = withColumns('{"columns":[]}', [
+      { type: 'following', account: 'work', title: 'Work', width: 'wide' },
+      { type: 'forYou' },
+      withColumnWidth({ type: 'profile', width: 'narrow' }, 'normal'),
+    ]);
+    expect(JSON.parse(text)).toEqual({
+      columns: [{ type: 'following', account: 'work', title: 'Work', width: 'wide' }, { type: 'forYou' }, { type: 'profile' }],
+    });
+    expect(parseConfig(text).columns[0]?.width).toBe('wide');
+    expect(withColumnWidth({ type: 'forYou', title: 'Mine' }, 'narrow')).toEqual({ type: 'forYou', title: 'Mine', width: 'narrow' });
+  });
+
   it('accepts only well-formed columns from the host page', () => {
     expect(sanitizeColumns([{ type: 'following', account: ' ' }])).toEqual([{ type: 'following' }]);
     expect(sanitizeColumns([{ type: 'following', title: 'Mine' }, { type: 'forYou', title: '\t' }, { type: 'profile', title: 4 }])).toEqual([
       { type: 'following', title: 'Mine' },
+      { type: 'forYou' },
+      { type: 'profile' },
+    ]);
+    expect(sanitizeColumns([{ type: 'following', width: 'wide' }, { type: 'forYou', width: 'normal' }, { type: 'profile', width: 'x' }])).toEqual([
+      { type: 'following', width: 'wide' },
       { type: 'forYou' },
       { type: 'profile' },
     ]);

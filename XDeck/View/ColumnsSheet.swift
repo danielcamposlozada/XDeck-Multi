@@ -47,6 +47,19 @@ extension AppConfig.Column {
 
     var displaySystemImage: String { searchQuery != nil ? "magnifyingglass" : type.systemImage }
 
+    /// Account names the columns use, one per session, in column order, as first written; without
+    /// the default session. The account pickers (Columns window, New Search Column) list these.
+    static func accountNames(in columns: [AppConfig.Column]) -> [String] {
+        var seen: Set<String> = []
+        var names: [String] = []
+        for column in columns where !column.accountKey.isEmpty {
+            if seen.insert(column.accountKey).inserted {
+                names.append(column.account!.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+        }
+        return names
+    }
+
     /// A column with 𝕏's latest results for a search.
     static func search(_ query: String, account: String?) -> AppConfig.Column? {
         var components = URLComponents(string: "https://x.com/search")!
@@ -92,16 +105,7 @@ struct ColumnsSheet: View {
     }
 
     /// Account names already used by some column, one per session, in column order.
-    private var existingAccounts: [String] {
-        var seen: Set<String> = []
-        var names: [String] = []
-        for column in columns where !column.accountKey.isEmpty {
-            if seen.insert(column.accountKey).inserted {
-                names.append(column.account!.trimmingCharacters(in: .whitespacesAndNewlines))
-            }
-        }
-        return names
-    }
+    private var existingAccounts: [String] { AppConfig.Column.accountNames(in: columns) }
 
     /// Each account's dot color, from the columns as edited here; empty with a single account.
     private var accountColors: [String: String] { AppConfig.accountColors(for: columns) }

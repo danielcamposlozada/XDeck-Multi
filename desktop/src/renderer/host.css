@@ -450,6 +450,72 @@ button:disabled {
   pointer-events: none;
 }
 
+/* Undo toast: a strip under the columns, only while it shows (the web views cover the columns). */
+
+#undo-strip {
+  position: relative;
+  flex: none;
+  height: 0;
+}
+
+#undo-strip.showing {
+  height: 46px;
+}
+
+.toast {
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100% - 32px);
+  padding: 7px 8px 7px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--background);
+  color: var(--text-strong);
+  font-size: 13px;
+  white-space: nowrap;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 14%);
+  transform: translateX(-50%);
+}
+
+#undo-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#undo-button {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#undo-button:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.toast.entering {
+  animation: toast-in 0.18s ease-out;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast.entering {
+    animation: none;
+  }
+}
+
 /* Toolbar */
 
 #toolbar-frame {
@@ -877,6 +943,19 @@ button:disabled {
 }
 
 #rename-input {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--text-strong);
+  font: inherit;
+  user-select: text;
+}
+
+/* New Search Column */
+
+#search-input {
   width: 100%;
   padding: 5px 8px;
   border: 1px solid var(--border);

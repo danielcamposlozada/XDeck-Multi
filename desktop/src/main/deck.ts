@@ -26,6 +26,8 @@ import {
   columnIcon,
   columnTitle,
   columnUrl,
+  columnWeight,
+  columnWidthOf,
   defaultColumnTitle,
   isXColumn,
   normalizeCustomUrl,
@@ -34,9 +36,11 @@ import {
   searchColumn,
   searchQuery,
   sideHeaderColumnIndices,
+  withColumnWidth,
   withColumns,
   type AppConfig,
   type Column,
+  type ColumnWidth,
 } from './config';
 import { combinedFraction, parseVideoRequest, progressText, uniqueVideoPath } from './download';
 import { computeLayout, hasSlot, needsSignIn } from './layout';
@@ -69,6 +73,14 @@ import {
 } from './version';
 
 const LOGIN_URL = 'https://x.com/login';
+/** The Width submenu of a title bar, in order. */
+const WIDTH_CHOICES: readonly (readonly [ColumnWidth, string])[] = [
+  ['narrow', 'Narrow'],
+  ['normal', 'Normal'],
+  ['wide', 'Wide'],
+];
+/** How long Undo stays after Remove Column. */
+const UNDO_REMOVE_MS = 8000;
 /** Covers the reload plus the theme-color debounce; a fallback if the page never confirms. */
 const DARK_MODE_UPDATE_TIMEOUT_MS = 5000;
 
@@ -120,6 +132,18 @@ interface DraftColumn {
   column: Column;
 }
 
+/** What Undo puts back: the column with all its settings, where it was. */
+interface RemovedColumn {
+  column: Column;
+  index: number;
+  /** Changes with every removal, so the host page shows a new toast even for the same name. */
+  serial: number;
+  timer: NodeJS.Timeout | null;
+  /** When the toast goes away, or how long it has left while the pointer is over it. */
+  deadline: number;
+  remaining: number;
+}
+
 interface PageMessage {
   type: string;
   body: string;
@@ -163,6 +187,14 @@ export class Deck {
   /** The column whose Rename sheet is open. */
   private renamingColumnId: number | null = null;
   private isShortcutsOpen = false;
+  /**
+   * The New Search Column sheet (Ctrl+K), while it is open, and the page that had the keyboard
+   * before (null when it was the host page), which gets it back on Cancel.
+   */
+  private quickSearch: { returnFocus: WebContents | null } | null = null;
+  /** The last column removed with Remove Column, while its Undo toast shows. */
+  private removedColumn: RemovedColumn | null = null;
+  private undoSerial = 0;
   /** Video downloads of this session, newest last. */
   private downloads: VideoDownload[] = [];
   /** The last finished download stays in the toolbar for a while. */
@@ -327,19 +359,7 @@ export class Deck {
       const url = columnUrl(entry.column, this.profileUrls.get(key));
       if (entry.view !== null && entry.url === url) continue;
       this.closeColumnView(entry);
-      if (url === null) continue;
-      const view = this.createPageView(key);
-      entry.view = view;
-      entry.url = url;
-      this.pages.set(view.webContents.id, { kind: 'column', id: entry.id });
-      this.window.contentView.addChildView(view);
-      view.setVisible(false);
-      this.watchHistory(entry, view);
-      this.watchLoading(entry, view);
-      view.webContents.on('focus', () => {
-        if (entry.view === view) this.setActiveColumn(entry.id);
-      });
-      this.loadColumnStart(entry);
+      if (url !== null) this.openColumnView(entry, key, url);
     }
     if (this.activeColumnId === null || this.entryById(this.activeColumnId) === undefined) {
       this.activeColumnId = this.entries[0]?.id ?? null;
@@ -347,6 +367,41 @@ export class Deck {
     this.mode = 'deck';
     this.hostLayout = null;
     this.sendState();
+  }
+
+  /** Gives a column its web view, hidden until layoutViews places it, and loads its page. */
+  private openColumnView(entry: ColumnEntry, key: string, url: string): void {
+    const view = this.createPageView(key);
+    entry.view = view;
+    entry.url = url;
+    this.pages.set(view.webContents.id, { kind: 'column', id: entry.id });
+    this.window.contentView.addChildView(view);
+    view.setVisible(false);
+    this.watchHistory(entry, view);
+    this.watchLoading(entry, view);
+    view.webContents.on('focus', () => {
+      if (entry.view === view) this.setActiveColumn(entry.id);
+    });
+    this.loadColumnStart(entry);
+  }
+
+  /**
+   * New Search Column and Undo: puts a column at `index`, saves, makes it active and goes to it.
+   * Only the new column loads a page; the others keep theirs.
+   */
+  private insertColumn(column: Column, index: number): void {
+    const entry = this.newEntry(column);
+    const at = Math.min(Math.max(index, 0), this.entries.length);
+    this.entries.splice(at, 0, entry);
+    this.activeColumnId = entry.id;
+    this.updateCompactRoles();
+    const key = accountKey(column);
+    const url = columnUrl(column, this.profileUrls.get(key));
+    if (url !== null) this.openColumnView(entry, key, url);
+    this.saveColumns();
+    this.sendState();
+    this.layoutViews();
+    this.focusColumn(at);
   }
 
   /** The title bar shows a Back button while the column can go back, so it follows each navigation. */
@@ -476,9 +531,17 @@ export class Deck {
     return isXColumn(entry.column) && !this.profileUrls.has(accountKey(entry.column));
   }
 
-  /** A Sheet that covers the deck is open: the Columns window, the shortcuts or Rename Column. */
+  /**
+   * A Sheet that covers the deck is open: the Columns window, the shortcuts, Rename Column or New
+   * Search Column.
+   */
   private get isSheetOpen(): boolean {
-    return this.columnsDraft !== null || this.isShortcutsOpen || this.renamingColumnId !== null;
+    return (
+      this.columnsDraft !== null ||
+      this.isShortcutsOpen ||
+      this.renamingColumnId !== null ||
+      this.quickSearch !== null
+    );
   }
 
   /**
@@ -632,6 +695,7 @@ export class Deck {
       else if (key === 'r') this.refresh();
       else if (key === 'f') this.fitWindowToContent();
       else if (key === 'e') this.openColumnsDialog();
+      else if (key === 'k') this.openQuickSearch(contents);
       else if (key === ',') this.openSettingsFolder();
       else if (key === '/') this.openShortcuts();
       else if (key === 'i' && input.shift && !app.isPackaged) contents.openDevTools({ mode: 'detach' });
@@ -696,6 +760,7 @@ export class Deck {
     return computeLayout({
       columnCount: config?.columns.length ?? 0,
       columnWidth: config?.columnWidth,
+      weights: this.entries.map((entry) => columnWeight(entry.column)),
       areaWidth,
       zoom: this.options.prefs.pageZoom,
       sideHeaderIndices: config === null ? new Set() : sideHeaderColumnIndices(config),
@@ -809,6 +874,11 @@ export class Deck {
           })),
           dialog: this.columnsDialogState(),
           rename: renaming === undefined ? null : { id: renaming.id, title: columnTitle(renaming.column) },
+          quickSearch: this.quickSearchState(),
+          undo:
+            this.removedColumn === null
+              ? null
+              : { title: columnTitle(this.removedColumn.column), serial: this.removedColumn.serial },
           isShortcutsOpen: this.isShortcutsOpen,
           notice: this.downloadNotice(),
           version: {
@@ -933,6 +1003,18 @@ export class Deck {
       case 'columns-save':
         this.saveColumnsDialog();
         break;
+      case 'quick-search-cancel':
+        this.closeQuickSearch();
+        break;
+      case 'quick-search-add':
+        this.addQuickSearch(action.text, action.account);
+        break;
+      case 'undo-remove':
+        this.undoRemove();
+        break;
+      case 'undo-hover':
+        this.pauseUndo(action.isHovering);
+        break;
       case 'columns-add':
         this.addDraftColumn(action);
         break;
@@ -1018,6 +1100,17 @@ export class Deck {
           this.openRename(id);
         },
       },
+      {
+        label: 'Width',
+        submenu: WIDTH_CHOICES.map(([width, label]) => ({
+          label,
+          type: 'radio' as const,
+          checked: entry !== undefined && columnWidthOf(entry.column) === width,
+          click: () => {
+            this.setColumnWidth(id, width);
+          },
+        })),
+      },
       { type: 'separator' },
       {
         label: 'Move Left',
@@ -1073,14 +1166,135 @@ export class Deck {
     const entry = this.entryById(id);
     if (this.mode !== 'deck' || entry === undefined || this.entries.length <= 1) return;
     const previousIds = this.entries.map((item) => item.id);
+    const index = previousIds.indexOf(id);
     this.closeColumnView(entry);
     this.entries = this.entries.filter((item) => item !== entry);
     this.keepActiveColumn(previousIds);
     if (this.expandedColumnId === id) this.expandedColumnId = null;
     this.updateCompactRoles();
     this.saveColumns();
+    this.showUndo(entry.column, index);
     this.sendState();
     this.layoutViews();
+  }
+
+  // MARK: Undo Remove Column
+
+  /** Only the last removal can be undone: a new one replaces the toast. */
+  private showUndo(column: Column, index: number): void {
+    this.clearUndo();
+    this.removedColumn = {
+      column: { ...column },
+      index,
+      serial: ++this.undoSerial,
+      timer: null,
+      deadline: 0,
+      remaining: UNDO_REMOVE_MS,
+    };
+    this.startUndoTimer();
+  }
+
+  private startUndoTimer(): void {
+    const removed = this.removedColumn;
+    if (removed === null) return;
+    if (removed.timer !== null) clearTimeout(removed.timer);
+    removed.deadline = Date.now() + removed.remaining;
+    removed.timer = setTimeout(() => {
+      if (this.removedColumn !== removed) return;
+      this.removedColumn = null;
+      this.sendState();
+    }, removed.remaining);
+  }
+
+  /** The pointer over the toast stops its clock; leaving it starts the time left again. */
+  private pauseUndo(isHovering: boolean): void {
+    const removed = this.removedColumn;
+    if (removed === null) return;
+    if (isHovering) {
+      if (removed.timer === null) return;
+      clearTimeout(removed.timer);
+      removed.timer = null;
+      removed.remaining = Math.max(0, removed.deadline - Date.now());
+    } else if (removed.timer === null) {
+      this.startUndoTimer();
+    }
+  }
+
+  private clearUndo(): void {
+    if (this.removedColumn?.timer != null) clearTimeout(this.removedColumn.timer);
+    this.removedColumn = null;
+  }
+
+  /** Puts the removed column back where it was, with all its settings. Its page loads fresh. */
+  private undoRemove(): void {
+    const removed = this.removedColumn;
+    if (this.mode !== 'deck' || removed === null || this.isSheetOpen) return;
+    this.clearUndo();
+    this.insertColumn(removed.column, removed.index);
+  }
+
+  // MARK: New Search Column
+
+  /** The deck's accounts, in order of first appearance, named as in the Columns window. */
+  private deckAccounts(): { key: string; name: string; account: string | undefined }[] {
+    const accounts: { key: string; name: string; account: string | undefined }[] = [];
+    for (const { column } of this.entries) {
+      const key = accountKey(column);
+      if (accounts.some((item) => item.key === key)) continue;
+      const account = key === '' ? undefined : (column.account ?? '').trim();
+      accounts.push({ key, name: account ?? 'Default', account });
+    }
+    return accounts;
+  }
+
+  private quickSearchState(): XDeckIpc.QuickSearch | null {
+    if (this.quickSearch === null) return null;
+    const accounts = this.deckAccounts();
+    const active = this.activeEntry;
+    return {
+      // With one account, there's nothing to choose.
+      accounts: accounts.length < 2 ? [] : accounts.map(({ key, name }) => ({ key, name })),
+      account: active === undefined ? (accounts[0]?.key ?? '') : accountKey(active.column),
+      isFromPage: this.quickSearch.returnFocus !== null,
+    };
+  }
+
+  /** Ctrl+K, from a page or the host page. Not while another sheet is open. */
+  private openQuickSearch(from: WebContents): void {
+    if (this.mode !== 'deck' || this.isSheetOpen) return;
+    this.quickSearch = { returnFocus: from === this.host.webContents ? null : from };
+    this.host.webContents.focus();
+    this.sendState();
+    this.layoutViews();
+  }
+
+  /** Cancel and Esc: the keyboard goes back where it was (the host page restores its own focus). */
+  private closeQuickSearch(): void {
+    const sheet = this.quickSearch;
+    if (sheet === null) return;
+    this.quickSearch = null;
+    this.sendState();
+    this.layoutViews();
+    const page = sheet.returnFocus;
+    if (page !== null && !page.isDestroyed() && this.pages.has(page.id)) page.focus();
+  }
+
+  /** Add Column: a search column right after the active one, which becomes active. */
+  private addQuickSearch(text: unknown, key: unknown): void {
+    if (this.quickSearch === null || this.mode !== 'deck') return;
+    const query = typeof text === 'string' ? text.trim() : '';
+    if (query === '') return;
+    const accounts = this.deckAccounts();
+    const active = this.activeEntry;
+    const chosen =
+      accounts.find((item) => item.key === key) ??
+      accounts.find((item) => active !== undefined && item.key === accountKey(active.column));
+    const activeIndex = active === undefined ? -1 : this.entries.indexOf(active);
+    this.quickSearch = null;
+    this.insertColumn(
+      searchColumn(query, chosen?.account),
+      activeIndex === -1 ? this.entries.length : activeIndex + 1,
+    );
   }
 
   /** Puts the columns in the order the host page sent and saves it. No page reloads. */
@@ -1102,6 +1316,16 @@ export class Deck {
       this.updateCompactRoles();
       this.saveColumns();
     }
+    this.sendState();
+    this.layoutViews();
+  }
+
+  /** Width in the title bar's menu: saves and moves the columns; no page reloads. */
+  private setColumnWidth(id: number, width: ColumnWidth): void {
+    const entry = this.entryById(id);
+    if (this.mode !== 'deck' || entry === undefined || columnWidthOf(entry.column) === width) return;
+    entry.column = withColumnWidth(entry.column, width);
+    this.saveColumns();
     this.sendState();
     this.layoutViews();
   }
@@ -1148,7 +1372,14 @@ export class Deck {
 
   private openColumnsDialog(): void {
     // Already open (Ctrl+E again): keep the edits.
-    if (this.mode !== 'deck' || this.columnsDraft !== null || this.renamingColumnId !== null) return;
+    if (
+      this.mode !== 'deck' ||
+      this.columnsDraft !== null ||
+      this.renamingColumnId !== null ||
+      this.quickSearch !== null
+    ) {
+      return;
+    }
     this.columnsDraft = {
       rows: this.entries.map((entry) => ({ id: entry.id, column: { ...entry.column } })),
       error: null,
@@ -1220,6 +1451,8 @@ export class Deck {
     });
     this.keepActiveColumn(previousIds);
     this.columnsDraft = null;
+    // The Columns window has its own Cancel; what it saved can't be undone from the toast.
+    this.clearUndo();
     this.saveColumns();
     // A new account signs in first; the other columns are kept meanwhile.
     this.advance();
@@ -1451,6 +1684,7 @@ export class Deck {
     ipcMain.off('xdeck:scroll-by', this.onScrollBy);
     if (this.darkModeTimer !== null) clearTimeout(this.darkModeTimer);
     if (this.noticeTimer !== null) clearTimeout(this.noticeTimer);
+    this.clearUndo();
   }
 
   private broadcast(script: string, onlyXColumns: boolean): void {

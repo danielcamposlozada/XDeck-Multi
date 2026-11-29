@@ -81,6 +81,7 @@ const sections = {
   dialog: byId('columns-dialog'),
   shortcuts: byId('shortcuts-dialog'),
   rename: byId('rename-dialog'),
+  search: byId('search-dialog'),
   error: byId('error'),
 };
 const loginArea = byId('login-area');
@@ -784,6 +785,7 @@ document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || deckState === null) return;
   if (deckState.isShortcutsOpen) window.xdeckHost.send({ type: 'shortcuts-close' });
   else if (deckState.rename !== null) window.xdeckHost.send({ type: 'rename-cancel' });
+  else if (deckState.quickSearch !== null) cancelQuickSearch();
   else if (deckState.dialog !== null) window.xdeckHost.send({ type: 'columns-cancel' });
   else return;
   event.preventDefault();
@@ -792,7 +794,9 @@ document.addEventListener('keydown', (event) => {
 /** Tab and Shift+Tab go around the open sheet instead of leaving it. */
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Tab') return;
-  const sheet = [sections.dialog, sections.shortcuts, sections.rename].find((section) => !section.hidden);
+  const sheet = [sections.dialog, sections.shortcuts, sections.rename, sections.search].find(
+    (section) => !section.hidden,
+  );
   if (sheet === undefined) return;
   const focusable = [...sheet.querySelectorAll<HTMLElement>('button, input, select, [tabindex]')].filter(
     (element) => !(element as HTMLButtonElement).disabled && element.tabIndex >= 0 && element.checkVisibility(),
@@ -831,6 +835,90 @@ function renderRename(rename: { id: number; title: string } | null): void {
 byId('rename-form').addEventListener('submit', (event) => {
   event.preventDefault();
   window.xdeckHost.send({ type: 'rename-save', title: renameInput.value });
+});
+
+// MARK: New Search Column
+
+const searchInput = inputById('search-input');
+const searchAccount = selectById('search-account');
+const searchAdd = buttonById('search-add');
+let isSearchOpen = false;
+/** What had the focus in this page when the sheet opened; null when it came from a column's page. */
+let searchReturnFocus: HTMLElement | null = null;
+/** Add Column closes the sheet and goes to the new column, so the focus doesn't go back. */
+let isSearchAdding = false;
+
+function updateSearchAdd(): void {
+  searchAdd.disabled = searchInput.value.trim() === '';
+}
+
+function renderQuickSearch(sheet: XDeckIpc.QuickSearch | null): void {
+  if (sheet !== null && !isSearchOpen) {
+    // Filled once when it opens; later state updates keep what's typed and the account chosen.
+    const previous = document.activeElement;
+    searchReturnFocus =
+      !sheet.isFromPage && previous instanceof HTMLElement && previous !== document.body ? previous : null;
+    isSearchAdding = false;
+    searchInput.value = '';
+    searchAccount.replaceChildren(...sheet.accounts.map(({ key, name }) => new Option(name, key)));
+    searchAccount.value = sheet.account;
+    byId('search-account-row').hidden = sheet.accounts.length === 0;
+    updateSearchAdd();
+    searchInput.focus();
+  } else if (sheet === null && isSearchOpen) {
+    if (!isSearchAdding && searchReturnFocus?.isConnected === true) searchReturnFocus.focus();
+    searchReturnFocus = null;
+  }
+  isSearchOpen = sheet !== null;
+}
+
+function cancelQuickSearch(): void {
+  window.xdeckHost.send({ type: 'quick-search-cancel' });
+}
+
+searchInput.addEventListener('input', updateSearchAdd);
+byId('search-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (searchInput.value.trim() === '') return;
+  isSearchAdding = true;
+  window.xdeckHost.send({
+    type: 'quick-search-add',
+    text: searchInput.value,
+    account: deckState?.quickSearch?.accounts.length === 0 ? deckState.quickSearch.account : searchAccount.value,
+  });
+});
+byId('search-cancel').addEventListener('click', cancelQuickSearch);
+
+// MARK: Undo Remove Column
+
+const undoStrip = byId('undo-strip');
+const undoToast = byId('undo-toast');
+let undoSerial: number | null = null;
+
+function renderUndo(undo: { title: string; serial: number } | null): void {
+  if (undo === null) {
+    undoSerial = null;
+    undoToast.hidden = true;
+    byId('undo-text').textContent = '';
+    undoStrip.classList.remove('showing');
+    return;
+  }
+  if (undo.serial === undoSerial) return;
+  undoSerial = undo.serial;
+  byId('undo-text').textContent = `Removed “${undo.title}”`;
+  undoStrip.classList.add('showing');
+  undoToast.hidden = false;
+  // A new removal replaces the toast and plays its entrance again (host.css skips it with reduced motion).
+  undoToast.classList.remove('entering');
+  undoToast.getBoundingClientRect();
+  undoToast.classList.add('entering');
+}
+
+undoToast.addEventListener('pointerenter', () => {
+  window.xdeckHost.send({ type: 'undo-hover', isHovering: true });
+});
+undoToast.addEventListener('pointerleave', () => {
+  window.xdeckHost.send({ type: 'undo-hover', isHovering: false });
 });
 
 // MARK: Download notice
@@ -891,6 +979,7 @@ function render(state: XDeckIpc.HostState): void {
   sections.dialog.hidden = state.mode !== 'deck' || state.dialog === null;
   sections.shortcuts.hidden = state.mode !== 'deck' || !state.isShortcutsOpen;
   sections.rename.hidden = state.mode !== 'deck' || state.rename === null;
+  sections.search.hidden = state.mode !== 'deck' || state.quickSearch === null;
 
   switch (state.mode) {
     case 'login': {
@@ -898,6 +987,8 @@ function render(state: XDeckIpc.HostState): void {
       dialogWasOpen = false;
       shortcutsWereOpen = false;
       renamingId = null;
+      isSearchOpen = false;
+      renderUndo(null);
       // The banner shows for every login, even the first run's single account, and says which
       // sign-in methods work in an embedded browser.
       byId('login-label').textContent =
@@ -924,7 +1015,8 @@ function render(state: XDeckIpc.HostState): void {
       renderVersion(state.version);
       renderNotice(state.notice);
       // The deck can't be reached behind a sheet, by keyboard or by a screen reader.
-      sections.deck.inert = state.dialog !== null || state.isShortcutsOpen || state.rename !== null;
+      sections.deck.inert =
+        state.dialog !== null || state.isShortcutsOpen || state.rename !== null || state.quickSearch !== null;
       if (state.dialog !== null) renderDialog(state.dialog);
       else if (dialogWasOpen) buttonById('open-columns').focus();
       dialogWasOpen = state.dialog !== null;
@@ -933,6 +1025,8 @@ function render(state: XDeckIpc.HostState): void {
       else if (!state.isShortcutsOpen && shortcutsWereOpen && state.dialog === null) buttonById('shortcuts').focus();
       shortcutsWereOpen = state.isShortcutsOpen;
       renderRename(state.rename);
+      renderQuickSearch(state.quickSearch);
+      renderUndo(state.undo);
       break;
     }
     case 'error': {
@@ -986,3 +1080,4 @@ onClick('rename-cancel', { type: 'rename-cancel' });
 onClick('dialog-save', { type: 'columns-save' });
 onClick('notice-show', { type: 'show-downloaded-file' });
 onClick('notice-dismiss', { type: 'dismiss-notice' });
+onClick('undo-button', { type: 'undo-remove' });
