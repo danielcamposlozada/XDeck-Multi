@@ -800,7 +800,24 @@ struct ContentView: View {
         let hasPage = columnHasPage(column)
         let needsSignIn = columnNeedsSignIn(column)
         let accountColor = accountColors[column.accountKey].map { Color(hex: $0) }
-        return HStack(spacing: 6) {
+        // Built in steps: as one long expression it takes the compiler too long to type-check.
+        let content = titleBarContent(
+            column, title: title, handle: handle, canGoBack: canGoBack, isDragging: isDragging,
+            isActive: isActive, needsSignIn: needsSignIn, accountColor: accountColor)
+        let decorated = decorateTitleBar(
+            content, isLoading: isLoading, isActive: isActive, isDragging: isDragging, isFlashing: isFlashing)
+        let interactive = titleBarInteractions(decorated, column: column, columnWidths: columnWidths)
+        return titleBarMenuAndAccessibility(
+            interactive, column: column, title: title, needsSignIn: needsSignIn, canGoBack: canGoBack,
+            hasPage: hasPage, canMoveLeft: canMoveLeft, canMoveRight: canMoveRight, isActive: isActive,
+            isLoading: isLoading)
+    }
+
+    private func titleBarContent(
+        _ column: AppConfig.Column, title: String, handle: String?, canGoBack: Bool, isDragging: Bool,
+        isActive: Bool, needsSignIn: Bool, accountColor: Color?
+    ) -> some View {
+        HStack(spacing: 6) {
             if canGoBack {
                 Button {
                     activeColumnID = column.id
@@ -844,6 +861,12 @@ struct ContentView: View {
         .foregroundColor(Self.textColor(for: backgroundColor))
         .padding(.horizontal, 10)
         .frame(height: Self.titleBarHeight)
+    }
+
+    private func decorateTitleBar<V: View>(
+        _ bar: V, isLoading: Bool, isActive: Bool, isDragging: Bool, isFlashing: Bool
+    ) -> some View {
+        bar
         .overlay(
             Rectangle()
                 .frame(height: 1)
@@ -879,6 +902,13 @@ struct ContentView: View {
         .contentShape(Rectangle())
         // set() rather than push()/pop(): unbalanced hover events (a drag, a sheet opening) can't
         // leave the hand cursor stuck.
+
+    }
+
+    private func titleBarInteractions<V: View>(
+        _ bar: V, column: AppConfig.Column, columnWidths: [UUID: CGFloat]
+    ) -> some View {
+        bar
         .onHover { inside in
             guard draggingColumnID == nil else { return }
             (inside ? NSCursor.openHand : NSCursor.arrow).set()
@@ -896,35 +926,18 @@ struct ContentView: View {
                     scrollToTop(column)
                 })
         )
+
+    }
+
+    private func titleBarMenuAndAccessibility<V: View>(
+        _ bar: V, column: AppConfig.Column, title: String, needsSignIn: Bool, canGoBack: Bool,
+        hasPage: Bool, canMoveLeft: Bool, canMoveRight: Bool, isActive: Bool, isLoading: Bool
+    ) -> some View {
+        bar
         .contextMenu {
-            if needsSignIn {
-                Button("Sign In…") { signIn(accountKey: column.accountKey) }
-                Divider()
-            }
-            Button("Back") { navigate(column, .back) }
-                .disabled(!canGoBack)
-            Button("Back to \(title)") { navigate(column, .start) }
-                .disabled(!hasPage)
-            Button("Reload Column") { navigate(column, .start) }
-                .disabled(!hasPage)
-            Button("Rename…") { renamingColumn = column }
-            Menu("Width") {
-                ForEach(AppConfig.Column.Width.allCases) { width in
-                    Toggle(width.displayName, isOn: Binding(
-                        get: { column.width == width },
-                        set: { _ in setColumnWidth(column.id, to: width) }
-                    ))
-                }
-            }
-            Divider()
-            Button("Move Left") { moveColumn(column, by: -1) }
-                .disabled(!canMoveLeft)
-            Button("Move Right") { moveColumn(column, by: 1) }
-                .disabled(!canMoveRight)
-            Divider()
-            Button("Remove Column") { removeColumn(column) }
-                .disabled(appConfig.columns.count <= 1)
-            Button("Edit Columns…") { isShowingColumnsSheet = true }
+            columnContextMenu(
+                column, title: title, needsSignIn: needsSignIn, canGoBack: canGoBack, hasPage: hasPage,
+                canMoveLeft: canMoveLeft, canMoveRight: canMoveRight)
         }
         .help("Click to scroll to top. Drag to move. Right-click for more.")
         .accessibilityElement(children: .combine)
@@ -944,6 +957,51 @@ struct ContentView: View {
         ) {
             signIn(accountKey: column.accountKey)
         })
+
+    }
+
+    // Its own function so the title bar stays small enough for the compiler to type-check in time.
+    @ViewBuilder
+    private func columnContextMenu(
+        _ column: AppConfig.Column, title: String, needsSignIn: Bool, canGoBack: Bool, hasPage: Bool,
+        canMoveLeft: Bool, canMoveRight: Bool
+    ) -> some View {
+        if needsSignIn {
+            Button("Sign In…") { signIn(accountKey: column.accountKey) }
+            Divider()
+        }
+        Button("Back") { navigate(column, .back) }
+            .disabled(!canGoBack)
+        Button("Back to \(title)") { navigate(column, .start) }
+            .disabled(!hasPage)
+        Button("Reload Column") { navigate(column, .start) }
+            .disabled(!hasPage)
+        Button("Rename…") { renamingColumn = column }
+        widthMenu(for: column)
+        Divider()
+        Button("Move Left") { moveColumn(column, by: -1) }
+            .disabled(!canMoveLeft)
+        Button("Move Right") { moveColumn(column, by: 1) }
+            .disabled(!canMoveRight)
+        Divider()
+        Button("Remove Column") { removeColumn(column) }
+            .disabled(appConfig.columns.count <= 1)
+        Button("Edit Columns…") { isShowingColumnsSheet = true }
+    }
+
+    private func widthMenu(for column: AppConfig.Column) -> some View {
+        Menu("Width") {
+            ForEach(AppConfig.Column.Width.allCases) { (width: AppConfig.Column.Width) in
+                Toggle(width.displayName, isOn: widthBinding(column, width))
+            }
+        }
+    }
+
+    private func widthBinding(_ column: AppConfig.Column, _ width: AppConfig.Column.Width) -> Binding<Bool> {
+        Binding(
+            get: { column.width == width },
+            set: { _ in setColumnWidth(column.id, to: width) }
+        )
     }
 
     private func navigate(_ column: AppConfig.Column, _ action: ColumnNavigation.Action) {
