@@ -22,6 +22,10 @@
               "account": {
                 "type": "string",
                 "description": "Name of the X account this column belongs to. Columns with the same name share one login; columns without it use the default login."
+              },
+              "title": {
+                "type": "string",
+                "description": "Name shown on the column's title bar instead of the default one. Set it with Rename… in the title bar's menu."
               }
             },
             "required": ["type"],
@@ -40,6 +44,10 @@
               "account": {
                 "type": "string",
                 "description": "Name of the X account this column belongs to. Columns with the same name share one login; columns without it use the default login."
+              },
+              "title": {
+                "type": "string",
+                "description": "Name shown on the column's title bar instead of the default one. Set it with Rename… in the title bar's menu."
               }
             },
             "required": ["type", "url"],

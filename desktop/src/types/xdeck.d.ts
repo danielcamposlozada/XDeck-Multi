@@ -23,7 +23,7 @@ declare namespace XDeckIpc {
         mode: 'login';
         background: string;
         isDarkMode: boolean;
-        /** Shown above the login page when the columns use more than one account. */
+        /** The account being signed in, named in the banner; null for the default account ("Sign in to 𝕏"). */
         accountLabel: string | null;
         /** "Account 2 of 3", when there is more than one account. */
         progress: string | null;
@@ -45,6 +45,8 @@ declare namespace XDeckIpc {
         columns: ColumnInfo[];
         /** The Columns window, while it is open. */
         dialog: ColumnsDialog | null;
+        /** The Rename Column sheet, while it is open: the column and its current name. */
+        rename: { id: number; title: string } | null;
         /** The Keyboard Shortcuts sheet is open. */
         isShortcutsOpen: boolean;
         /** The last video download. */
@@ -82,6 +84,13 @@ declare namespace XDeckIpc {
     isActive: boolean;
     /** A profile column whose account isn't signed in: it shows a Sign In card instead of a page. */
     needsSignIn: boolean;
+    /**
+     * An 𝕏 column (any type) of an account that was skipped or isn't signed in: its title bar
+     * shows a Sign In chip.
+     */
+    isSignedOut: boolean;
+    /** The account's dot color, when the deck uses two or more accounts. */
+    accountColor: string | null;
   }
 
   interface ColumnsDialogRow {
@@ -89,6 +98,8 @@ declare namespace XDeckIpc {
     subtitle: string | null;
     icon: ColumnIcon;
     account: string | null;
+    /** The account's dot color, when the columns use two or more accounts. */
+    accountColor: string | null;
   }
 
   interface ColumnsDialog {
@@ -125,7 +136,10 @@ declare namespace XDeckIpc {
     | { type: 'column-scroll-top'; id: number }
     /** The title bar or the card of a column was clicked or dragged. */
     | { type: 'column-activate'; id: number }
-    /** The Sign In card of a profile column: sign in to its account, then back to the deck. */
+    /**
+     * The Sign In card of a profile column, the Sign In chip of a title bar or its menu's Sign In…:
+     * sign in to the column's account, then back to the deck.
+     */
     | { type: 'column-sign-in'; id: number }
     | { type: 'move-column'; id: number; delta: -1 | 1 }
     | { type: 'reorder-columns'; order: number[] }
@@ -133,6 +147,9 @@ declare namespace XDeckIpc {
     | { type: 'shortcuts-open' }
     | { type: 'shortcuts-close' }
     | { type: 'columns-cancel' }
+    | { type: 'rename-cancel' }
+    /** Empty goes back to the default name. */
+    | { type: 'rename-save'; title: string }
     | { type: 'columns-save' }
     | {
         type: 'columns-add';

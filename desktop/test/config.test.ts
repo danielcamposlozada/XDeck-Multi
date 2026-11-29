@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ACCOUNT_COLORS,
   ConfigError,
+  accountColors,
   accountKey,
   accountKeys,
   columnIcon,
   columnTitle,
   columnUrl,
+  defaultColumnTitle,
   isXColumn,
   normalizeCustomUrl,
   parseConfig,
@@ -50,6 +53,7 @@ describe('parseConfig', () => {
     ['{"columns": [{"type": "home"}]}', 'Column 1'],
     ['{"columnWidth": 380.5, "columns": []}', 'columnWidth'],
     ['{"columns": [{"type": "following", "account": 3}]}', 'account'],
+    ['{"columns": [{"type": "following", "title": 3}]}', 'title'],
   ])('rejects %s', (text, message) => {
     expect(() => parseConfig(text)).toThrow(ConfigError);
     expect(() => parseConfig(text)).toThrow(message);
@@ -73,6 +77,24 @@ describe('accounts', () => {
 
   it('keeps the side header on the first X column of each account', () => {
     expect([...sideHeaderColumnIndices(multiAccount)]).toEqual([0, 2]);
+  });
+
+  it('colors each account by first appearance, cycling, only with two or more accounts', () => {
+    expect(accountColors([{ type: 'following' }, { type: 'profile' }]).size).toBe(0);
+    expect(accountColors([{ type: 'following', account: 'Work' }, { type: 'notifications', account: ' work ' }]).size).toBe(0);
+    expect(accountColors([])).toEqual(new Map());
+    expect(accountColors(multiAccount.columns)).toEqual(
+      new Map([
+        ['', '#F91880'],
+        ['trabajo', '#7856FF'],
+      ]),
+    );
+    // The default account takes the color of the place it first appears, not always the first one.
+    const columns = ['a', 'b', '', 'c', 'd', 'e', 'f', 'b'].map((account) => ({ type: 'following' as const, account }));
+    const colors = accountColors(columns);
+    expect([...colors.keys()]).toEqual(['a', 'b', '', 'c', 'd', 'e', 'f']);
+    expect([...colors.values()]).toEqual([...ACCOUNT_COLORS, '#F91880']);
+    expect(ACCOUNT_COLORS).not.toContain('#1D9BF0');
   });
 
   it('gives each account its own persistent partition', () => {
@@ -116,6 +138,9 @@ describe('column names and searches', () => {
     expect(columnTitle({ type: 'custom', url: 'https://x.com/i/lists/1' })).toBe('/i/lists/1');
     expect(columnTitle({ type: 'custom', url: 'https://example.com/' })).toBe('example.com');
     expect(columnIcon({ type: 'custom', url: 'https://x.com/search?q=cats' })).toBe('searchQuery');
+    expect(columnTitle({ type: 'following', title: 'Work feed' })).toBe('Work feed');
+    expect(columnTitle({ type: 'following', title: '   ' })).toBe('Following');
+    expect(defaultColumnTitle({ type: 'custom', url: 'https://x.com/search?q=cats', title: 'Cats' })).toBe('cats');
     expect(columnIcon({ type: 'custom', url: 'https://example.com' })).toBe('custom');
   });
 
@@ -151,8 +176,28 @@ describe('saving columns', () => {
     expect(JSON.parse(withColumns('not json', [{ type: 'forYou' }]))).toEqual({ columns: [{ type: 'forYou' }] });
   });
 
+  it('keeps a title and drops a blank one', () => {
+    const config = parseConfig(
+      '{"columns": [{"type": "following", "title": "Work feed"}, {"type": "forYou", "title": "  "}, {"type": "profile", "title": null}]}',
+    );
+    expect(config.columns).toEqual([{ type: 'following', title: 'Work feed' }, { type: 'forYou' }, { type: 'profile' }]);
+    const text = withColumns('{"columns":[]}', [
+      { type: 'following', title: 'Work feed', account: 'work' },
+      { type: 'forYou', title: ' ' },
+    ]);
+    expect(JSON.parse(text)).toEqual({
+      columns: [{ type: 'following', account: 'work', title: 'Work feed' }, { type: 'forYou' }],
+    });
+    expect(parseConfig(text).columns[0]?.title).toBe('Work feed');
+  });
+
   it('accepts only well-formed columns from the host page', () => {
     expect(sanitizeColumns([{ type: 'following', account: ' ' }])).toEqual([{ type: 'following' }]);
+    expect(sanitizeColumns([{ type: 'following', title: 'Mine' }, { type: 'forYou', title: '\t' }, { type: 'profile', title: 4 }])).toEqual([
+      { type: 'following', title: 'Mine' },
+      { type: 'forYou' },
+      { type: 'profile' },
+    ]);
     expect(sanitizeColumns([{ type: 'bogus' }])).toBeNull();
     expect(sanitizeColumns('nope')).toBeNull();
   });

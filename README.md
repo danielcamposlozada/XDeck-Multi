@@ -28,11 +28,12 @@
 - **Columns** button: add, remove and reorder columns. Changes show up right away.
 - Drag a column by its title bar to move it right in the window: the whole column follows the cursor and the others slide out of its way. Right-click a title bar to move it one place over. No page reloads while you rearrange.
 - When a column moves on from its own page (a search, a post, a profile), a ‹ button on its title bar takes it back a page. Right-click the title bar to go back to the column's own page.
-- A title bar on each column with its type and account.
+- A title bar on each column with its type and account. With two or more accounts, a colored dot tells them apart. Right-click → **Rename…** to give a column your own name.
 - Opening a photo or video expands that column to the full window.
 
 ### Multiple accounts
 - Each column can use a different 𝕏 account.
+- A column whose account isn't signed in shows a **Sign In** button on its title bar. Sign in with your username and password: passkeys and “Sign in with Google/Apple” don't work inside the app.
 - Every account keeps its own isolated, persistent session.
 - Guided login, one account at a time, showing which account comes next, with a "Skip for Now" option.
 - The first column of each account keeps the Post button, so you always post from the right account.
@@ -119,6 +120,7 @@ The **Columns** button covers adding, removing and reordering columns. Everythin
 | `type` | `forYou`, `following`, `notifications`, `profile`, `search` or `custom`. |
 | `url` | For `custom` columns: any web address, such as a list or a search. |
 | `account` | Optional name of the 𝕏 account for that column. Columns with the same name share one login; columns without it use the default login. Not case-sensitive. |
+| `title` | Optional name for the column's title bar. Set it with **Rename…** in the title bar's menu. |
 
 Where `settings.json` lives:
 

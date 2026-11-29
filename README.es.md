@@ -28,11 +28,12 @@
 - Botón **Columns**: agregá, quitá y reordená columnas. Los cambios se ven al instante.
 - Arrastrá una columna por su barra de título para moverla directo en la ventana: la columna entera sigue al cursor y las demás se corren. Con clic derecho en la barra de título la movés un lugar. Ninguna página se recarga mientras acomodás.
 - Cuando una columna sale de su página (una búsqueda, un post, un perfil), un botón ‹ en su barra de título la lleva una página atrás. Con clic derecho en la barra de título volvés a la página propia de la columna.
-- Una barra de título en cada columna con su tipo y su cuenta.
+- Una barra de título en cada columna con su tipo y su cuenta. Con dos cuentas o más, un punto de color las distingue. Con clic derecho → **Rename…** le ponés tu propio nombre a la columna.
 - Al abrir una foto o un video, esa columna ocupa toda la ventana.
 
 ### Varias cuentas
 - Cada columna puede usar una cuenta de 𝕏 distinta.
+- Una columna cuya cuenta no inició sesión muestra un botón **Sign In** en su barra de título. Entrá con usuario y contraseña: las passkeys y “Iniciar sesión con Google/Apple” no funcionan dentro de la app.
 - Cada cuenta tiene su propia sesión, aislada y guardada.
 - Inicio de sesión guiado, de a una cuenta, que muestra cuál sigue, con la opción "Skip for Now" para dejarla para después.
 - La primera columna de cada cuenta conserva el botón para postear, así siempre publicás desde la cuenta correcta.
@@ -118,6 +119,7 @@ El botón **Columns** sirve para agregar, quitar y reordenar columnas. Todo lo d
 | `type` | `forYou`, `following`, `notifications`, `profile`, `search` o `custom`. |
 | `url` | Para las columnas `custom`: cualquier dirección web, como una lista o una búsqueda. |
 | `account` | Nombre opcional de la cuenta de 𝕏 de esa columna. Las columnas con el mismo nombre comparten sesión; las que no lo tienen usan la sesión principal. No distingue mayúsculas. |
+| `title` | Nombre opcional para la barra de título de la columna. Se pone con **Rename…** en el menú de la barra de título. |
 
 Dónde está `settings.json`:
 

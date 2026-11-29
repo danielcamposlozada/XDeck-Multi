@@ -2,6 +2,16 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.7.0
+
+### Added
+- **Rename a column.** Right-click its title bar (or use the Columns menu on macOS) → **Rename…**. The name shows on the title bar, in the Columns window and the menu, and is saved as `title` in `settings.json`. Leave it empty to go back to the default name. No page reloads.
+- **A color per account.** With two or more accounts, each title bar and each row of the Columns window has a colored dot for its account.
+- **Sign In button on title bars.** Every 𝕏 column whose account isn't signed in shows a **Sign In** pill on its title bar, and **Sign In…** at the top of its menu. Signing in from there keeps the other columns as they are.
+
+### Changed
+- The sign-in screen always explains itself, even with a single account: "Sign in to 𝕏" (or the account's name) and a reminder to use your username and password, since passkeys and “Sign in with Google/Apple” don't work inside the app.
+
 ## 1.6.0
 
 ### Added

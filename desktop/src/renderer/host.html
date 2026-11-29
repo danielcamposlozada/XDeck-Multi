@@ -11,11 +11,12 @@
   </head>
   <body>
     <section id="login" hidden>
-      <header id="login-banner" hidden>
+      <header id="login-banner">
         <span class="banner-icon" data-icon="addAccount" aria-hidden="true"></span>
         <div class="banner-text">
           <h1 id="login-label"></h1>
-          <p id="login-progress"></p>
+          <p id="login-progress" hidden></p>
+          <p id="login-hint">Use your username and password — passkeys and “Sign in with Google/Apple” don't work here.</p>
         </div>
         <button
           id="skip"
@@ -161,6 +162,18 @@
           <button id="dialog-save" type="button" class="primary">Save</button>
         </div>
       </div>
+    </section>
+
+    <section id="rename-dialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="rename-title" hidden>
+      <form id="rename-form" class="sheet small">
+        <h1 id="rename-title">Rename Column</h1>
+        <input id="rename-input" type="text" aria-labelledby="rename-title" aria-describedby="rename-hint" />
+        <p id="rename-hint" class="hint">Leave it empty to use the default name.</p>
+        <div class="actions">
+          <button id="rename-cancel" type="button" class="bordered">Cancel</button>
+          <button id="rename-save" type="submit" class="primary">Rename</button>
+        </div>
+      </form>
     </section>
 
     <section id="shortcuts-dialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title" hidden>

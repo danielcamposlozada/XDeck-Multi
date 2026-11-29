@@ -80,6 +80,7 @@ const sections = {
   deck: byId('deck'),
   dialog: byId('columns-dialog'),
   shortcuts: byId('shortcuts-dialog'),
+  rename: byId('rename-dialog'),
   error: byId('error'),
 };
 const loginArea = byId('login-area');
@@ -171,6 +172,8 @@ function titleSignature(info: XDeckIpc.ColumnInfo): string {
     info.isLoading,
     info.loadError,
     info.isActive,
+    info.isSignedOut,
+    info.accountColor,
   ]);
 }
 
@@ -212,12 +215,24 @@ function renderTitleBars(columns: readonly XDeckIpc.ColumnInfo[]): void {
     title.className = 'title';
     title.textContent = info.title;
     children.push(title);
+    // At the end of the bar: the Sign In chip, the account's dot, then the handle.
+    const account = document.createElement('span');
+    account.className = 'title-account';
+    if (info.isSignedOut) account.append(signInChip(info));
+    if (info.accountColor !== null) {
+      const dot = document.createElement('span');
+      dot.className = 'account-dot';
+      dot.style.background = info.accountColor;
+      dot.setAttribute('aria-hidden', 'true');
+      account.append(dot);
+    }
     if (info.handle !== null) {
       const handle = document.createElement('span');
       handle.className = 'handle';
       handle.textContent = info.handle;
-      children.push(handle);
+      account.append(handle);
     }
+    if (account.childElementCount > 0) children.push(account);
     if (info.isLoading) {
       const loading = document.createElement('span');
       loading.className = 'title-loading';
@@ -232,7 +247,7 @@ function renderTitleBars(columns: readonly XDeckIpc.ColumnInfo[]): void {
     bar.setAttribute('aria-busy', String(info.isLoading));
     bar.setAttribute(
       'aria-label',
-      `${info.title}${info.handle === null ? '' : `, ${info.handle}`}. Alt+Left or Alt+Right to move.`,
+      `${info.title}${info.handle === null ? '' : `, ${info.handle}`}${info.isSignedOut ? ', not signed in' : ''}. Alt+Left or Alt+Right to move.`,
     );
   }
 }
@@ -340,6 +355,27 @@ function signInCard(info: XDeckIpc.ColumnInfo): HTMLElement {
   });
   card.append(iconElement('profile', 'load-error-icon sign-in-icon'), title, detail, signIn);
   return card;
+}
+
+/**
+ * The title bar of a column whose account isn't signed in: the same login as the profile card's
+ * Sign In button. A press on it isn't a drag, and a click doesn't scroll the column to the top.
+ */
+function signInChip(info: XDeckIpc.ColumnInfo): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'sign-in-chip';
+  button.textContent = 'Sign In';
+  button.title = "This account isn't signed in. Click to sign in.";
+  button.setAttribute('aria-label', `Sign in to ${info.handle ?? '𝕏'}`);
+  button.addEventListener('pointerdown', (event) => {
+    event.stopPropagation();
+  });
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    window.xdeckHost.send({ type: 'column-sign-in', id: info.id });
+  });
+  return button;
 }
 
 /** Takes the column back a page, like a browser's Back button: out of a search, a post or a profile. */
@@ -633,6 +669,14 @@ function renderDialog(dialog: XDeckIpc.ColumnsDialog): void {
         text.append(subtitle);
       }
       item.append(iconElement(row.icon, 'type-icon'), text);
+      // The account's dot (with two or more accounts) goes before its name; the default account has no name.
+      if (row.accountColor !== null) {
+        const dot = document.createElement('span');
+        dot.className = 'account-dot';
+        dot.style.background = row.accountColor;
+        dot.setAttribute('aria-hidden', 'true');
+        item.append(dot);
+      }
       if (row.account !== null) {
         const chip = document.createElement('span');
         chip.className = 'chip';
@@ -739,6 +783,7 @@ newAccountName.addEventListener('input', () => {
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || deckState === null) return;
   if (deckState.isShortcutsOpen) window.xdeckHost.send({ type: 'shortcuts-close' });
+  else if (deckState.rename !== null) window.xdeckHost.send({ type: 'rename-cancel' });
   else if (deckState.dialog !== null) window.xdeckHost.send({ type: 'columns-cancel' });
   else return;
   event.preventDefault();
@@ -747,7 +792,7 @@ document.addEventListener('keydown', (event) => {
 /** Tab and Shift+Tab go around the open sheet instead of leaving it. */
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Tab') return;
-  const sheet = [sections.dialog, sections.shortcuts].find((section) => !section.hidden);
+  const sheet = [sections.dialog, sections.shortcuts, sections.rename].find((section) => !section.hidden);
   if (sheet === undefined) return;
   const focusable = [...sheet.querySelectorAll<HTMLElement>('button, input, select, [tabindex]')].filter(
     (element) => !(element as HTMLButtonElement).disabled && element.tabIndex >= 0 && element.checkVisibility(),
@@ -763,6 +808,29 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault();
     first.focus();
   }
+});
+
+// MARK: Rename Column
+
+const renameInput = inputById('rename-input');
+/** The column whose sheet is open, so its title bar gets the focus back when it closes. */
+let renamingId: number | null = null;
+
+function renderRename(rename: { id: number; title: string } | null): void {
+  if (rename !== null && renamingId !== rename.id) {
+    // Filled once when it opens; later state updates (theme, downloads…) keep what's typed.
+    renameInput.value = rename.title;
+    renameInput.focus();
+    renameInput.select();
+  } else if (rename === null && renamingId !== null) {
+    titleBars.get(renamingId)?.focus();
+  }
+  renamingId = rename?.id ?? null;
+}
+
+byId('rename-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  window.xdeckHost.send({ type: 'rename-save', title: renameInput.value });
 });
 
 // MARK: Download notice
@@ -822,18 +890,20 @@ function render(state: XDeckIpc.HostState): void {
   sections.error.hidden = state.mode !== 'error';
   sections.dialog.hidden = state.mode !== 'deck' || state.dialog === null;
   sections.shortcuts.hidden = state.mode !== 'deck' || !state.isShortcutsOpen;
+  sections.rename.hidden = state.mode !== 'deck' || state.rename === null;
 
   switch (state.mode) {
     case 'login': {
       deckState = null;
       dialogWasOpen = false;
       shortcutsWereOpen = false;
-      byId('login-banner').hidden = state.accountLabel === null;
+      renamingId = null;
+      // The banner shows for every login, even the first run's single account, and says which
+      // sign-in methods work in an embedded browser.
       byId('login-label').textContent =
-        state.accountLabel === null ? '' : `Sign in to the “${state.accountLabel}” account`;
-      byId('login-progress').textContent = [state.progress, 'Each account keeps its own session.']
-        .filter((part) => part !== null)
-        .join(' · ');
+        state.accountLabel === null ? 'Sign in to 𝕏' : `Sign in to the “${state.accountLabel}” account`;
+      byId('login-progress').hidden = state.progress === null;
+      byId('login-progress').textContent = state.progress ?? '';
       byId('skip').hidden = !state.canSkip;
       break;
     }
@@ -854,7 +924,7 @@ function render(state: XDeckIpc.HostState): void {
       renderVersion(state.version);
       renderNotice(state.notice);
       // The deck can't be reached behind a sheet, by keyboard or by a screen reader.
-      sections.deck.inert = state.dialog !== null || state.isShortcutsOpen;
+      sections.deck.inert = state.dialog !== null || state.isShortcutsOpen || state.rename !== null;
       if (state.dialog !== null) renderDialog(state.dialog);
       else if (dialogWasOpen) buttonById('open-columns').focus();
       dialogWasOpen = state.dialog !== null;
@@ -862,12 +932,14 @@ function render(state: XDeckIpc.HostState): void {
       if (state.isShortcutsOpen && !shortcutsWereOpen) buttonById('shortcuts-done').focus();
       else if (!state.isShortcutsOpen && shortcutsWereOpen && state.dialog === null) buttonById('shortcuts').focus();
       shortcutsWereOpen = state.isShortcutsOpen;
+      renderRename(state.rename);
       break;
     }
     case 'error': {
       deckState = null;
       dialogWasOpen = false;
       shortcutsWereOpen = false;
+      renamingId = null;
       byId('error-message').textContent = state.message;
       byId('error-path').textContent = state.settingsPath;
       break;
@@ -910,6 +982,7 @@ onClick('shortcuts-done', { type: 'shortcuts-close' });
 onClick('github', { type: 'open-link', link: 'github' });
 onClick('open-settings', { type: 'open-settings-folder' });
 onClick('dialog-cancel', { type: 'columns-cancel' });
+onClick('rename-cancel', { type: 'rename-cancel' });
 onClick('dialog-save', { type: 'columns-save' });
 onClick('notice-show', { type: 'show-downloaded-file' });
 onClick('notice-dismiss', { type: 'dismiss-notice' });

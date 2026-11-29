@@ -97,6 +97,8 @@ struct ContentView: View {
     @State var expandedColumnID: UUID? = nil
     @State var isShowingColumnsSheet = false
     @State private var isShowingShortcuts = false
+    /// The column whose Rename sheet is open.
+    @State private var renamingColumn: AppConfig.Column? = nil
     /// The column being dragged by its title bar. While it moves, the others slide out of its way.
     @State var draggingColumnID: UUID? = nil
     /// How far the dragged column sits from its current slot, so it stays under the cursor.
@@ -510,7 +512,7 @@ struct ContentView: View {
         let active = activeColumn
         return DeckCommands.State(
             hasDeck: true,
-            isDeckShown: pendingLoginAccountKey == nil && !isShowingColumnsSheet,
+            isDeckShown: pendingLoginAccountKey == nil && !isShowingColumnsSheet && renamingColumn == nil,
             columnTitles: appConfig.columns.map(\.displayTitle),
             activeIndex: active.flatMap { active in appConfig.columns.firstIndex { $0.id == active.id } },
             canGoBack: active.map { columnsThatCanGoBack.contains($0.id) } ?? false,
@@ -538,6 +540,8 @@ struct ContentView: View {
             if pendingLoginAccountKey == nil { isShowingColumnsSheet = true }
         case .showShortcuts:
             if pendingLoginAccountKey == nil { isShowingShortcuts.toggle() }
+        case .renameColumn:
+            if pendingLoginAccountKey == nil, let column = activeColumn { renamingColumn = column }
         case .back, .reloadColumn, .scrollToTop, .removeColumn:
             guard pendingLoginAccountKey == nil, let column = activeColumn else { return }
             switch command {
@@ -569,6 +573,13 @@ struct ContentView: View {
 
     private var hasMultipleAccounts: Bool { appConfig.accountKeys.count > 1 }
 
+    /// The name an account key was given in settings.json, as first written; nil for the default session.
+    private func accountName(_ accountKey: String) -> String? {
+        guard !accountKey.isEmpty else { return nil }
+        return appConfig.columns.first { $0.accountKey == accountKey }?.account?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? accountKey
+    }
+
     /// "Sign In" on a profile column of a skipped account: shows that account's login screen over
     /// the deck, which comes back when it signs in or is skipped again.
     private func signIn(accountKey: String) {
@@ -576,6 +587,30 @@ struct ContentView: View {
         // Typing shouldn't go on into a column hidden under the login screen.
         NSApp.keyWindow?.makeFirstResponder(nil)
         skippedAccountKeys.remove(accountKey)
+    }
+
+    /// Whether the column's account was skipped or isn't signed in yet (any kind of 𝕏 column). Its
+    /// title bar offers Sign In; a profile column also shows the Sign In card instead of a page.
+    private func columnNeedsSignIn(_ column: AppConfig.Column) -> Bool {
+        column.isXColumn && pendingLoginAccountKey == nil && profileUrls[column.accountKey] == nil
+    }
+
+    /// Each account's dot color on the title bars; empty while the deck uses a single account.
+    private var accountColors: [String: String] { AppConfig.accountColors(for: appConfig.columns) }
+
+    /// Gives the column the user's name for it (or the default one, when the name is left empty)
+    /// and saves it. Only the title changes, so no page reloads.
+    private func renameColumn(_ id: UUID, to newTitle: String) {
+        guard let index = appConfig.columns.firstIndex(where: { $0.id == id }) else { return }
+        var title = AppConfig.Column.normalizedTitle(newTitle)
+        if title == appConfig.columns[index].defaultTitle { title = nil }
+        guard title != appConfig.columns[index].title else { return }
+        appConfig.columns[index].title = title
+        do {
+            try AppConfig.saveColumns(appConfig.columns)
+        } catch {
+            alertMessage = "Couldn't save settings.json. The new name will be lost when the app quits."
+        }
     }
 
     /// The column the column commands act on; the first one until another becomes active.
@@ -617,6 +652,8 @@ struct ContentView: View {
         let isFlashing = flashingColumnID == column.id
         let isActive = activeColumn?.id == column.id
         let hasPage = columnHasPage(column)
+        let needsSignIn = columnNeedsSignIn(column)
+        let accountColor = accountColors[column.accountKey].map { Color(hex: $0) }
         return HStack(spacing: 6) {
             if canGoBack {
                 Button {
@@ -644,6 +681,14 @@ struct ContentView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 4)
+            if needsSignIn {
+                ColumnSignInChip(accountName: accountName(column.accountKey)) {
+                    signIn(accountKey: column.accountKey)
+                }
+            }
+            if let accountColor {
+                AccountDot(color: accountColor)
+            }
             if let handle {
                 Text(handle)
                     .lineLimit(1)
@@ -706,12 +751,17 @@ struct ContentView: View {
                 })
         )
         .contextMenu {
+            if needsSignIn {
+                Button("Sign In…") { signIn(accountKey: column.accountKey) }
+                Divider()
+            }
             Button("Back") { navigate(column, .back) }
                 .disabled(!canGoBack)
             Button("Back to \(title)") { navigate(column, .start) }
                 .disabled(!hasPage)
             Button("Reload Column") { navigate(column, .start) }
                 .disabled(!hasPage)
+            Button("Rename…") { renamingColumn = column }
             Divider()
             Button("Move Left") { moveColumn(column, by: -1) }
                 .disabled(!canMoveLeft)
@@ -733,6 +783,13 @@ struct ContentView: View {
         .accessibilityAction(named: "Move Left") { moveColumn(column, by: -1) }
         .accessibilityAction(named: "Move Right") { moveColumn(column, by: 1) }
         .accessibilityAction(named: "Remove Column") { removeColumn(column) }
+        .accessibilityAction(named: "Rename Column") { renamingColumn = column }
+        // The bar is one accessibility element, so the Sign In chip inside it is reached as an action.
+        .modifier(SignInAccessibilityAction(
+            label: needsSignIn ? ColumnSignInChip.accessibilityLabel(for: accountName(column.accountKey)) : nil
+        ) {
+            signIn(accountKey: column.accountKey)
+        })
     }
 
     private func navigate(_ column: AppConfig.Column, _ action: ColumnNavigation.Action) {
@@ -1121,13 +1178,13 @@ struct ContentView: View {
                         }
                         if let loginAccountKey = pendingLoginAccountKey {
                             // One account at a time; accounts already signed in pass through on their own.
-                            let loginAccountLabel: String? = hasMultipleAccounts
-                                ? (loginAccountKey.isEmpty ? "default" : loginAccountKey) : nil
+                            let loginAccountLabel = accountName(loginAccountKey)
                             let loginProgress: String? = hasMultipleAccounts
                                 ? (appConfig.accountKeys.firstIndex(of: loginAccountKey)).map {
                                     "Account \($0 + 1) of \(appConfig.accountKeys.count)"
                                 } : nil
-                            let skipLogin: (() -> Void)? = hasMultipleAccounts
+                            // Also when the sign-in was started from the deck, which it goes back to.
+                            let skipLogin: (() -> Void)? = hasMultipleAccounts || hasShownDeck
                                 ? { _ = skippedAccountKeys.insert(loginAccountKey) } : nil
                             LoginView(
                                 accountKey: loginAccountKey,
@@ -1147,6 +1204,11 @@ struct ContentView: View {
                     .background(backgroundColor)
                     .sheet(isPresented: $isShowingColumnsSheet) {
                         ColumnsSheet(columns: appConfig.columns, onSave: applyColumns)
+                    }
+                    .sheet(item: $renamingColumn) { column in
+                        RenameColumnSheet(title: column.displayTitle) { newTitle in
+                            renameColumn(column.id, to: newTitle)
+                        }
                     }
                     .background {
                         if isWindowFittingEnabled {
@@ -1482,6 +1544,107 @@ private struct ColumnSignInView: View {
 }
 
 /// An icon button for the bottom toolbar, with a hover highlight and its shortcut in the tooltip.
+/// The pill on a title bar whose account isn't signed in. Clicking it starts the same sign-in as the
+/// profile column's card. Its own gestures win over the title bar's, so it never starts a drag nor
+/// scrolls the column to the top.
+private struct ColumnSignInChip: View {
+    /// The account's name; nil for the default session.
+    let accountName: String?
+    let signIn: () -> Void
+
+    static func accessibilityLabel(for accountName: String?) -> String {
+        "Sign in to \(accountName ?? "𝕏")"
+    }
+
+    var body: some View {
+        Text("Sign In")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundColor(.accentColor)
+            .padding(.horizontal, 8)
+            .frame(height: 18)
+            .overlay(Capsule().strokeBorder(Color.accentColor, lineWidth: 1))
+            .contentShape(Capsule())
+            .fixedSize()
+            .gesture(
+                DragGesture(minimumDistance: 2)
+                    .onChanged { _ in }
+                    .exclusively(before: TapGesture().onEnded { signIn() })
+            )
+            .onHover { inside in
+                (inside ? NSCursor.pointingHand : NSCursor.openHand).set()
+            }
+            .help("This account isn't signed in. Click to sign in.")
+            .accessibilityElement()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(Self.accessibilityLabel(for: accountName))
+            .accessibilityAction { signIn() }
+    }
+}
+
+/// Adds a named accessibility action only while `label` is set (macOS 13 has no conditional
+/// `accessibilityActions`).
+private struct SignInAccessibilityAction: ViewModifier {
+    let label: String?
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        if let label {
+            content.accessibilityAction(named: label, action)
+        } else {
+            content
+        }
+    }
+}
+
+/// Names a column: prefilled with its current name, empty for the default one.
+private struct RenameColumnSheet: View {
+    let onRename: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var text: String
+    @FocusState private var isFieldFocused: Bool
+
+    init(title: String, onRename: @escaping (String) -> Void) {
+        self.onRename = onRename
+        _text = State(initialValue: title)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Rename Column")
+                .font(.headline)
+            TextField("Name", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .labelsHidden()
+                .focused($isFieldFocused)
+                .onSubmit(rename)
+            Text("Leave it empty to use the default name.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Rename", action: rename)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 320)
+        .onAppear {
+            isFieldFocused = true
+            // Select the whole name, so typing replaces it.
+            DispatchQueue.main.async {
+                (NSApp.keyWindow?.firstResponder as? NSText)?.selectAll(nil)
+            }
+        }
+    }
+
+    private func rename() {
+        onRename(text)
+        dismiss()
+    }
+}
+
 private struct ToolbarIconButton: View {
     let systemImage: String
     let help: String

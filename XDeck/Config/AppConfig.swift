@@ -32,15 +32,45 @@ struct AppConfig: Decodable {
         /// Optional name of the 𝕏 account this column belongs to. Columns with the same name share
         /// one login session; columns without a name use the default session.
         var account: String?
-
-        private enum CodingKeys: String, CodingKey {
-            case type, url, account
+        /// Optional name the user gave the column (Rename…), shown instead of the default one.
+        /// Never blank: a blank or whitespace-only title counts as none and isn't saved.
+        var title: String? {
+            didSet { title = Self.normalizedTitle(title) }
         }
 
-        init(type: ColumnType, url: String? = nil, account: String? = nil) {
+        private enum CodingKeys: String, CodingKey {
+            case type, url, account, title
+        }
+
+        init(type: ColumnType, url: String? = nil, account: String? = nil, title: String? = nil) {
             self.type = type
             self.url = url
             self.account = account
+            self.title = Self.normalizedTitle(title)
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            type = try container.decode(ColumnType.self, forKey: .type)
+            url = try container.decodeIfPresent(String.self, forKey: .url)
+            account = try container.decodeIfPresent(String.self, forKey: .account)
+            // Older settings.json files have no title; a title of another type is ignored too.
+            title = Self.normalizedTitle(try? container.decodeIfPresent(String.self, forKey: .title))
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(type, forKey: .type)
+            try container.encodeIfPresent(url, forKey: .url)
+            try container.encodeIfPresent(account, forKey: .account)
+            try container.encodeIfPresent(Self.normalizedTitle(title), forKey: .title)
+        }
+
+        /// The title trimmed, or nil when nothing is left.
+        static func normalizedTitle(_ title: String?) -> String? {
+            guard let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty
+            else { return nil }
+            return trimmed
         }
 
         /// Key of the login session this column uses ("" is the default session).
@@ -70,6 +100,26 @@ struct AppConfig: Decodable {
             keys.append(column.accountKey)
         }
         return keys.isEmpty ? [""] : keys
+    }
+
+    /// Colors of the account dots, in order of use. Deliberately without 𝕏's blue (#1D9BF0),
+    /// which marks the active column.
+    static let accountPalette = ["#F91880", "#7856FF", "#00BA7C", "#FFAD1F", "#FF7A00", "#00B8D4"]
+
+    /// The color of each account key ("" is the default session), assigned from `accountPalette` in
+    /// order of first appearance in `columns`, cycling. Empty when the columns use a single account,
+    /// since then there's nothing to tell apart.
+    static func accountColors(for columns: [Column]) -> [String: String] {
+        var keys: [String] = []
+        for column in columns where !keys.contains(column.accountKey) {
+            keys.append(column.accountKey)
+        }
+        guard keys.count > 1 else { return [:] }
+        var colors: [String: String] = [:]
+        for (index, key) in keys.enumerated() {
+            colors[key] = accountPalette[index % accountPalette.count]
+        }
+        return colors
     }
 
     static let configDirectoryUrl = FileManager.default.homeDirectoryForCurrentUser.appending(components: ".config", "XDeckMulti")
