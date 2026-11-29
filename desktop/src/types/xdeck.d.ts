@@ -47,6 +47,10 @@ declare namespace XDeckIpc {
         dialog: ColumnsDialog | null;
         /** The Rename Column sheet, while it is open: the column and its current name. */
         rename: { id: number; title: string } | null;
+        /** The New Search Column sheet (Ctrl+K), while it is open. */
+        quickSearch: QuickSearch | null;
+        /** The Undo toast after Remove Column: the removed column's name. */
+        undo: { title: string; serial: number } | null;
         /** The Keyboard Shortcuts sheet is open. */
         isShortcutsOpen: boolean;
         /** The last video download. */
@@ -91,6 +95,15 @@ declare namespace XDeckIpc {
     isSignedOut: boolean;
     /** The account's dot color, when the deck uses two or more accounts. */
     accountColor: string | null;
+  }
+
+  interface QuickSearch {
+    /** The deck's accounts by key ("" is the default one), named as in the Columns window; empty with one account. */
+    accounts: { key: string; name: string }[];
+    /** The account picked when it opens: the active column's. */
+    account: string;
+    /** Opened with Ctrl+K from a column's page, which gets the keyboard back on Cancel. */
+    isFromPage: boolean;
   }
 
   interface ColumnsDialogRow {
@@ -151,6 +164,12 @@ declare namespace XDeckIpc {
     /** Empty goes back to the default name. */
     | { type: 'rename-save'; title: string }
     | { type: 'columns-save' }
+    | { type: 'quick-search-cancel' }
+    /** A search column right after the active one; `account` is an account key. */
+    | { type: 'quick-search-add'; text: string; account: string }
+    | { type: 'undo-remove' }
+    /** The pointer is over the Undo toast, which pauses its timer. */
+    | { type: 'undo-hover'; isHovering: boolean }
     | {
         type: 'columns-add';
         columnType: NewColumnType;

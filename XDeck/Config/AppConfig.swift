@@ -24,6 +24,30 @@ struct AppConfig: Decodable {
             case custom
         }
 
+        /// How wide a column is next to the others (`width` in settings.json).
+        enum Width: String, CaseIterable, Identifiable {
+            case narrow, normal, wide
+
+            var id: Self { self }
+
+            /// Its share of the width: a fixed columnWidth times this, or this many parts of the window.
+            var weight: CGFloat {
+                switch self {
+                case .narrow: return 0.75
+                case .normal: return 1
+                case .wide: return 1.5
+                }
+            }
+
+            var displayName: String {
+                switch self {
+                case .narrow: return "Narrow"
+                case .normal: return "Normal"
+                case .wide: return "Wide"
+                }
+            }
+        }
+
         /// Identifies the column while the app runs, so adding, removing or reordering columns
         /// keeps every other column's web view (and its scroll position) as it is. Not saved.
         var id = UUID()
@@ -37,16 +61,22 @@ struct AppConfig: Decodable {
         var title: String? {
             didSet { title = Self.normalizedTitle(title) }
         }
+        /// Narrow, normal or wide (Width in the title bar's menu). Normal isn't saved.
+        var width: Width = .normal
 
         private enum CodingKeys: String, CodingKey {
-            case type, url, account, title
+            case type, url, account, title, width
         }
 
-        init(type: ColumnType, url: String? = nil, account: String? = nil, title: String? = nil) {
+        init(
+            type: ColumnType, url: String? = nil, account: String? = nil, title: String? = nil,
+            width: Width = .normal
+        ) {
             self.type = type
             self.url = url
             self.account = account
             self.title = Self.normalizedTitle(title)
+            self.width = width
         }
 
         init(from decoder: Decoder) throws {
@@ -56,6 +86,9 @@ struct AppConfig: Decodable {
             account = try container.decodeIfPresent(String.self, forKey: .account)
             // Older settings.json files have no title; a title of another type is ignored too.
             title = Self.normalizedTitle(try? container.decodeIfPresent(String.self, forKey: .title))
+            // Older files have no width; an unknown value counts as normal.
+            width = (try? container.decodeIfPresent(String.self, forKey: .width))
+                .flatMap(Width.init(rawValue:)) ?? .normal
         }
 
         func encode(to encoder: Encoder) throws {
@@ -64,6 +97,9 @@ struct AppConfig: Decodable {
             try container.encodeIfPresent(url, forKey: .url)
             try container.encodeIfPresent(account, forKey: .account)
             try container.encodeIfPresent(Self.normalizedTitle(title), forKey: .title)
+            if width != .normal {
+                try container.encode(width.rawValue, forKey: .width)
+            }
         }
 
         /// The title trimmed, or nil when nothing is left.
@@ -90,6 +126,21 @@ struct AppConfig: Decodable {
                 return false
             }
         }
+    }
+
+    /// Each column's width before zoom, without the side header 𝕏's navigation adds to some.
+    /// With a fixed `columnWidth` it's that times the column's weight; without one, the columns
+    /// share `availableWidth` (the window's width less the side headers) in proportion to their weights.
+    static func baseColumnWidths(
+        for columns: [Column], columnWidth: CGFloat?, availableWidth: CGFloat
+    ) -> [CGFloat] {
+        if let columnWidth {
+            return columns.map { columnWidth * $0.width.weight }
+        }
+        let totalWeight = columns.reduce(CGFloat(0)) { $0 + $1.width.weight }
+        guard totalWeight > 0 else { return columns.map { _ in 0 } }
+        let unit = availableWidth / totalWeight
+        return columns.map { unit * $0.width.weight }
     }
 
     /// The login sessions the 𝕏 columns need, in order of first appearance.

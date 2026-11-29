@@ -2,6 +2,13 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.8.0
+
+### Added
+- **Width per column.** Right-click a title bar → **Width** → Narrow (¾), Normal or Wide (1.5×); on macOS also in the Columns menu. With a fixed `columnWidth` it scales that width; without one, the window is shared out in that proportion. Saved as `width` in `settings.json`. No page reloads.
+- **Quick search: ⌘K** (Ctrl+K). Type a query such as `from:NASA`, press Enter, and a search column for the latest posts appears right after the column you're using, ready to read. With several accounts, pick which one searches. On macOS also in the Columns menu.
+- **Undo after Remove Column.** A notice "Removed “…” · Undo" shows for 8 seconds (hovering it keeps it up). Undo puts the column back where it was, with its name, account and width.
+
 ## 1.7.0
 
 ### Added

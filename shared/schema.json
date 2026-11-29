@@ -26,6 +26,11 @@
               "title": {
                 "type": "string",
                 "description": "Name shown on the column's title bar instead of the default one. Set it with Rename… in the title bar's menu."
+              },
+              "width": {
+                "type": "string",
+                "enum": ["narrow", "normal", "wide"],
+                "description": "How wide this column is next to the others: narrow (3/4), normal or wide (1.5×). Set it with Width in the title bar's menu."
               }
             },
             "required": ["type"],
@@ -48,6 +53,11 @@
               "title": {
                 "type": "string",
                 "description": "Name shown on the column's title bar instead of the default one. Set it with Rename… in the title bar's menu."
+              },
+              "width": {
+                "type": "string",
+                "enum": ["narrow", "normal", "wide"],
+                "description": "How wide this column is next to the others: narrow (3/4), normal or wide (1.5×). Set it with Width in the title bar's menu."
               }
             },
             "required": ["type", "url"],

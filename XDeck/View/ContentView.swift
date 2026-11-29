@@ -99,6 +99,15 @@ struct ContentView: View {
     @State private var isShowingShortcuts = false
     /// The column whose Rename sheet is open.
     @State private var renamingColumn: AppConfig.Column? = nil
+    /// Whether the New Search Column sheet (⌘K) is open.
+    @State private var isShowingQuickSearch = false
+    /// The last column taken out with Remove Column, which the toast above the toolbar can put back.
+    @State private var removedColumn: RemovedColumn? = nil
+    /// Bumped to cancel the toast's pending timeout (a new removal, Undo, hovering it).
+    @State private var undoToastToken = 0
+    @State private var undoToastDeadline = Date()
+    /// The time the toast had left when the pointer came over it.
+    @State private var undoToastRemaining: TimeInterval = 0
     /// The column being dragged by its title bar. While it moves, the others slide out of its way.
     @State var draggingColumnID: UUID? = nil
     /// How far the dragged column sits from its current slot, so it stays under the cursor.
@@ -365,13 +374,19 @@ struct ContentView: View {
             ? nil : .spring(response: 0.3, dampingFraction: 0.82)
     }
 
-    private func slotWidth(of column: AppConfig.Column, columnWidth: CGFloat) -> CGFloat {
-        sideHeaderColumnIDs.contains(column.id) ? columnWidth + Self.sideHeaderWidth : columnWidth
+    /// The room a column takes in the row: its own width (narrow, normal or wide) plus the side
+    /// header when it shows 𝕏's navigation.
+    private func slotWidth(of column: AppConfig.Column, columnWidths: [UUID: CGFloat]) -> CGFloat {
+        let columnWidth = columnWidths[column.id] ?? 0
+        return sideHeaderColumnIDs.contains(column.id) ? columnWidth + Self.sideHeaderWidth : columnWidth
     }
 
     /// Moves the dragged column with the cursor and swaps it with a neighbor once it passes that
-    /// neighbor's middle, so the order changes live while the user drags.
-    private func updateColumnDrag(_ column: AppConfig.Column, translation: CGFloat, columnWidth: CGFloat) {
+    /// neighbor's middle, so the order changes live while the user drags. The columns can have
+    /// different widths: each swap moves the dragged column's slot by the width of the one it passed.
+    private func updateColumnDrag(
+        _ column: AppConfig.Column, translation: CGFloat, columnWidths: [UUID: CGFloat]
+    ) {
         if draggingColumnID == nil {
             // Not while a photo or video fills the window, nor while the last drop is still settling.
             guard expandedColumnID == nil, columnsAtDragStart == nil else { return }
@@ -387,7 +402,7 @@ struct ContentView: View {
         while let index = appConfig.columns.firstIndex(where: { $0.id == column.id }) {
             let neighborIndex = offset > 0 ? index + 1 : index - 1
             guard appConfig.columns.indices.contains(neighborIndex) else { break }
-            let neighborWidth = slotWidth(of: appConfig.columns[neighborIndex], columnWidth: columnWidth)
+            let neighborWidth = slotWidth(of: appConfig.columns[neighborIndex], columnWidths: columnWidths)
             guard abs(offset) > neighborWidth / 2 else { break }
             withAnimation(reorderAnimation) {
                 appConfig.columns.swapAt(index, neighborIndex)
@@ -430,15 +445,88 @@ struct ContentView: View {
         }
     }
 
-    /// Removes a column right away and saves; the other columns keep their pages.
+    /// Removes a column right away and saves; the other columns keep their pages. A toast offers
+    /// to put it back for a few seconds.
     private func removeColumn(_ column: AppConfig.Column) {
-        guard draggingColumnID == nil, appConfig.columns.count > 1 else { return }
+        guard draggingColumnID == nil, appConfig.columns.count > 1,
+              let index = appConfig.columns.firstIndex(where: { $0.id == column.id }) else { return }
+        // As it is now (its title or width may have changed since the menu was built).
+        let removed = RemovedColumn(column: appConfig.columns[index], index: index)
         loadingColumnIDs.remove(column.id)
         columnLoadErrors[column.id] = nil
         columnsThatCanGoBack.remove(column.id)
         columnNavigation[column.id] = nil
         withAnimation(reorderAnimation) {
             applyColumns(appConfig.columns.filter { $0.id != column.id })
+        }
+        showUndoToast(for: removed)
+    }
+
+    private static let undoToastDuration: TimeInterval = 8
+
+    /// The toast slides up from the toolbar; with reduced motion it just appears and disappears.
+    private var undoToastAnimation: Animation? {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.2)
+    }
+
+    /// Shows the toast for the latest removal, replacing an earlier one, and tells VoiceOver.
+    private func showUndoToast(for removed: RemovedColumn) {
+        withAnimation(undoToastAnimation) {
+            removedColumn = removed
+        }
+        scheduleUndoToastTimeout(after: Self.undoToastDuration)
+        let announcement = "Removed “\(removed.column.displayTitle)”. Undo is available."
+        NSAccessibility.post(
+            element: NSApp.mainWindow ?? NSApp as Any, notification: .announcementRequested,
+            userInfo: [
+                .announcement: announcement,
+                .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            ])
+    }
+
+    private func scheduleUndoToastTimeout(after seconds: TimeInterval) {
+        undoToastToken += 1
+        let token = undoToastToken
+        undoToastDeadline = Date().addingTimeInterval(seconds)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+            if undoToastToken == token { hideUndoToast() }
+        }
+    }
+
+    /// Hovering the toast stops its clock; leaving it starts the rest of the time.
+    private func pauseUndoToast(_ isHovering: Bool) {
+        guard removedColumn != nil else { return }
+        if isHovering {
+            undoToastRemaining = max(undoToastDeadline.timeIntervalSinceNow, 0)
+            undoToastToken += 1
+        } else {
+            scheduleUndoToastTimeout(after: max(undoToastRemaining, 1))
+        }
+    }
+
+    private func hideUndoToast() {
+        undoToastToken += 1
+        guard removedColumn != nil else { return }
+        withAnimation(undoToastAnimation) {
+            removedColumn = nil
+        }
+    }
+
+    /// Puts the last removed column back where it was, with all its settings, saves and goes to it.
+    /// Its page loads anew; the other columns keep theirs.
+    private func undoRemoveColumn() {
+        guard let removed = removedColumn, draggingColumnID == nil else { return }
+        hideUndoToast()
+        var columns = appConfig.columns
+        guard !columns.contains(where: { $0.id == removed.column.id }) else { return }
+        columns.insert(removed.column, at: min(removed.index, columns.count))
+        withAnimation(reorderAnimation) {
+            applyColumns(columns)
+        }
+        activeColumnID = removed.column.id
+        // Once its web view exists, so it can take the keyboard.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            goToColumn(removed.column)
         }
     }
 
@@ -512,11 +600,13 @@ struct ContentView: View {
         let active = activeColumn
         return DeckCommands.State(
             hasDeck: true,
-            isDeckShown: pendingLoginAccountKey == nil && !isShowingColumnsSheet && renamingColumn == nil,
+            isDeckShown: pendingLoginAccountKey == nil && !isShowingColumnsSheet && renamingColumn == nil
+                && !isShowingQuickSearch,
             columnTitles: appConfig.columns.map(\.displayTitle),
             activeIndex: active.flatMap { active in appConfig.columns.firstIndex { $0.id == active.id } },
             canGoBack: active.map { columnsThatCanGoBack.contains($0.id) } ?? false,
             hasPage: active.map(columnHasPage) ?? false,
+            activeWidth: active?.width ?? .normal,
             hasFixedColumnWidth: isWindowFittingEnabled,
             canZoomIn: pageZoom < Self.zoomRange.upperBound,
             canZoomOut: pageZoom > Self.zoomRange.lowerBound)
@@ -538,10 +628,16 @@ struct ContentView: View {
         case .moveRight: moveActiveColumn(by: 1)
         case .editColumns:
             if pendingLoginAccountKey == nil { isShowingColumnsSheet = true }
+        case .newSearchColumn:
+            if pendingLoginAccountKey == nil, !isShowingColumnsSheet, renamingColumn == nil {
+                isShowingQuickSearch = true
+            }
         case .showShortcuts:
             if pendingLoginAccountKey == nil { isShowingShortcuts.toggle() }
         case .renameColumn:
             if pendingLoginAccountKey == nil, let column = activeColumn { renamingColumn = column }
+        case .setWidth(let width):
+            if pendingLoginAccountKey == nil, let column = activeColumn { setColumnWidth(column.id, to: width) }
         case .back, .reloadColumn, .scrollToTop, .removeColumn:
             guard pendingLoginAccountKey == nil, let column = activeColumn else { return }
             switch command {
@@ -613,6 +709,56 @@ struct ContentView: View {
         }
     }
 
+    /// Makes the column narrow, normal or wide and saves it. Only its frame changes, so no page reloads.
+    private func setColumnWidth(_ id: UUID, to width: AppConfig.Column.Width) {
+        guard draggingColumnID == nil,
+              let index = appConfig.columns.firstIndex(where: { $0.id == id }),
+              appConfig.columns[index].width != width else { return }
+        appConfig.columns[index].width = width
+        do {
+            try AppConfig.saveColumns(appConfig.columns)
+        } catch {
+            alertMessage = "Couldn't save settings.json. The new width will be lost when the app quits."
+        }
+        if isWindowFittingEnabled {
+            // As after editing the columns: once the new width is laid out, fit the window to it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                fitWindowRequestToken += 1
+            }
+        }
+    }
+
+    /// The accounts the New Search Column sheet offers: nil while the deck uses a single one (no picker).
+    private var quickSearchAccounts: QuickSearchSheet.Accounts? {
+        let names = AppConfig.Column.accountNames(in: appConfig.columns)
+        let usesDefault = appConfig.columns.contains { $0.accountKey.isEmpty }
+        guard names.count + (usesDefault ? 1 : 0) > 1 else { return nil }
+        let activeKey = activeColumn?.accountKey ?? ""
+        return QuickSearchSheet.Accounts(
+            names: names, selected: names.first { $0.lowercased() == activeKey })
+    }
+
+    /// ⌘K: adds a search column right after the active one, saves, and goes to it. The other
+    /// columns keep their pages.
+    private func addSearchColumn(query: String, account: String?) {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        // With a single account, the new column uses the one the deck uses.
+        let account = quickSearchAccounts == nil ? activeColumn?.account : account
+        guard draggingColumnID == nil, !query.isEmpty,
+              let column = AppConfig.Column.search(query, account: account) else { return }
+        var columns = appConfig.columns
+        let activeIndex = activeColumn.flatMap { active in columns.firstIndex { $0.id == active.id } }
+        columns.insert(column, at: activeIndex.map { $0 + 1 } ?? columns.endIndex)
+        withAnimation(reorderAnimation) {
+            applyColumns(columns)
+        }
+        activeColumnID = column.id
+        // Once the sheet has gone and the new column's web view exists, so it can take the keyboard.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            goToColumn(column)
+        }
+    }
+
     /// The column the column commands act on; the first one until another becomes active.
     private var activeColumn: AppConfig.Column? {
         appConfig.columns.first { $0.id == activeColumnID } ?? appConfig.columns.first
@@ -635,7 +781,7 @@ struct ContentView: View {
     }
 
     /// Names the column and the account it uses, so similar-looking columns can be told apart.
-    private func columnTitleBar(column: AppConfig.Column, columnWidth: CGFloat) -> some View {
+    private func columnTitleBar(column: AppConfig.Column, columnWidths: [UUID: CGFloat]) -> some View {
         let title = column.displayTitle
         let handle: String? = {
             if let profileUrl = profileUrls[column.accountKey] {
@@ -742,7 +888,7 @@ struct ContentView: View {
         .gesture(
             DragGesture(minimumDistance: 3, coordinateSpace: .global)
                 .onChanged { value in
-                    updateColumnDrag(column, translation: value.translation.width, columnWidth: columnWidth)
+                    updateColumnDrag(column, translation: value.translation.width, columnWidths: columnWidths)
                 }
                 .onEnded { _ in endColumnDrag(column) }
                 .exclusively(before: TapGesture().onEnded {
@@ -762,6 +908,14 @@ struct ContentView: View {
             Button("Reload Column") { navigate(column, .start) }
                 .disabled(!hasPage)
             Button("Rename…") { renamingColumn = column }
+            Menu("Width") {
+                ForEach(AppConfig.Column.Width.allCases) { width in
+                    Toggle(width.displayName, isOn: Binding(
+                        get: { column.width == width },
+                        set: { _ in setColumnWidth(column.id, to: width) }
+                    ))
+                }
+            }
             Divider()
             Button("Move Left") { moveColumn(column, by: -1) }
                 .disabled(!canMoveLeft)
@@ -900,25 +1054,22 @@ struct ContentView: View {
                     let sideHeaderColumnIDs = self.sideHeaderColumnIDs
                     let sideHeaderCount = CGFloat(max(sideHeaderColumnIDs.count, 1))
 
-                    // If a manual width is provided in the app config, use it;
-                    // otherwise compute the base width dynamically.
+                    // If a manual width is provided in the app config, each column is that times its
+                    // weight (narrow, normal, wide); otherwise the columns share the window's width,
+                    // less the side headers, in proportion to their weights.
                     let manualWidth = appConfig.columnWidth.map(CGFloat.init)
-                    let baseWidth: CGFloat = {
-                        if let manualWidth = manualWidth {
-                            return manualWidth
-                        } else {
-                            // For one column, reserve space for the side header.
-                            if columnCount == 1 {
-                                return geometry.size.width - Self.sideHeaderWidth
-                            } else {
-                                // With multiple columns, subtract the side headers' width from the total available width.
-                                return (geometry.size.width - Self.sideHeaderWidth * sideHeaderCount) / CGFloat(columnCount)
-                            }
-                        }
-                    }()
+                    // For one column, reserve space for the side header; with several, subtract
+                    // every side header's width from the total available width.
+                    let availableWidth = columnCount == 1
+                        ? geometry.size.width - Self.sideHeaderWidth
+                        : geometry.size.width - Self.sideHeaderWidth * sideHeaderCount
+                    let baseWidths = AppConfig.baseColumnWidths(
+                        for: appConfig.columns, columnWidth: manualWidth, availableWidth: availableWidth)
 
                     // Apply the zoom factor.
-                    let dynamicColumnWidth = baseWidth * CGFloat(pageZoom)
+                    let columnWidths = Dictionary(
+                        zip(appConfig.columns.map(\.id), baseWidths.map { $0 * CGFloat(pageZoom) }),
+                        uniquingKeysWith: { first, _ in first })
 
                     ZStack {
                         // The other shortcuts are menu bar commands (XDeckApp). ⌘. stays as an alias of
@@ -947,10 +1098,10 @@ struct ContentView: View {
                                                     let isDragging = draggingColumnID == column.id
                                                     let effectiveWidth: CGFloat = isExpanded
                                                         ? (showsSideHeader ? geometry.size.width - Self.sideHeaderWidth : geometry.size.width)
-                                                        : dynamicColumnWidth
+                                                        : columnWidths[column.id] ?? 0
                                                     let barWidth = isHidden ? 0 : (showsSideHeader ? effectiveWidth + Self.sideHeaderWidth : effectiveWidth)
                                                     VStack(spacing: 0) {
-                                                        columnTitleBar(column: column, columnWidth: dynamicColumnWidth)
+                                                        columnTitleBar(column: column, columnWidths: columnWidths)
                                                             .frame(width: barWidth)
                                                         makeColumn(
                                                             column: column,
@@ -1021,6 +1172,23 @@ struct ContentView: View {
                                 }
                                 .alert(isPresented: $isShowingAlert) {
                                     Alert(title: Text(alertMessage ?? ""))
+                                }
+                                // Floats over the columns, centered just above the toolbar.
+                                .overlay(alignment: .bottom) {
+                                    if let removedColumn {
+                                        UndoRemoveToast(
+                                            title: removedColumn.column.displayTitle,
+                                            backgroundColor: backgroundColor,
+                                            borderColor: Self.borderColor(for: backgroundColor),
+                                            undo: undoRemoveColumn
+                                        )
+                                        .onHover { pauseUndoToast($0) }
+                                        .padding(.horizontal, 16)
+                                        .padding(.bottom, 12)
+                                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                                        // A new removal replaces the toast rather than stacking on it.
+                                        .id(removedColumn.column.id)
+                                    }
                                 }
 
                                 ScrollView(.horizontal, showsIndicators: false) {
@@ -1203,7 +1371,14 @@ struct ContentView: View {
                     }
                     .background(backgroundColor)
                     .sheet(isPresented: $isShowingColumnsSheet) {
-                        ColumnsSheet(columns: appConfig.columns, onSave: applyColumns)
+                        ColumnsSheet(columns: appConfig.columns) { columns in
+                            // Saving there settles the columns; the last removal can't be undone anymore.
+                            hideUndoToast()
+                            applyColumns(columns)
+                        }
+                    }
+                    .sheet(isPresented: $isShowingQuickSearch) {
+                        QuickSearchSheet(accounts: quickSearchAccounts, onAdd: addSearchColumn)
                     }
                     .sheet(item: $renamingColumn) { column in
                         RenameColumnSheet(title: column.displayTitle) { newTitle in
@@ -1294,6 +1469,50 @@ struct ContentView: View {
                         deckCommands.state = DeckCommands.State()
                     }
                 } // End of GeometryReader
+    }
+}
+
+/// A column taken out with Remove Column and where it was, so Undo can put it back.
+private struct RemovedColumn: Equatable {
+    let column: AppConfig.Column
+    let index: Int
+}
+
+/// "Removed “Name”  Undo", floating above the toolbar for a few seconds after Remove Column.
+private struct UndoRemoveToast: View {
+    let title: String
+    let backgroundColor: Color
+    let borderColor: Color
+    let undo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text("Removed “\(title)”")
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Button(action: undo) {
+                Text("Undo")
+                    .fontWeight(.semibold)
+                    .foregroundColor(.accentColor)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { inside in
+                (inside ? NSCursor.pointingHand : NSCursor.arrow).set()
+            }
+        }
+        .font(.system(size: 13))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(backgroundColor)
+                .shadow(color: .black.opacity(0.18), radius: 10, x: 0, y: 4)
+        )
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(borderColor, lineWidth: 1))
+        .frame(maxWidth: 420)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -1416,6 +1635,7 @@ private struct KeyboardShortcutsView: View {
             ("Refresh all columns", "⌘R"),
             showsFitWindow ? ("Fit window to columns", "⌘F") : nil,
             ("Edit columns", "⌘E"),
+            ("New search column", "⌘K"),
             ("Open settings folder", "⌘,"),
             ("Keyboard shortcuts", "⌘/"),
         ].compactMap { $0 }
@@ -1641,6 +1861,76 @@ private struct RenameColumnSheet: View {
 
     private func rename() {
         onRename(text)
+        dismiss()
+    }
+}
+
+/// ⌘K: a search column in one step, with the account to search as when the deck uses several.
+private struct QuickSearchSheet: View {
+    /// The account names to choose from (the Columns window's, besides Default) and the one to
+    /// start with: the active column's, nil for the default session.
+    struct Accounts {
+        var names: [String]
+        var selected: String?
+    }
+
+    let accounts: Accounts?
+    let onAdd: (_ query: String, _ account: String?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var accountChoice: String
+    /// Return can reach both the field's onSubmit and the default button; only one column is added.
+    @State private var hasAdded = false
+    @FocusState private var isFieldFocused: Bool
+
+    private static let defaultAccountTag = "\u{0}default"
+
+    init(accounts: Accounts?, onAdd: @escaping (_ query: String, _ account: String?) -> Void) {
+        self.accounts = accounts
+        self.onAdd = onAdd
+        _accountChoice = State(initialValue: accounts?.selected ?? Self.defaultAccountTag)
+    }
+
+    private var canAdd: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("New Search Column")
+                .font(.headline)
+            TextField("Search for", text: $query, prompt: Text("from:NASA, #design, a topic…"))
+                .textFieldStyle(.roundedBorder)
+                .labelsHidden()
+                .focused($isFieldFocused)
+                .onSubmit(add)
+            Text("Shows the latest posts.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            if let accounts {
+                Picker("Account", selection: $accountChoice) {
+                    Text("Default").tag(Self.defaultAccountTag)
+                    ForEach(accounts.names, id: \.self) { name in
+                        Text(name).tag(name)
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Add Column", action: add)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canAdd)
+            }
+        }
+        .padding(20)
+        .frame(width: 340)
+        .onAppear { isFieldFocused = true }
+    }
+
+    private func add() {
+        guard canAdd, !hasAdded else { return }
+        hasAdded = true
+        onAdd(query, accountChoice == Self.defaultAccountTag ? nil : accountChoice)
         dismiss()
     }
 }

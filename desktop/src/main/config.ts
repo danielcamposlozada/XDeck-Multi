@@ -24,6 +24,38 @@ export interface Column {
   account?: string;
   /** Name shown on the title bar instead of the default one (Rename…). Never blank. */
   title?: string;
+  /** How wide the column is next to the others (Width in its menu). Absent means normal. */
+  width?: WideOrNarrow;
+}
+
+export const COLUMN_WIDTHS = ['narrow', 'normal', 'wide'] as const;
+export type ColumnWidth = (typeof COLUMN_WIDTHS)[number];
+/** settings.json only stores the widths that aren't normal. */
+export type WideOrNarrow = Exclude<ColumnWidth, 'normal'>;
+
+/** How much room each width takes, next to a normal column. The macOS edition uses the same. */
+export const COLUMN_WIDTH_WEIGHTS: Readonly<Record<ColumnWidth, number>> = { narrow: 0.75, normal: 1, wide: 1.5 };
+
+export function columnWidthOf(column: Pick<Column, 'width'>): ColumnWidth {
+  return column.width ?? 'normal';
+}
+
+export function columnWeight(column: Pick<Column, 'width'>): number {
+  return COLUMN_WIDTH_WEIGHTS[columnWidthOf(column)];
+}
+
+/** "narrow" and "wide" are kept; "normal" and anything unknown mean normal (no key). */
+function parseColumnWidth(value: unknown): WideOrNarrow | undefined {
+  return value === 'narrow' || value === 'wide' ? value : undefined;
+}
+
+/** The column with another width; normal drops the key. */
+export function withColumnWidth(column: Column, width: ColumnWidth): Column {
+  const next: Column = { ...column };
+  delete next.width;
+  const stored = parseColumnWidth(width);
+  if (stored !== undefined) next.width = stored;
+  return next;
 }
 
 export interface AppConfig {
@@ -100,6 +132,9 @@ export function parseConfig(text: string): AppConfig {
       // A blank title means the default name.
       if (item.title.trim() !== '') column.title = item.title;
     }
+    // An unknown width is ignored, like an unknown key, so a newer settings.json still opens.
+    const width = parseColumnWidth(item.width);
+    if (width !== undefined) column.width = width;
     config.columns.push(column);
   });
   return config;
@@ -285,6 +320,8 @@ export function sanitizeColumns(value: unknown): Column[] | null {
     if (typeof item.url === 'string') column.url = item.url;
     if (typeof item.account === 'string' && item.account.trim() !== '') column.account = item.account;
     if (typeof item.title === 'string' && item.title.trim() !== '') column.title = item.title;
+    const width = parseColumnWidth(item.width);
+    if (width !== undefined) column.width = width;
     columns.push(column);
   }
   return columns;
@@ -309,6 +346,8 @@ export function withColumns(settingsText: string | null, columns: readonly Colum
     if (column.url !== undefined) item.url = column.url;
     if (column.account !== undefined) item.account = column.account;
     if (column.title !== undefined && column.title.trim() !== '') item.title = column.title;
+    const width = parseColumnWidth(column.width);
+    if (width !== undefined) item.width = width;
     return item;
   });
   return `${JSON.stringify(root, null, 2)}\n`;

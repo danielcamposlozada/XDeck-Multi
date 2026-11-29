@@ -54,8 +54,9 @@ final class DeckCommands: ObservableObject {
     enum Command {
         case zoomIn, zoomOut, actualSize, refreshAll, fitWindow
         case goToColumn(Int), nextColumn, previousColumn
-        case back, reloadColumn, renameColumn, scrollToTop, moveLeft, moveRight, removeColumn
-        case editColumns, showShortcuts
+        case back, reloadColumn, renameColumn, setWidth(AppConfig.Column.Width), scrollToTop, moveLeft, moveRight
+        case removeColumn
+        case newSearchColumn, editColumns, showShortcuts
     }
 
     struct State: Equatable {
@@ -69,6 +70,7 @@ final class DeckCommands: ObservableObject {
         var canGoBack = false
         /// Whether the active column has a page (a profile column waits for its account's sign-in).
         var hasPage = false
+        var activeWidth: AppConfig.Column.Width = .normal
         var hasFixedColumnWidth = false
         var canZoomIn = true
         var canZoomOut = true
@@ -152,6 +154,15 @@ struct DeckMenuCommands: Commands {
                 .disabled(!hasActive || !state.hasPage)
             Button("Rename…") { deck.send(.renameColumn) }
                 .disabled(!hasActive)
+            Menu("Width") {
+                ForEach(AppConfig.Column.Width.allCases) { width in
+                    Toggle(width.displayName, isOn: Binding(
+                        get: { hasActive && state.activeWidth == width },
+                        set: { _ in deck.send(.setWidth(width)) }
+                    ))
+                }
+            }
+            .disabled(!hasActive)
             Button("Scroll to Top") { deck.send(.scrollToTop) }
                 .disabled(!hasActive || !state.hasPage)
             Button("Move Left") { deck.send(.moveLeft) }
@@ -163,6 +174,9 @@ struct DeckMenuCommands: Commands {
             Button("Remove Column") { deck.send(.removeColumn) }
                 .disabled(!hasActive || columnCount <= 1)
             Divider()
+            Button("New Search Column…") { deck.send(.newSearchColumn) }
+                .keyboardShortcut("k")
+                .disabled(!state.isDeckShown)
             Button("Edit Columns…") { deck.send(.editColumns) }
                 .keyboardShortcut("e")
                 .disabled(!state.isDeckShown)
