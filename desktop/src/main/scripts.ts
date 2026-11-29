@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ColumnType } from './config';
+import { themeCallScript, type ThemeId } from './themes';
 
 export const SCRIPT_FILES = [
   'console',
@@ -19,6 +20,7 @@ export const SCRIPT_FILES = [
   'showAds',
   'detectMediaOverlay',
   'videoDownload',
+  'applyTheme',
   'setNightMode',
 ] as const;
 export type ScriptFile = (typeof SCRIPT_FILES)[number];
@@ -43,11 +45,17 @@ export type OnLoadScript =
   | { name: 'hideBottomBar' }
   | { name: 'hideAds' }
   | { name: 'videoDownload' }
+  | { name: 'applyTheme'; theme: ThemeId; accent: string | null }
   | { name: 'detectMediaOverlay'; columnId: number };
 
 /** Scripts that wait for DOMContentLoaded; the rest run as soon as the page starts. */
 function runsAfterLoad(script: OnLoadScript): boolean {
-  return script.name !== 'global' && script.name !== 'detectMediaOverlay' && script.name !== 'videoDownload';
+  return (
+    script.name !== 'global' &&
+    script.name !== 'detectMediaOverlay' &&
+    script.name !== 'videoDownload' &&
+    script.name !== 'applyTheme'
+  );
 }
 
 function contentOf(library: ScriptLibrary, script: OnLoadScript): string {
@@ -57,6 +65,23 @@ function contentOf(library: ScriptLibrary, script: OnLoadScript): string {
     case 'detectMediaOverlay':
       // Columns are identified by an id that stays the same when they move, like on macOS.
       return library.detectMediaOverlay.replaceAll('__COLUMN_ID__', String(script.columnId));
+    case 'applyTheme':
+      // Then the theme itself, so a reload keeps it. The preload can run before the page has its
+      // <html> element (WebKit's document start always has it), which applyTheme.js observes.
+      return [
+        '(() => {',
+        `const apply = () => {\n${library.applyTheme}\n${themeCallScript(script.theme, script.accent)}\n};`,
+        'if (document.documentElement) {',
+        '    apply();',
+        '} else {',
+        '    new MutationObserver((_, observer) => {',
+        '        if (!document.documentElement) return;',
+        '        observer.disconnect();',
+        '        apply();',
+        '    }).observe(document, { childList: true });',
+        '}',
+        '})();',
+      ].join('\n');
     default:
       return library[script.name];
   }
@@ -90,6 +115,8 @@ export interface ColumnScriptOptions {
   isXColumn: boolean;
   showsSideHeader: boolean;
   hideAds: boolean;
+  theme: ThemeId;
+  accent: string | null;
 }
 
 /** The scripts of a column (ContentView.makeColumn in the macOS edition). */
@@ -101,7 +128,12 @@ export function columnScripts(options: ColumnScriptOptions): OnLoadScript[] {
   if (options.isXColumn) {
     // Every X column reports the theme (they all share it), so none has to reload when a
     // different column becomes the leftmost.
-    scripts.push({ name: 'findThemeColor' }, { name: 'hideBottomBar' }, { name: 'videoDownload' });
+    scripts.push(
+      { name: 'findThemeColor' },
+      { name: 'hideBottomBar' },
+      { name: 'videoDownload' },
+      { name: 'applyTheme', theme: options.theme, accent: options.accent },
+    );
     if (!options.showsSideHeader) {
       scripts.push({ name: 'hideSideHeader' }, { name: 'hidePostArea' });
     }

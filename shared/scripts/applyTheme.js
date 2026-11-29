@@ -1,0 +1,144 @@
+(() => {
+    if (window.__xdeckSetTheme) return;
+    // Colors for 𝕏's design tokens (the --x-… variables its web app is styled with), by theme. Each
+    // theme goes with 𝕏's own dark or light mode (the app switches it), and only overrides the
+    // tokens that make up the look; everything else keeps 𝕏's values for that mode.
+    const themes = {
+        nord: {
+            bg: '#2e3440', bg2: '#3b4252', bg3: '#434c5e', fg: '#eceff4', fg2: '#b4bccb', fg3: '#8a93a6',
+            brand: '#88c0d0', brandHover: '#8fbcbb', brandPressed: '#81a1c1', onBrand: '#2e3440', border: '#4c566a',
+        },
+        dracula: {
+            bg: '#282a36', bg2: '#343746', bg3: '#44475a', fg: '#f8f8f2', fg2: '#c3c5d6', fg3: '#9095b5',
+            brand: '#bd93f9', brandHover: '#caa6fb', brandPressed: '#a97ff0', onBrand: '#282a36', border: '#44475a',
+        },
+        solarizedDark: {
+            bg: '#002b36', bg2: '#073642', bg3: '#0a4250', fg: '#eee8d5', fg2: '#a3b1b1', fg3: '#7a8e92',
+            brand: '#268bd2', brandHover: '#3a98da', brandPressed: '#1f76b3', onBrand: '#fdf6e3', border: '#0f4b59',
+        },
+        solarizedLight: {
+            bg: '#fdf6e3', bg2: '#eee8d5', bg3: '#e4dcc4', fg: '#073642', fg2: '#586e75', fg3: '#7c8b8f',
+            brand: '#1f76b3', brandHover: '#268bd2', brandPressed: '#1a6599', onBrand: '#fdf6e3', border: '#ddd5bd',
+        },
+        sepia: {
+            bg: '#f4ecd8', bg2: '#ebe1c8', bg3: '#e2d6b8', fg: '#3b2f22', fg2: '#65543f', fg3: '#85735b',
+            brand: '#a0522d', brandHover: '#b5653c', brandPressed: '#8a4424', onBrand: '#fff8ec', border: '#d9cbab',
+        },
+        highContrast: {
+            bg: '#000000', bg2: '#0d0d0d', bg3: '#1a1a1a', fg: '#ffffff', fg2: '#e6e6e6', fg3: '#c7c7c7',
+            brand: '#ffd400', brandHover: '#ffe042', brandPressed: '#dcab00', onBrand: '#000000', border: '#8c8c8c',
+        },
+    };
+
+    // Text on an accent color: dark on light accents (yellow), white on the others.
+    const textOn = (hex) => {
+        const channel = (start) => parseInt(hex.slice(start, start + 2), 16) / 255;
+        const lighten = (value) => (value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4));
+        const luminance = 0.2126 * lighten(channel(1)) + 0.7152 * lighten(channel(3)) + 0.0722 * lighten(channel(5));
+        return luminance > 0.4 ? '#0f1419' : '#ffffff';
+    };
+
+    const brandTokens = (brand, hover, pressed, onBrand) => ({
+        '--x-fg-brand': brand,
+        '--x-btn-brand': brand,
+        '--x-btn-brand-hover': hover,
+        '--x-btn-brand-pressed': pressed,
+        '--x-blue-500': brand,
+        '--x-fg-on-brand': onBrand,
+    });
+
+    const themeTokens = (theme) => Object.assign({
+        '--x-bg-primary': theme.bg,
+        '--x-bg-secondary': theme.bg2,
+        '--x-bg-tertiary': theme.bg3,
+        '--x-bg-modal': theme.bg2,
+        '--x-bg-sheets': theme.bg2,
+        '--x-bg-inputs': theme.bg3,
+        '--x-fg-primary': theme.fg,
+        '--x-fg-secondary': theme.fg2,
+        '--x-fg-tertiary': theme.fg3,
+        '--x-fg-inverted': theme.bg,
+        '--x-fg-on-color': theme.onBrand,
+        '--x-btn-primary': theme.fg,
+        '--x-btn-primary-hover': 'color-mix(in srgb, ' + theme.fg + ' 85%, ' + theme.bg + ')',
+        '--x-btn-primary-pressed': 'color-mix(in srgb, ' + theme.fg + ' 75%, ' + theme.bg + ')',
+        '--x-btn-secondary': theme.bg3,
+        '--x-border-normal': theme.border,
+        '--x-border-divider': theme.border,
+        '--x-border-hover': 'color-mix(in srgb, ' + theme.border + ' 80%, ' + theme.fg + ')',
+        '--x-border-active': 'color-mix(in srgb, ' + theme.border + ' 65%, ' + theme.fg + ')',
+        '--x-hover-subtle': 'color-mix(in srgb, ' + theme.fg + ' 8%, transparent)',
+        '--x-hover-faint': 'color-mix(in srgb, ' + theme.fg + ' 4%, transparent)',
+    }, brandTokens(theme.brand, theme.brandHover, theme.brandPressed, theme.onBrand));
+
+    let pinnedColor = null;
+    // What 𝕏 itself last put in the tag, to give it back when the theme is turned off.
+    let pageColor = null;
+    const pinnedColors = new Set();
+    // 𝕏 rewrites its theme-color meta tag; while a theme is on it keeps the theme's background, which
+    // is also what tells the app to color its own title bars and toolbar.
+    // Only 𝕏's newer web app has the tokens (its older one would end up half themed), so the page
+    // background and the app's bars only change once they're there. --x-blue-000 isn't overridden.
+    const hasTokens = () => document.documentElement !== null
+        && getComputedStyle(document.documentElement).getPropertyValue('--x-blue-000').trim() !== '';
+    const pinThemeColor = () => {
+        if (!document.documentElement) return;
+        const themed = pinnedColor !== null && hasTokens();
+        if (document.documentElement.classList.contains('xdeck-themed') !== themed) {
+            document.documentElement.classList.toggle('xdeck-themed', themed);
+        }
+        const meta = document.querySelector("meta[name='theme-color']");
+        if (!meta) return;
+        const content = meta.getAttribute('content');
+        if (!pinnedColors.has(content)) pageColor = content;
+        if (themed && content !== pinnedColor) meta.setAttribute('content', pinnedColor);
+    };
+    // The document itself, since this can run before its root element exists.
+    new MutationObserver(pinThemeColor).observe(document, {
+        subtree: true, childList: true, attributes: true, attributeFilter: ['content'],
+    });
+    // The stylesheet with the tokens loads after this script runs.
+    window.addEventListener('load', pinThemeColor);
+
+    // name: a key of `themes`, or anything else for 𝕏's own look. accent: '#rrggbb' or null for the
+    // theme's own.
+    window.__xdeckSetTheme = (name, accent) => {
+        const theme = themes[name] || null;
+        let tokens = theme ? themeTokens(theme) : {};
+        if (accent) {
+            const on = textOn(accent);
+            Object.assign(tokens, brandTokens(
+                accent,
+                'color-mix(in srgb, ' + accent + ' 88%, ' + on + ')',
+                'color-mix(in srgb, ' + accent + ' 76%, ' + on + ')',
+                on
+            ));
+        }
+        const declarations = Object.keys(tokens).map((key) => key + ': ' + tokens[key] + ' !important;').join(' ');
+        let style = document.getElementById('xdeck-theme');
+        if (!style && !document.documentElement) {
+            // Too early for any element: try again once the root exists.
+            new MutationObserver((records, observer) => {
+                if (!document.documentElement) return;
+                observer.disconnect();
+                window.__xdeckSetTheme(name, accent);
+            }).observe(document, { childList: true });
+            return;
+        }
+        if (!style) {
+            style = document.createElement('style');
+            style.id = 'xdeck-theme';
+            (document.head || document.documentElement).appendChild(style);
+        }
+        style.textContent = declarations === ''
+            ? ''
+            : 'html:root, html:root[data-theme], html [data-theme] { ' + declarations + ' }'
+                + (theme ? ' html.xdeck-themed, html.xdeck-themed body { background-color: ' + theme.bg + ' !important; }' : '');
+        const wasPinned = pinnedColor;
+        pinnedColor = theme ? theme.bg : null;
+        if (pinnedColor) pinnedColors.add(pinnedColor);
+        const meta = document.querySelector("meta[name='theme-color']");
+        if (meta && wasPinned && !pinnedColor && pageColor) meta.setAttribute('content', pageColor);
+        pinThemeColor();
+    };
+})();

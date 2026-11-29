@@ -2,6 +2,14 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.12.0
+
+### Added
+- **Themes.** The new **Themes** button (palette) in the toolbar, and View → Theme on macOS, offers 𝕏 Default, **Nord**, **Dracula**, **Solarized Dark**, **Solarized Light**, **Sepia** and **High Contrast**. A theme recolors 𝕏's pages (backgrounds, text, links, borders, buttons) and the app's title bars and toolbar, and switches 𝕏 to the dark or light mode it's made for. Images and videos are left alone.
+- **Accent color.** Pick the theme's own accent, Blue, Yellow, Pink, Purple, Orange or Green, for 𝕏's buttons and links and the app's own highlights (active column, unread counts, Sign In).
+- Changing theme or accent applies at once without reloading, unless 𝕏 has to switch between dark and light. While a theme is on, the dark mode switch is set by it; 𝕏 Default gives it back.
+- Themes work with 𝕏's current web app, which is styled with design tokens; on pages that don't have them, nothing changes.
+
 ## 1.11.0
 
 ### Added

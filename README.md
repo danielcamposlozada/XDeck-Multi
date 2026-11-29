@@ -36,6 +36,7 @@
 - Unread counts: a blue pill on each account's Notifications column (or its first column) and the total on the Dock or taskbar icon. Turn it off with **Show Unread Counts**.
 - **Auto Refresh** per column (right-click its title bar): every 1, 5 or 15 minutes, only while you're not reading or writing in it.
 - Light, Dark or **Match System**: right-click the dark mode switch.
+- **Themes** (palette button in the toolbar, or View → Theme on macOS): Nord, Dracula, Solarized Dark and Light, Sepia and High Contrast, plus an accent color of your choice. They recolor 𝕏's pages and the app's own bars.
 - Removed a column by mistake? Click **Undo** in the notice that shows for a few seconds.
 - Opening a photo or video expands that column to the full window.
 

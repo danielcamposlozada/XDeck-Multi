@@ -83,6 +83,17 @@ import {
   nightModeScript,
   type ScriptLibrary,
 } from './scripts';
+import {
+  ACCENTS,
+  effectiveAccent,
+  isThemeId,
+  normalizeAccent,
+  textOnAccent,
+  themeById,
+  themeCallScript,
+  themeCards,
+  type ThemeId,
+} from './themes';
 import { badgeText, parseUnreadCount, unreadPillIndices, unreadText, type UnreadCount } from './unread';
 import {
   LATEST_RELEASE_URL,
@@ -243,6 +254,7 @@ export class Deck {
   /** The column whose Rename sheet is open. */
   private renamingColumnId: number | null = null;
   private isShortcutsOpen = false;
+  private isThemesOpen = false;
   /**
    * The Go to Column or Search sheet (Ctrl+K), while it is open, and the page that had the keyboard
    * before (null when it was the host page), which gets it back on Cancel.
@@ -269,6 +281,8 @@ export class Deck {
   /** Match System: the system's dark mode as last applied (null: not yet), and the debounce timer. */
   private appliedSystemDark: boolean | null = null;
   private systemAppearanceTimer: NodeJS.Timeout | null = null;
+  /** 𝕏 Default was just chosen after a theme: the Appearance setting gets 𝕏's mode back. */
+  private isRestoringAppearance = false;
   private latestVersion: string | null = null;
   private lastUpdateCheckAt: number | null = null;
   private isCheckingForUpdate = false;
@@ -283,7 +297,7 @@ export class Deck {
   private revealColumnId: number | null = null;
 
   constructor(private readonly options: DeckOptions) {
-    this.background = defaultBackground(options.prefs.isDarkMode);
+    this.background = this.placeholderBackground(options.prefs.isDarkMode);
     // Where the window was last time, if enough of it is on a screen there is now; else the
     // default size, centered.
     const saved = options.prefs.window;
@@ -485,7 +499,7 @@ export class Deck {
     this.mode = 'deck';
     this.hostLayout = null;
     this.updateRefreshTimers();
-    this.followSystemAppearance();
+    this.applyMode();
     this.sendState();
   }
 
@@ -797,13 +811,14 @@ export class Deck {
   }
 
   /**
-   * A Sheet that covers the deck is open: the Columns window, the shortcuts, Rename Column or Go to
-   * Column or Search.
+   * A Sheet that covers the deck is open: the Columns window, the shortcuts, Themes, Rename Column
+   * or Go to Column or Search.
    */
   private get isSheetOpen(): boolean {
     return (
       this.columnsDraft !== null ||
       this.isShortcutsOpen ||
+      this.isThemesOpen ||
       this.renamingColumnId !== null ||
       this.quickSearch !== null
     );
@@ -1138,6 +1153,7 @@ export class Deck {
           mode: 'login',
           background,
           isDarkMode: prefs.isDarkMode,
+          ...this.accentState(),
           accountLabel: key === '' ? null : key,
           progress:
             hasMultipleAccounts && !isFromDeck ? `Account ${keys.indexOf(key) + 1} of ${keys.length}` : null,
@@ -1157,6 +1173,16 @@ export class Deck {
           isDarkMode: prefs.isDarkMode,
           isDarkModeUpdating: this.isDarkModeUpdating,
           appearance: prefs.appearance,
+          themeLock: this.themeLock(),
+          ...this.accentState(),
+          themes: this.isThemesOpen
+            ? {
+                cards: themeCards(prefs.isDarkMode),
+                theme: prefs.theme,
+                accent: prefs.accentColor,
+                accents: ACCENTS.map((accent) => ({ ...accent })),
+              }
+            : null,
           hideAds: prefs.hideAds,
           contentWidth: layout.contentWidth,
           gutter: hasDividers(layout) ? COLUMN_GUTTER : 0,
@@ -1326,6 +1352,20 @@ export class Deck {
         this.isShortcutsOpen = false;
         this.sendState();
         this.layoutViews();
+        break;
+      case 'themes-open':
+        this.openThemes();
+        break;
+      case 'themes-close':
+        this.isThemesOpen = false;
+        this.sendState();
+        this.layoutViews();
+        break;
+      case 'set-theme':
+        if (isThemeId(action.theme)) this.setTheme(action.theme);
+        break;
+      case 'set-accent':
+        this.setAccent(action.accent === null ? null : normalizeAccent(action.accent));
         break;
       case 'columns-cancel':
         this.closeColumnsDialog();
@@ -1921,6 +1961,7 @@ export class Deck {
       error: null,
     };
     this.isShortcutsOpen = false;
+    this.isThemesOpen = false;
     // Opened with Ctrl+E from a page, the keyboard has to move to the dialog.
     this.host.webContents.focus();
     this.sendState();
@@ -1930,6 +1971,14 @@ export class Deck {
   private openShortcuts(): void {
     if (this.mode !== 'deck' || this.isSheetOpen) return;
     this.isShortcutsOpen = true;
+    this.host.webContents.focus();
+    this.sendState();
+    this.layoutViews();
+  }
+
+  private openThemes(): void {
+    if (this.mode !== 'deck' || this.isSheetOpen) return;
+    this.isThemesOpen = true;
     this.host.webContents.focus();
     this.sendState();
     this.layoutViews();
@@ -2145,6 +2194,8 @@ export class Deck {
         isXColumn: isXColumn(column),
         showsSideHeader: sideHeaderColumnIndices(config).has(index),
         hideAds: prefs.hideAds,
+        theme: prefs.theme,
+        accent: prefs.accentColor,
       }),
     );
   }
@@ -2171,9 +2222,17 @@ export class Deck {
         const changed = color !== this.background;
         this.setBackground(color);
         const { prefs } = this.options;
-        prefs.isDarkMode = isDarkThemeColor(color);
-        // Changed in 𝕏's own settings: Light or Dark follows it (Match System stays).
-        if (prefs.appearance !== 'system') prefs.appearance = prefs.isDarkMode ? 'dark' : 'light';
+        const theme = themeById(prefs.theme);
+        if (theme.bg === null) {
+          prefs.isDarkMode = isDarkThemeColor(color);
+          // Changed in 𝕏's own settings: Light or Dark follows it (Match System stays).
+          if (prefs.appearance !== 'system') prefs.appearance = prefs.isDarkMode ? 'dark' : 'light';
+        } else if (color !== theme.bg.toUpperCase()) {
+          // While a theme is on, applyTheme.js gives 𝕏's theme color the theme's background, which
+          // says nothing about 𝕏's mode; any other color is 𝕏's own (a page without the theme).
+          // The Appearance setting stays as it was.
+          prefs.isDarkMode = isDarkThemeColor(color);
+        }
         if (changed) this.savePrefs();
         if (info.kind === 'column') this.setDarkModeUpdating(false);
         // Every X column reports the theme, so only redraw when something changed.
@@ -2263,7 +2322,7 @@ export class Deck {
 
   /** The switch sets Light or Dark explicitly, leaving Match System. */
   private toggleDarkMode(): void {
-    if (this.mode !== 'deck' || this.isDarkModeUpdating) return;
+    if (this.mode !== 'deck' || this.isDarkModeUpdating || this.themeLock() !== null) return;
     this.setAppearance(this.options.prefs.isDarkMode ? 'light' : 'dark');
   }
 
@@ -2280,8 +2339,8 @@ export class Deck {
         label,
         type: 'radio' as const,
         checked: this.options.prefs.appearance === appearance,
-        // Like the switch, nothing changes while a change is on its way.
-        enabled: !this.isDarkModeUpdating,
+        // Like the switch, nothing changes while a change is on its way or a theme sets the mode.
+        enabled: !this.isDarkModeUpdating && this.themeLock() === null,
         click: () => {
           this.setAppearance(appearance);
         },
@@ -2290,7 +2349,7 @@ export class Deck {
   }
 
   private setAppearance(appearance: Appearance): void {
-    if (this.mode !== 'deck' || this.isDarkModeUpdating) return;
+    if (this.mode !== 'deck' || this.isDarkModeUpdating || this.themeLock() !== null) return;
     const { prefs } = this.options;
     prefs.appearance = appearance;
     this.appliedSystemDark = null;
@@ -2309,7 +2368,7 @@ export class Deck {
     if (this.mode !== 'deck' || this.isDarkModeUpdating || prefs.isDarkMode === isDarkMode) return false;
     prefs.isDarkMode = isDarkMode;
     this.savePrefs();
-    this.setBackground(defaultBackground(isDarkMode));
+    this.setBackground(this.placeholderBackground(isDarkMode));
     this.setDarkModeUpdating(true);
     this.broadcast(nightModeScript(library, isDarkMode), true);
     this.sendState();
@@ -2317,15 +2376,86 @@ export class Deck {
   }
 
   private readonly onNativeThemeUpdated = (): void => {
-    this.scheduleFollowSystemAppearance();
+    this.scheduleApplyMode();
   };
 
-  private scheduleFollowSystemAppearance(): void {
+  private scheduleApplyMode(): void {
     if (this.systemAppearanceTimer !== null) clearTimeout(this.systemAppearanceTimer);
     this.systemAppearanceTimer = setTimeout(() => {
       this.systemAppearanceTimer = null;
-      this.followSystemAppearance();
+      this.applyMode();
     }, SYSTEM_APPEARANCE_DELAY_MS);
+  }
+
+  /**
+   * 𝕏's mode as it should be: the theme's, through the dark-mode path, or else the Appearance
+   * setting's (right after 𝕏 Default replaces a theme, and with Match System).
+   */
+  private applyMode(): void {
+    if (this.mode !== 'deck') return;
+    const { prefs } = this.options;
+    const isDark =
+      this.isRestoringAppearance && prefs.appearance !== 'system'
+        ? prefs.appearance === 'dark'
+        : themeById(prefs.theme).isDark;
+    if (isDark === null) {
+      // Match System (with appliedSystemDark reset, when 𝕏 Default just replaced a theme).
+      this.isRestoringAppearance = false;
+      this.followSystemAppearance();
+      return;
+    }
+    if (isDark !== prefs.isDarkMode && !this.setDarkMode(isDark)) {
+      // A change is still on its way: try again in a moment.
+      this.scheduleApplyMode();
+      return;
+    }
+    this.isRestoringAppearance = false;
+  }
+
+  /** The theme that sets 𝕏's mode, by name; null with 𝕏 Default. */
+  private themeLock(): string | null {
+    const theme = themeById(this.options.prefs.theme);
+    return theme.isDark === null ? null : theme.name;
+  }
+
+  /** What the window shows until the page reports its color: the theme's background, or 𝕏's for the mode. */
+  private placeholderBackground(isDarkMode: boolean): string {
+    const { bg } = themeById(this.options.prefs.theme);
+    return bg === null ? defaultBackground(isDarkMode) : bg.toUpperCase();
+  }
+
+  private accentState(): { accent: string; accentText: string } {
+    const accent = effectiveAccent(this.options.prefs.theme, this.options.prefs.accentColor);
+    return { accent, accentText: textOnAccent(accent) };
+  }
+
+  /** Every 𝕏 column changes in place; only a theme for 𝕏's other mode reloads them (dark-mode path). */
+  private setTheme(id: ThemeId): void {
+    const { prefs } = this.options;
+    if (this.mode !== 'deck' || prefs.theme === id) return;
+    const wasThemed = themeById(prefs.theme).isDark !== null;
+    prefs.theme = id;
+    this.savePrefs();
+    this.broadcast(themeCallScript(id, prefs.accentColor), true);
+    if (themeById(id).isDark === null) {
+      if (wasThemed) {
+        this.isRestoringAppearance = true;
+        this.appliedSystemDark = null;
+      }
+    } else {
+      this.isRestoringAppearance = false;
+    }
+    this.applyMode();
+    this.sendState();
+  }
+
+  private setAccent(accent: string | null): void {
+    const { prefs } = this.options;
+    if (this.mode !== 'deck' || prefs.accentColor === accent) return;
+    prefs.accentColor = accent;
+    this.savePrefs();
+    this.broadcast(themeCallScript(prefs.theme, accent), true);
+    this.sendState();
   }
 
   /**
@@ -2338,7 +2468,7 @@ export class Deck {
     if (isDark === this.appliedSystemDark) return;
     if (isDark !== this.options.prefs.isDarkMode && !this.setDarkMode(isDark)) {
       // A change is still on its way: try again in a moment.
-      this.scheduleFollowSystemAppearance();
+      this.scheduleApplyMode();
       return;
     }
     this.appliedSystemDark = isDark;
