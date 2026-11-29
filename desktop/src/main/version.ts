@@ -23,3 +23,11 @@ export function isNewerVersion(candidate: string, current: string): boolean {
   }
   return false;
 }
+
+/** The update check runs at launch, then once a day while the app runs. */
+export const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+/** Whether it's time to look for a new version again (also checked when the window becomes active). */
+export function isUpdateCheckDue(lastCheckAt: number | null, now: number): boolean {
+  return lastCheckAt === null || now - lastCheckAt >= UPDATE_CHECK_INTERVAL_MS;
+}

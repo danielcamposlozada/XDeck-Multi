@@ -22,8 +22,115 @@ private struct ToolbarScrollPreferenceKey: PreferenceKey {
     }
 }
 
+/// The deck window's frame from the last launch, saved under its own key (SwiftUI's
+/// "NSWindow Frame …" keys are cleared at launch, see `AppDelegate`).
+enum WindowFrameStore {
+    static let defaultsKey = "deckWindowFrame"
+    /// How much of the saved frame must still be on a screen for it to be used.
+    static let minimumVisibleSize = CGSize(width: 100, height: 100)
+
+    /// The saved frame, if it's still on one of the current screens; else nil, and the window
+    /// gets the default placement (and fits the columns, as on the first launch).
+    static func usableSavedFrame() -> NSRect? {
+        guard let string = UserDefaults.standard.string(forKey: defaultsKey) else { return nil }
+        let frame = NSRectFromString(string)
+        return isUsable(frame, on: NSScreen.screens.map(\.visibleFrame)) ? frame : nil
+    }
+
+    /// Whether the frame has a size and shows at least 100×100 on one of the screens.
+    static func isUsable(_ frame: NSRect, on screenFrames: [NSRect]) -> Bool {
+        guard frame.width > 0, frame.height > 0 else { return false }
+        return screenFrames.contains { screen in
+            let visible = screen.intersection(frame)
+            return !visible.isNull && visible.width >= minimumVisibleSize.width
+                && visible.height >= minimumVisibleSize.height
+        }
+    }
+
+    static func save(_ frame: NSRect) {
+        UserDefaults.standard.set(NSStringFromRect(frame), forKey: defaultsKey)
+    }
+}
+
+/// Puts the window back where it was at the last launch (size, position and so screen), once,
+/// and saves its frame whenever it moves or resizes (after a short pause) and when it closes.
+private struct WindowFrameKeeper: NSViewRepresentable {
+    let restoredFrame: NSRect?
+
+    func makeNSView(context: Context) -> KeeperView {
+        KeeperView(restoredFrame: restoredFrame)
+    }
+
+    func updateNSView(_ nsView: KeeperView, context: Context) {}
+
+    final class KeeperView: NSView {
+        private let restoredFrame: NSRect?
+        private weak var observedWindow: NSWindow?
+        private var observers: [NSObjectProtocol] = []
+        private var pendingSave: DispatchWorkItem?
+
+        init(restoredFrame: NSRect?) {
+            self.restoredFrame = restoredFrame
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        deinit {
+            observers.forEach(NotificationCenter.default.removeObserver)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, observedWindow == nil else { return }
+            observedWindow = window
+            restore(in: window)
+            observe(window)
+        }
+
+        private func restore(in window: NSWindow) {
+            guard let frame = restoredFrame else { return }
+            window.setFrame(frame, display: true)
+            // Again once SwiftUI has placed the new window, which it may do after this.
+            DispatchQueue.main.async {
+                if window.frame != frame { window.setFrame(frame, display: true) }
+            }
+        }
+
+        private func observe(_ window: NSWindow) {
+            let center = NotificationCenter.default
+            for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+                observers.append(center.addObserver(forName: name, object: window, queue: .main) {
+                    [weak self] _ in self?.scheduleSave()
+                })
+            }
+            observers.append(center.addObserver(
+                forName: NSWindow.willCloseNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                self?.pendingSave?.cancel()
+                self?.save()
+            })
+        }
+
+        private func scheduleSave() {
+            pendingSave?.cancel()
+            let work = DispatchWorkItem { [weak self] in self?.save() }
+            pendingSave = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+        }
+
+        private func save() {
+            // Full screen is its own space; the frame to come back to is the one before it.
+            guard let window = observedWindow, !window.styleMask.contains(.fullScreen) else { return }
+            WindowFrameStore.save(window.frame)
+        }
+    }
+}
+
 /// Resizes the window's width to match the actual rendered content width: once automatically,
-/// the first time it's known, and again whenever `fitRequestToken` changes (the user pressing
+/// the first time it's known (only when there was no saved frame to restore), and again whenever `fitRequestToken` changes (the user pressing
 /// ⌘F). The exact fit can't be computed in advance from config alone (WebView/scrollbar
 /// rendering introduces small, hard-to-predict width differences), so this measures the real
 /// layout instead.
@@ -79,6 +186,11 @@ struct ContentView: View {
     @State private var loadingColumnIDs: Set<UUID> = []
     /// Why a column's page failed to load, until it loads again.
     @State private var columnLoadErrors: [UUID: String] = [:]
+    /// Columns whose page process died again soon after reloading on its own; they show a card
+    /// with Reload until their page is opened again.
+    @State private var stoppedColumnIDs: Set<UUID> = []
+    /// When each column last reloaded on its own after its page process died.
+    @State private var lastAutoRecovery: [UUID: Date] = [:]
     /// The column ⌘1…⌘9 last asked to bring into view, and a token so asking again still scrolls.
     @State private var columnScrollRequest: ColumnNavigation? = nil
     @State private var scrollRequestColumnID: UUID? = nil
@@ -99,7 +211,7 @@ struct ContentView: View {
     @State private var isShowingShortcuts = false
     /// The column whose Rename sheet is open.
     @State private var renamingColumn: AppConfig.Column? = nil
-    /// Whether the New Search Column sheet (⌘K) is open.
+    /// Whether the Go to Column or Search sheet (⌘K) is open.
     @State private var isShowingQuickSearch = false
     /// The last column taken out with Remove Column, which the toast above the toolbar can put back.
     @State private var removedColumn: RemovedColumn? = nil
@@ -131,7 +243,9 @@ struct ContentView: View {
     @State var measuredContentWidth: CGFloat = 0
     /// The bottom toolbar's scroll position, to fade the edge that hides more controls.
     @State private var toolbarScroll = ToolbarScrollMetrics()
-    @State var hasFitWindowToContent = false
+    /// Starts as true when the window got its frame back from the last launch: it fits the
+    /// columns on its own only on the first launch, then only when asked (⌘F).
+    @State var hasFitWindowToContent: Bool
     @State var fitWindowRequestToken = 0
 
     @State var homeUrl: URL = URL(string: "https://x.com/home")!
@@ -140,6 +254,12 @@ struct ContentView: View {
     @State var profileUrls: [String: URL] = [:]
     /// Accounts the user chose not to sign in to yet; their columns show 𝕏's own login page.
     @State var skippedAccountKeys: Set<String> = []
+    /// Set once the active column from the last launch has been brought into view.
+    @State private var hasRevealedActiveColumn = false
+    /// Whether the next scroll to `scrollRequestColumnID` jumps there instead of animating.
+    @State private var columnScrollIsInstant = false
+    /// The active column's place in the row, saved so the next launch starts on it.
+    @AppStorage(ContentView.activeColumnIndexKey) private var savedActiveColumnIndex = 0
     /// Set once the deck first shows. A sign-in started from the deck afterwards covers the columns
     /// instead of replacing them, so their pages stay open.
     @State private var hasShownDeck = false
@@ -179,8 +299,36 @@ struct ContentView: View {
             """
     }
 
+    private static let activeColumnIndexKey = "activeColumnIndex"
+    /// Read once per launch, before the window shows: the frame to put the window back to.
+    private static let launchWindowFrame = WindowFrameStore.usableSavedFrame()
+
     init(appConfig: AppConfig) {
         _appConfig = State(initialValue: appConfig)
+        _hasFitWindowToContent = State(initialValue: Self.launchWindowFrame != nil)
+        _activeColumnID = State(initialValue: Self.savedActiveColumnID(in: appConfig.columns))
+    }
+
+    /// The column at the saved active index, kept within the columns there are now.
+    private static func savedActiveColumnID(in columns: [AppConfig.Column]) -> UUID? {
+        guard !columns.isEmpty else { return nil }
+        let saved = UserDefaults.standard.integer(forKey: activeColumnIndexKey)
+        return columns[min(max(saved, 0), columns.count - 1)].id
+    }
+
+    /// Once the deck first shows: scrolls the active column from the last launch into view, with
+    /// no flash and without giving it the keyboard.
+    private func revealActiveColumnAtLaunch() {
+        guard !hasRevealedActiveColumn else { return }
+        hasRevealedActiveColumn = true
+        guard let column = activeColumn, column.id != appConfig.columns.first?.id else { return }
+        // Once the columns are laid out at their widths.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            columnNavigationToken += 1
+            columnScrollIsInstant = true
+            scrollRequestColumnID = column.id
+            columnScrollRequest = ColumnNavigation(action: .focus, token: columnNavigationToken)
+        }
     }
 
     /// Saves the columns edited in the Columns sheet and shows them right away, without a restart.
@@ -200,13 +348,8 @@ struct ContentView: View {
                 ?? old[..<oldIndex].last { remaining.contains($0.id) }
             activeColumnID = neighbor?.id
         }
+        // The window stays as the user left it; Fit Window (⌘F) fits it to the new columns.
         appConfig.columns = columns
-        if isWindowFittingEnabled {
-            // Give the new layout a moment to render and report its width before fitting to it.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                fitWindowRequestToken += 1
-            }
-        }
     }
 
     private static let zoomRange: ClosedRange<Double> = 0.5...2.5
@@ -464,6 +607,8 @@ struct ContentView: View {
         let removed = RemovedColumn(column: appConfig.columns[index], index: index)
         loadingColumnIDs.remove(column.id)
         columnLoadErrors[column.id] = nil
+        stoppedColumnIDs.remove(column.id)
+        lastAutoRecovery[column.id] = nil
         columnsThatCanGoBack.remove(column.id)
         columnNavigation[column.id] = nil
         withAnimation(reorderAnimation) {
@@ -555,6 +700,7 @@ struct ContentView: View {
         guard expandedColumnID == nil || expandedColumnID == column.id else { return }
         activeColumnID = column.id
         columnNavigationToken += 1
+        columnScrollIsInstant = false
         scrollRequestColumnID = column.id
         columnScrollRequest = ColumnNavigation(action: .focus, token: columnNavigationToken)
         navigate(column, .focus)
@@ -638,7 +784,7 @@ struct ContentView: View {
         case .moveRight: moveActiveColumn(by: 1)
         case .editColumns:
             if pendingLoginAccountKey == nil { isShowingColumnsSheet = true }
-        case .newSearchColumn:
+        case .goToColumnOrSearch:
             if pendingLoginAccountKey == nil, !isShowingColumnsSheet, renamingColumn == nil {
                 isShowingQuickSearch = true
             }
@@ -736,12 +882,6 @@ struct ContentView: View {
         } catch {
             alertMessage = "Couldn't save settings.json. The new width will be lost when the app quits."
         }
-        if isWindowFittingEnabled {
-            // As after editing the columns: once the new width is laid out, fit the window to it.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                fitWindowRequestToken += 1
-            }
-        }
     }
 
     /// What the side headers leave of the columns area, for the columns to share.
@@ -812,14 +952,35 @@ struct ContentView: View {
         setColumnWidth(column.id, to: resize.isAtDefault ? .normal : .fixed(resize.width))
     }
 
-    /// The accounts the New Search Column sheet offers: nil while the deck uses a single one (no picker).
-    private var quickSearchAccounts: QuickSearchSheet.Accounts? {
+    /// The accounts the ⌘K sheet's search offers: nil while the deck uses a single one (no picker).
+    private var quickSearchAccounts: QuickOpenSheet.Accounts? {
         let names = AppConfig.Column.accountNames(in: appConfig.columns)
         let usesDefault = appConfig.columns.contains { $0.accountKey.isEmpty }
         guard names.count + (usesDefault ? 1 : 0) > 1 else { return nil }
         let activeKey = activeColumn?.accountKey ?? ""
-        return QuickSearchSheet.Accounts(
+        return QuickOpenSheet.Accounts(
             names: names, selected: names.first { $0.lowercased() == activeKey })
+    }
+
+    /// The columns the ⌘K sheet lists, in order.
+    private var quickOpenColumns: [QuickOpenColumn] {
+        let colors = accountColors
+        return appConfig.columns.enumerated().map { index, column in
+            QuickOpenColumn(
+                id: column.id, title: column.displayTitle, systemImage: column.displaySystemImage,
+                handle: profileUrls[column.accountKey].map { "@" + $0.lastPathComponent },
+                accountName: accountName(column.accountKey),
+                accountColor: colors[column.accountKey],
+                shortcut: index < 9 ? "⌘\(index + 1)" : nil)
+        }
+    }
+
+    /// ⌘K on a column: once the sheet has gone, the same as ⌘1…⌘9 (scroll, keyboard, flash).
+    private func goToColumnFromQuickOpen(_ id: UUID) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            guard let column = appConfig.columns.first(where: { $0.id == id }) else { return }
+            goToColumn(column)
+        }
     }
 
     /// ⌘K: adds a search column right after the active one, saves, and goes to it. The other
@@ -1153,8 +1314,50 @@ struct ContentView: View {
     }
 
     private func navigate(_ column: AppConfig.Column, _ action: ColumnNavigation.Action) {
+        // Opening the column's own page again (Reload, Back to…, Try Again) brings it back.
+        if action == .start { stoppedColumnIDs.remove(column.id) }
         columnNavigationToken += 1
         columnNavigation[column.id] = ColumnNavigation(action: action, token: columnNavigationToken)
+    }
+
+    /// The column's page process died (WebKit crashed, or macOS closed it to free memory), leaving
+    /// it blank. The first time in a while it just reloads, with only the loading bar to show for
+    /// it; if it dies again soon after, it shows a card instead of reloading in a loop.
+    private func columnProcessDidTerminate(_ column: AppConfig.Column) {
+        guard appConfig.columns.contains(where: { $0.id == column.id }) else { return }
+        let now = Date()
+        if ColumnRecovery.shouldAutoRecover(lastRecoveryAt: lastAutoRecovery[column.id], now: now) {
+            lastAutoRecovery[column.id] = now
+            navigate(column, .start)
+        } else {
+            stoppedColumnIDs.insert(column.id)
+        }
+    }
+
+    /// The card over a column whose page stopped or failed to load, if any.
+    @ViewBuilder
+    private func columnProblemCard(_ column: AppConfig.Column) -> some View {
+        if stoppedColumnIDs.contains(column.id) {
+            ColumnLoadErrorView(
+                title: "This column stopped",
+                message: "Its page closed unexpectedly, often to free memory.",
+                buttonTitle: "Reload",
+                backgroundColor: backgroundColor,
+                secondaryTextColor: Self.textColor(for: backgroundColor)
+            ) {
+                navigate(column, .start)
+            }
+        } else if let message = columnLoadErrors[column.id] {
+            ColumnLoadErrorView(
+                title: "Couldn't load this column",
+                message: message,
+                buttonTitle: "Try Again",
+                backgroundColor: backgroundColor,
+                secondaryTextColor: Self.textColor(for: backgroundColor)
+            ) {
+                navigate(column, .start)
+            }
+        }
     }
 
     @ViewBuilder
@@ -1222,6 +1425,9 @@ struct ContentView: View {
                 onLoadError: { [columnID = column.id] message in
                     columnLoadErrors[columnID] = message
                 },
+                onProcessTerminate: {
+                    columnProcessDidTerminate(column)
+                },
                 navigationRequest: columnNavigation[column.id],
                 onFocus: { [columnID = column.id] in
                     activeColumnID = columnID
@@ -1229,15 +1435,7 @@ struct ContentView: View {
             )
             // An overlay, not a replacement, so the web view (and its page) stays in place.
             .overlay {
-                if let message = columnLoadErrors[column.id] {
-                    ColumnLoadErrorView(
-                        message: message,
-                        backgroundColor: backgroundColor,
-                        secondaryTextColor: Self.textColor(for: backgroundColor)
-                    ) {
-                        navigate(column, .start)
-                    }
-                }
+                columnProblemCard(column)
             }
             .frame(width: width)
         } else if column.type == .profile {
@@ -1362,7 +1560,7 @@ struct ContentView: View {
                                     .onChange(of: columnScrollRequest) { _ in
                                         guard let id = scrollRequestColumnID else { return }
                                         // No anchor: only as far as it takes to show the whole column.
-                                        withAnimation(reorderAnimation) {
+                                        withAnimation(columnScrollIsInstant ? nil : reorderAnimation) {
                                             columnsScroller.scrollTo(id)
                                         }
                                     }
@@ -1575,12 +1773,17 @@ struct ContentView: View {
                         }
                     }
                     .sheet(isPresented: $isShowingQuickSearch) {
-                        QuickSearchSheet(accounts: quickSearchAccounts, onAdd: addSearchColumn)
+                        QuickOpenSheet(
+                            columns: quickOpenColumns, accounts: quickSearchAccounts,
+                            onGoTo: goToColumnFromQuickOpen, onSearch: addSearchColumn)
                     }
                     .sheet(item: $renamingColumn) { column in
                         RenameColumnSheet(title: column.displayTitle) { newTitle in
                             renameColumn(column.id, to: newTitle)
                         }
+                    }
+                    .background {
+                        WindowFrameKeeper(restoredFrame: Self.launchWindowFrame)
                     }
                     .background {
                         if isWindowFittingEnabled {
@@ -1654,19 +1857,41 @@ struct ContentView: View {
                         isShowingAlert = message != nil
                     }
                     .onChange(of: pendingLoginAccountKey == nil) { isDeckReady in
-                        if isDeckReady { hasShownDeck = true }
+                        if isDeckReady {
+                            hasShownDeck = true
+                            revealActiveColumnAtLaunch()
+                        }
                     }
                     .onAppear {
-                        if pendingLoginAccountKey == nil { hasShownDeck = true }
+                        if pendingLoginAccountKey == nil {
+                            hasShownDeck = true
+                            revealActiveColumnAtLaunch()
+                        }
                         deckCommands.perform = { perform($0) }
                         deckCommands.state = menuState
                     }
-                    .onChange(of: menuState) { deckCommands.state = $0 }
+                    .onChange(of: menuState) { state in
+                        deckCommands.state = state
+                        if let index = state.activeIndex, index != savedActiveColumnIndex {
+                            savedActiveColumnIndex = index
+                        }
+                    }
                     .onDisappear {
                         deckCommands.perform = nil
                         deckCommands.state = DeckCommands.State()
                     }
                 } // End of GeometryReader
+    }
+}
+
+/// When a column whose page process died reloads on its own: unless it already did in the last
+/// minute, so a page that keeps dying doesn't reload in a loop.
+enum ColumnRecovery {
+    static let window: TimeInterval = 60
+
+    static func shouldAutoRecover(lastRecoveryAt: Date?, now: Date) -> Bool {
+        guard let lastRecoveryAt else { return true }
+        return now.timeIntervalSince(lastRecoveryAt) >= window
     }
 }
 
@@ -2019,7 +2244,7 @@ private struct KeyboardShortcutsView: View {
             ("Refresh all columns", "⌘R"),
             showsFitWindow ? ("Fit window to columns", "⌘F") : nil,
             ("Edit columns", "⌘E"),
-            ("New search column", "⌘K"),
+            ("Go to column or search", "⌘K"),
             ("Open settings folder", "⌘,"),
             ("Keyboard shortcuts", "⌘/"),
         ].compactMap { $0 }
@@ -2088,9 +2313,11 @@ private struct ColumnLoadingBar: View {
     }
 }
 
-/// Covers a column whose page failed to load, with the reason and a way to try again.
+/// Covers a column whose page failed to load or stopped, with the reason and a way to try again.
 private struct ColumnLoadErrorView: View {
+    let title: String
     let message: String
+    let buttonTitle: String
     let backgroundColor: Color
     let secondaryTextColor: Color
     let retry: () -> Void
@@ -2100,14 +2327,14 @@ private struct ColumnLoadErrorView: View {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 28))
                 .foregroundColor(.orange)
-            Text("Couldn't load this column")
+            Text(title)
                 .font(.headline)
             Text(message)
                 .font(.system(size: 12))
                 .foregroundColor(secondaryTextColor)
                 .multilineTextAlignment(.center)
                 .lineLimit(3)
-            Button("Try Again", action: retry)
+            Button(buttonTitle, action: retry)
                 .padding(.top, 4)
         }
         .padding(20)
@@ -2249,8 +2476,54 @@ private struct RenameColumnSheet: View {
     }
 }
 
-/// ⌘K: a search column in one step, with the account to search as when the deck uses several.
-private struct QuickSearchSheet: View {
+/// A column as the ⌘K sheet lists it, and what its text field can find it by.
+struct QuickOpenColumn: Equatable {
+    let id: UUID
+    let title: String
+    let systemImage: String
+    /// "@name" of the column's signed-in account, if known.
+    let handle: String?
+    /// The account's name from settings.json; nil for the default session.
+    let accountName: String?
+    /// The account's dot color (hex), only while the deck uses two or more accounts.
+    let accountColor: String?
+    /// "⌘1"…"⌘9" for the first nine columns.
+    let shortcut: String?
+}
+
+/// What the ⌘K sheet lists for the text typed so far (kept apart from the view, so it can be tested).
+enum QuickOpen {
+    enum Row: Equatable {
+        case column(QuickOpenColumn)
+        case search(String)
+    }
+
+    /// The columns whose title, handle or account name contains the text (all of them, in order,
+    /// while it's blank), then searching 𝕏 for it unless it's blank.
+    static func rows(for text: String, columns: [QuickOpenColumn]) -> [Row] {
+        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return columns.map(Row.column) }
+        let matches = columns.filter { matches($0, query) }
+        return matches.map(Row.column) + [.search(query)]
+    }
+
+    static func matches(_ column: QuickOpenColumn, _ query: String) -> Bool {
+        [column.title, column.handle, column.accountName].contains { field in
+            field?.range(of: query, options: .caseInsensitive) != nil
+        }
+    }
+
+    static func accessibilityLabel(for row: Row) -> String {
+        switch row {
+        case .column(let column): return "Go to \(column.title)"
+        case .search(let query): return "Search 𝕏 for “\(query)”"
+        }
+    }
+}
+
+/// ⌘K: goes to a column by name, or adds a search column for the text, with the account to search
+/// as when the deck uses several.
+private struct QuickOpenSheet: View {
     /// The account names to choose from (the Columns window's, besides Default) and the one to
     /// start with: the active column's, nil for the default session.
     struct Accounts {
@@ -2258,64 +2531,201 @@ private struct QuickSearchSheet: View {
         var selected: String?
     }
 
+    let columns: [QuickOpenColumn]
     let accounts: Accounts?
-    let onAdd: (_ query: String, _ account: String?) -> Void
+    let onGoTo: (_ columnID: UUID) -> Void
+    let onSearch: (_ query: String, _ account: String?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var accountChoice: String
-    /// Return can reach both the field's onSubmit and the default button; only one column is added.
-    @State private var hasAdded = false
+    @State private var selection = 0
+    /// Return can reach both the key monitor and the field's onSubmit; only one thing happens.
+    @State private var hasActed = false
+    @State private var keyMonitor: Any?
     @FocusState private var isFieldFocused: Bool
 
     private static let defaultAccountTag = "\u{0}default"
+    private static let rowHeight: CGFloat = 28
+    private static let maxVisibleRows = 8
 
-    init(accounts: Accounts?, onAdd: @escaping (_ query: String, _ account: String?) -> Void) {
+    init(
+        columns: [QuickOpenColumn], accounts: Accounts?, onGoTo: @escaping (_ columnID: UUID) -> Void,
+        onSearch: @escaping (_ query: String, _ account: String?) -> Void
+    ) {
+        self.columns = columns
         self.accounts = accounts
-        self.onAdd = onAdd
+        self.onGoTo = onGoTo
+        self.onSearch = onSearch
         _accountChoice = State(initialValue: accounts?.selected ?? Self.defaultAccountTag)
     }
 
-    private var canAdd: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var rows: [QuickOpen.Row] { QuickOpen.rows(for: query, columns: columns) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("New Search Column")
+            Text("Go to Column or Search")
                 .font(.headline)
-            TextField("Search for", text: $query, prompt: Text("from:NASA, #design, a topic…"))
+            TextField("Go to Column or Search", text: $query,
+                      prompt: Text("Column name, or a search like from:NASA…"))
                 .textFieldStyle(.roundedBorder)
                 .labelsHidden()
                 .focused($isFieldFocused)
-                .onSubmit(add)
-            Text("Shows the latest posts.")
-                .font(.caption)
-                .foregroundColor(.secondary)
+                .onSubmit { act(on: selection) }
+                .onChange(of: query) { _ in selection = 0 }
+            rowList(rows)
             if let accounts {
-                Picker("Account", selection: $accountChoice) {
-                    Text("Default").tag(Self.defaultAccountTag)
-                    ForEach(accounts.names, id: \.self) { name in
-                        Text(name).tag(name)
-                    }
-                }
+                accountPicker(accounts)
             }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Add Column", action: add)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!canAdd)
             }
         }
         .padding(20)
-        .frame(width: 340)
-        .onAppear { isFieldFocused = true }
+        .frame(width: 380)
+        .onAppear {
+            isFieldFocused = true
+            installKeyMonitor()
+        }
+        .onDisappear(perform: removeKeyMonitor)
     }
 
-    private func add() {
-        guard canAdd, !hasAdded else { return }
-        hasAdded = true
-        onAdd(query, accountChoice == Self.defaultAccountTag ? nil : accountChoice)
+    private func rowList(_ rows: [QuickOpen.Row]) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                VStack(spacing: 0) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                        rowButton(row, index: index)
+                            .id(index)
+                    }
+                }
+            }
+            .frame(height: Self.rowHeight * CGFloat(min(rows.count, Self.maxVisibleRows)))
+            .onChange(of: selection) { proxy.scrollTo($0) }
+        }
+    }
+
+    private func rowButton(_ row: QuickOpen.Row, index: Int) -> some View {
+        let isSelected = index == selection
+        return Button {
+            act(on: index)
+        } label: {
+            QuickOpenRowView(row: row, isSelected: isSelected)
+                .frame(height: Self.rowHeight)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(QuickOpen.accessibilityLabel(for: row))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func accountPicker(_ accounts: Accounts) -> some View {
+        Picker("Search with", selection: $accountChoice) {
+            Text("Default").tag(Self.defaultAccountTag)
+            ForEach(accounts.names, id: \.self) { name in
+                Text(name).tag(name)
+            }
+        }
+    }
+
+    /// ↑/↓ move the selection (wrapping) and Return acts on it, while the field keeps the keyboard.
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            handleKey(event) ? nil : event
+        }
+    }
+
+    private func removeKeyMonitor() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+    }
+
+    private func handleKey(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else {
+            return false
+        }
+        switch event.keyCode {
+        case 125: moveSelection(by: 1)
+        case 126: moveSelection(by: -1)
+        case 36, 76: act(on: selection)
+        default: return false
+        }
+        return true
+    }
+
+    private func moveSelection(by delta: Int) {
+        let count = rows.count
+        guard count > 0 else { return }
+        selection = ((selection + delta) % count + count) % count
+    }
+
+    private func act(on index: Int) {
+        let rows = rows
+        guard !hasActed, rows.indices.contains(index) else { return }
+        hasActed = true
+        removeKeyMonitor()
+        switch rows[index] {
+        case .column(let column):
+            onGoTo(column.id)
+        case .search(let query):
+            onSearch(query, accountChoice == Self.defaultAccountTag ? nil : accountChoice)
+        }
         dismiss()
+    }
+}
+
+/// One row of the ⌘K sheet: a column (icon, title, account dot, shortcut) or the search.
+private struct QuickOpenRowView: View {
+    let row: QuickOpen.Row
+    let isSelected: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            content
+        }
+        .font(.system(size: 13))
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 5)
+                .fill(isSelected ? Color.accentColor.opacity(0.2) : Color.clear))
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch row {
+        case .column(let column):
+            columnContent(column)
+        case .search(let query):
+            Image(systemName: "magnifyingglass")
+                .frame(width: 18)
+                .foregroundColor(.secondary)
+            Text("Search 𝕏 for “\(query)”")
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private func columnContent(_ column: QuickOpenColumn) -> some View {
+        Image(systemName: column.systemImage)
+            .frame(width: 18)
+            .foregroundColor(.secondary)
+        Text(column.title)
+            .lineLimit(1)
+            .truncationMode(.middle)
+        if let color = column.accountColor {
+            AccountDot(color: Color(hex: color))
+        }
+        Spacer(minLength: 0)
+        if let shortcut = column.shortcut {
+            Text(shortcut)
+                .monospacedDigit()
+                .foregroundColor(.secondary)
+        }
     }
 }
 

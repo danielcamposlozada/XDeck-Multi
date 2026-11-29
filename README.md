@@ -30,7 +30,9 @@
 - When a column moves on from its own page (a search, a post, a profile), a ‹ button on its title bar takes it back a page. Right-click the title bar to go back to the column's own page.
 - A title bar on each column with its type and account. With two or more accounts, a colored dot tells them apart. Right-click → **Rename…** to give a column your own name.
 - Drag the edge between two columns to make a column wider or narrower (240–900). Double-click the edge to go back to the default width.
-- ⌘K adds a search column next to the one you're using: type a query, press Enter.
+- ⌘K: type part of a column's name to jump to it, or a query to add a search column next to the one you're using.
+- XDeck Multi reopens where you left it: same window size, position and screen, and the same active column.
+- If a column's page closes (often to free memory), it reloads on its own.
 - Removed a column by mistake? Click **Undo** in the notice that shows for a few seconds.
 - Opening a photo or video expands that column to the full window.
 
@@ -93,7 +95,7 @@ On Windows and Linux, use Ctrl instead of ⌘.
 | ⌘ R | Refresh all columns (also F5 on Windows and Linux) |
 | ⌘ F | Fit the window to the columns |
 | ⌘ E | Edit columns |
-| ⌘ K | New search column |
+| ⌘ K | Go to a column by name, or add a search column |
 | ⌘ , | Open the settings folder |
 | ⌘ / | Show the keyboard shortcuts |
 | Alt ← / Alt → | Move the focused column's title bar left or right (Windows and Linux) |

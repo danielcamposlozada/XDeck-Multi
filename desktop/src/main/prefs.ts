@@ -4,7 +4,31 @@ export interface Prefs {
   pageZoom: number;
   isDarkMode: boolean;
   hideAds: boolean;
+  /** Where the window was when the app last quit; absent on the first launch. */
+  window?: WindowState;
+  /** The active column's place in the row, to make it active again at the next launch. */
+  activeColumnIndex?: number;
 }
+
+/** The window's normal (not maximized or full-screen) bounds, and whether it was maximized or full screen. */
+export interface WindowState {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  isMaximized: boolean;
+  isFullScreen: boolean;
+}
+
+export interface Bounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** How much of a saved window has to be on a screen for it to open there again. */
+export const MIN_VISIBLE_WINDOW_SIZE = 100;
 
 export const DEFAULT_PREFS: Readonly<Prefs> = { pageZoom: 1, isDarkMode: false, hideAds: false };
 
@@ -32,7 +56,46 @@ export function parsePrefs(text: string | null): Prefs {
   }
   if (typeof record.isDarkMode === 'boolean') prefs.isDarkMode = record.isDarkMode;
   if (typeof record.hideAds === 'boolean') prefs.hideAds = record.hideAds;
+  const window = parseWindowState(record.window);
+  if (window !== null) prefs.window = window;
+  const index = record.activeColumnIndex;
+  if (typeof index === 'number' && Number.isInteger(index) && index >= 0) prefs.activeColumnIndex = index;
   return prefs;
+}
+
+function parseWindowState(value: unknown): WindowState | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { x, y, width, height, isMaximized, isFullScreen } = value as Record<string, unknown>;
+  const numbers = [x, y, width, height];
+  if (!numbers.every((item): item is number => typeof item === 'number' && Number.isFinite(item))) return null;
+  const [left = 0, top = 0, w = 0, h = 0] = numbers;
+  if (w <= 0 || h <= 0) return null;
+  return {
+    x: Math.round(left),
+    y: Math.round(top),
+    width: Math.round(w),
+    height: Math.round(h),
+    isMaximized: isMaximized === true,
+    isFullScreen: isFullScreen === true,
+  };
+}
+
+/**
+ * Whether a saved window would show at least 100×100 of itself on one of the screens there are now
+ * (their work areas). Otherwise it opens at the default size, centered, as on the first launch.
+ */
+export function isWindowVisible(bounds: Bounds, workAreas: readonly Bounds[]): boolean {
+  return workAreas.some((area) => {
+    const width = Math.min(bounds.x + bounds.width, area.x + area.width) - Math.max(bounds.x, area.x);
+    const height = Math.min(bounds.y + bounds.height, area.y + area.height) - Math.max(bounds.y, area.y);
+    return width >= MIN_VISIBLE_WINDOW_SIZE && height >= MIN_VISIBLE_WINDOW_SIZE;
+  });
+}
+
+/** The saved active column's index, within the columns there are now; null without columns. */
+export function restoredColumnIndex(saved: number | undefined, columnCount: number): number | null {
+  if (columnCount <= 0) return null;
+  return Math.min(Math.max(saved ?? 0, 0), columnCount - 1);
 }
 
 export function defaultBackground(isDarkMode: boolean): string {

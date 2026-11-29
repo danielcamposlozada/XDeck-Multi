@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { decideNavigation, isWebUrl } from '../src/main/navigation';
-import { clampZoom, isDarkThemeColor, normalizeThemeColor, parsePrefs } from '../src/main/prefs';
-import { extractVersion, isNewerVersion } from '../src/main/version';
+import {
+  clampZoom,
+  isDarkThemeColor,
+  isWindowVisible,
+  normalizeThemeColor,
+  parsePrefs,
+  restoredColumnIndex,
+} from '../src/main/prefs';
+import { extractVersion, isNewerVersion, isUpdateCheckDue, releaseUrl } from '../src/main/version';
 
 describe('version', () => {
   it('reads MAJOR.MINOR.PATCH tags, and the older MAJOR.MINOR ones', () => {
@@ -16,6 +23,17 @@ describe('version', () => {
     expect(isNewerVersion('0.0', '1.0')).toBe(false);
     expect(isNewerVersion('1.0.1', '1.0.0')).toBe(true);
     expect(isNewerVersion('1.0.0', '1.0.0')).toBe(false);
+  });
+
+  it('checks for updates at launch and then once a day', () => {
+    const day = 24 * 60 * 60 * 1000;
+    expect(isUpdateCheckDue(null, 0)).toBe(true);
+    expect(isUpdateCheckDue(1000, 1000 + day - 1)).toBe(false);
+    expect(isUpdateCheckDue(1000, 1000 + day)).toBe(true);
+  });
+
+  it('links to the release page of a version', () => {
+    expect(releaseUrl('1.10.0')).toBe('https://github.com/danielcamposlozada/XDeck-Multi/releases/tag/1.10.0');
   });
 });
 
@@ -59,5 +77,57 @@ describe('prefs', () => {
     expect(isDarkThemeColor('#FFFFFF')).toBe(false);
     expect(isDarkThemeColor('#000000')).toBe(true);
     expect(isDarkThemeColor('#15202B')).toBe(true);
+  });
+});
+
+describe('window and active column', () => {
+  const screens = [
+    { x: 0, y: 25, width: 1512, height: 920 },
+    { x: 1512, y: -200, width: 1920, height: 1080 },
+  ];
+
+  it('reads the saved window and active column, and ignores broken ones', () => {
+    const text = JSON.stringify({
+      window: { x: 10.4, y: 40, width: 900, height: 700, isMaximized: true },
+      activeColumnIndex: 3,
+    });
+    expect(parsePrefs(text)).toEqual({
+      pageZoom: 1,
+      isDarkMode: false,
+      hideAds: false,
+      window: { x: 10, y: 40, width: 900, height: 700, isMaximized: true, isFullScreen: false },
+      activeColumnIndex: 3,
+    });
+    expect(parsePrefs('{"window": {"x": 0, "y": 0, "width": 0, "height": 500}, "activeColumnIndex": -1}')).toEqual({
+      pageZoom: 1,
+      isDarkMode: false,
+      hideAds: false,
+    });
+    expect(parsePrefs('{"window": {"x": "0", "y": 0, "width": 800, "height": 500}, "activeColumnIndex": 1.5}')).toEqual({
+      pageZoom: 1,
+      isDarkMode: false,
+      hideAds: false,
+    });
+  });
+
+  it('restores a window only if at least 100×100 of it is on a screen', () => {
+    expect(isWindowVisible({ x: 100, y: 100, width: 800, height: 600 }, screens)).toBe(true);
+    // On the second screen, above the first one's top.
+    expect(isWindowVisible({ x: 2000, y: -150, width: 800, height: 600 }, screens)).toBe(true);
+    // Mostly off the right edge: 99 px visible.
+    expect(isWindowVisible({ x: 3333, y: 100, width: 800, height: 600 }, screens)).toBe(false);
+    expect(isWindowVisible({ x: 3332, y: 100, width: 800, height: 600 }, screens)).toBe(true);
+    // Only its title strip is on the screen.
+    expect(isWindowVisible({ x: 100, y: 900, width: 800, height: 600 }, screens.slice(0, 1))).toBe(false);
+    // A screen that's gone.
+    expect(isWindowVisible({ x: 4000, y: 100, width: 800, height: 600 }, screens)).toBe(false);
+    expect(isWindowVisible({ x: 100, y: 100, width: 800, height: 600 }, [])).toBe(false);
+  });
+
+  it('keeps the active column within the columns there are now', () => {
+    expect(restoredColumnIndex(2, 5)).toBe(2);
+    expect(restoredColumnIndex(7, 5)).toBe(4);
+    expect(restoredColumnIndex(undefined, 5)).toBe(0);
+    expect(restoredColumnIndex(3, 0)).toBeNull();
   });
 });

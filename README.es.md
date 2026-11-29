@@ -30,7 +30,9 @@
 - Cuando una columna sale de su página (una búsqueda, un post, un perfil), un botón ‹ en su barra de título la lleva una página atrás. Con clic derecho en la barra de título volvés a la página propia de la columna.
 - Una barra de título en cada columna con su tipo y su cuenta. Con dos cuentas o más, un punto de color las distingue. Con clic derecho → **Rename…** le ponés tu propio nombre a la columna.
 - Arrastrá el borde entre dos columnas para hacer una más ancha o más angosta (240–900). Doble clic en el borde la vuelve al ancho normal.
-- ⌘K agrega una columna de búsqueda al lado de la que estás usando: escribís la búsqueda y das Enter.
+- ⌘K: escribí parte del nombre de una columna para saltar a ella, o una búsqueda para agregar una columna al lado de la que estás usando.
+- XDeck Multi vuelve a abrir donde la dejaste: mismo tamaño, posición y pantalla, y la misma columna activa.
+- Si la página de una columna se cierra (a menudo para liberar memoria), se recarga sola.
 - ¿Quitaste una columna sin querer? Tocá **Undo** en el aviso que aparece unos segundos.
 - Al abrir una foto o un video, esa columna ocupa toda la ventana.
 
@@ -92,7 +94,7 @@ En Windows y Linux, usá Ctrl en lugar de ⌘.
 | ⌘ R | Recargar todas las columnas (también F5 en Windows y Linux) |
 | ⌘ F | Ajustar la ventana a las columnas |
 | ⌘ E | Editar columnas |
-| ⌘ K | Nueva columna de búsqueda |
+| ⌘ K | Ir a una columna por su nombre, o agregar una columna de búsqueda |
 | ⌘ , | Abrir la carpeta de configuración |
 | ⌘ / | Ver los atajos de teclado |
 | Alt ← / Alt → | Mover a la izquierda o a la derecha la columna cuya barra de título tiene el foco (Windows y Linux) |

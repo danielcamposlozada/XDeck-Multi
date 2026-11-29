@@ -13,8 +13,8 @@ const api: XDeckHostApi = {
     });
   },
   onFocusColumn(callback) {
-    ipcRenderer.on('xdeck:host-focus-column', (_event, id: number) => {
-      callback(id);
+    ipcRenderer.on('xdeck:host-focus-column', (_event, id: number, flash: boolean | undefined) => {
+      callback(id, flash !== false);
     });
   },
   send(action) {

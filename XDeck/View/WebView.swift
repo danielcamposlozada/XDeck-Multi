@@ -65,6 +65,9 @@ struct WebView: NSViewRepresentable {
     var onLoadingChange: ((Bool) -> Void)? = nil
     /// Reports why the main frame failed to load, or nil once a load succeeds.
     var onLoadError: ((String?) -> Void)? = nil
+    /// Reports that the page's process died (it crashed, or macOS closed it to free memory) and
+    /// the column is blank until its page loads again.
+    var onProcessTerminate: (() -> Void)? = nil
     /// Goes back a page, or reopens the column's own page, whenever its token changes.
     var navigationRequest: ColumnNavigation? = nil
     /// Reports that the page got the keyboard (the user clicked into it, or ⌘1…⌘9 focused it).
@@ -261,6 +264,12 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         guard Self.isLoadFailure(error) else { return }
         reportError(error.localizedDescription)
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard let report = owner.onProcessTerminate else { return }
+        // The next load is a new page, so a failure it has must be reported even if it repeats one.
+        lastReportedError = nil
+        DispatchQueue.main.async { report() }
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if case .linkActivated = navigationAction.navigationType, let url = navigationAction.request.url {

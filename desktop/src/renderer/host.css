@@ -1043,7 +1043,11 @@ button:disabled {
   user-select: text;
 }
 
-/* New Search Column */
+/* Go to Column or Search */
+
+.sheet.quick-open {
+  width: min(420px, 100%);
+}
 
 #search-input {
   width: 100%;
@@ -1054,6 +1058,57 @@ button:disabled {
   color: var(--text-strong);
   font: inherit;
   user-select: text;
+}
+
+/* At most eight rows show; the list scrolls for more. */
+#search-results {
+  --quick-row-height: 34px;
+  max-height: calc(var(--quick-row-height) * 8 + 8px);
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  list-style: none;
+}
+
+.quick-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--quick-row-height);
+  padding: 0 8px;
+  border-radius: 6px;
+  cursor: default;
+}
+
+.quick-row:hover {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+/* The selected row keeps the text's own color, tinted with the accent (enough contrast in both themes). */
+.quick-row.selected {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.quick-row .type-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text);
+}
+
+.quick-row.selected .type-icon {
+  color: var(--accent);
+}
+
+.quick-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Keyboard Shortcuts */
