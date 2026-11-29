@@ -1,4 +1,4 @@
-import { SIDE_HEADER_WIDTH } from './config';
+import { SIDE_HEADER_WIDTH, type Column } from './config';
 
 export interface LayoutInput {
   /** Number of columns in settings.json, shown or not (the automatic width divides by it). */
@@ -11,7 +11,11 @@ export interface LayoutInput {
   sideHeaderIndices: ReadonlySet<number>;
   /** Column showing a photo or video full width, if any. */
   expandedIndex: number | null;
-  /** Whether each column has a page to show. */
+  /**
+   * Whether each column has something to show in its slot: a page, or the Sign In card of a
+   * profile column whose account isn't signed in. Columns without either (a custom column with
+   * no valid URL) take no room.
+   */
   isPresent: readonly boolean[];
 }
 
@@ -27,6 +31,19 @@ export interface Layout {
   naturalWidth: number;
   /** Width of the scrollable content (never narrower than the area). */
   contentWidth: number;
+}
+
+/**
+ * A profile column has no page until its account's profile URL is known (the account was skipped
+ * at login). It keeps its slot and title bar and shows a Sign In card instead.
+ */
+export function needsSignIn(column: Pick<Column, 'type'>, isSignedIn: boolean): boolean {
+  return column.type === 'profile' && !isSignedIn;
+}
+
+/** Whether a column takes room in the row: it has a page, or its Sign In card. */
+export function hasSlot(column: Pick<Column, 'type'>, hasPage: boolean, isSignedIn: boolean): boolean {
+  return hasPage || needsSignIn(column, isSignedIn);
 }
 
 /** The same column widths as the macOS edition's ContentView. */

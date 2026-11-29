@@ -280,6 +280,22 @@ button:disabled {
   opacity: 1;
 }
 
+/* The active column, which the keyboard shortcuts act on: a 2 px line along the top, inside the bar. */
+.title-bar.active::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.title-bar.active .type-icon {
+  color: var(--accent);
+}
+
 /* Ctrl+1…9 points out the column it went to. */
 .title-bar.flash {
   animation: title-flash 0.6s ease-out;
@@ -363,6 +379,11 @@ button:disabled {
   color: #f59e0b;
 }
 
+/* A profile column whose account isn't signed in. */
+.load-error .sign-in-icon {
+  color: var(--accent);
+}
+
 .load-error h2 {
   margin: 4px 0 0;
   font-size: 15px;
@@ -389,15 +410,39 @@ button:disabled {
 
 /* Toolbar */
 
+#toolbar-frame {
+  position: relative;
+  flex: none;
+  border-top: 1px solid var(--border);
+}
+
 #toolbar {
   display: flex;
   align-items: center;
   gap: 14px;
   padding: 8px 14px;
-  border-top: 1px solid var(--border);
   overflow-x: auto;
   white-space: nowrap;
   scrollbar-width: none;
+}
+
+/* When the window is too narrow, the toolbar scrolls sideways and fades at the end that hides more. */
+.toolbar-fade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 24px;
+  pointer-events: none;
+}
+
+.toolbar-fade.start {
+  left: 0;
+  background: linear-gradient(to left, transparent, var(--background));
+}
+
+.toolbar-fade.end {
+  right: 0;
+  background: linear-gradient(to right, transparent, var(--background));
 }
 
 .group {

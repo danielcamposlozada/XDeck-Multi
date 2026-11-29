@@ -8,6 +8,20 @@ private struct ContentWidthPreferenceKey: PreferenceKey {
     }
 }
 
+/// Where the bottom toolbar's content sits in its scroll view: its leading edge (negative once
+/// scrolled) and its width.
+private struct ToolbarScrollMetrics: Equatable {
+    var minX: CGFloat = 0
+    var width: CGFloat = 0
+}
+
+private struct ToolbarScrollPreferenceKey: PreferenceKey {
+    static var defaultValue = ToolbarScrollMetrics()
+    static func reduce(value: inout ToolbarScrollMetrics, nextValue: () -> ToolbarScrollMetrics) {
+        value = nextValue()
+    }
+}
+
 /// Resizes the window's width to match the actual rendered content width: once automatically,
 /// the first time it's known, and again whenever `fitRequestToken` changes (the user pressing
 /// ⌘F). The exact fit can't be computed in advance from config alone (WebView/scrollbar
@@ -71,6 +85,9 @@ struct ContentView: View {
     /// The column whose title bar briefly lights up after ⌘1…⌘9.
     @State private var flashingColumnID: UUID? = nil
     @State private var flashToken = 0
+    /// The column the column commands (⌘[, ⇧⌘R, ⌥⌘←…) act on: the one last clicked into, focused,
+    /// moved or gone to. Nil means the first column.
+    @State private var activeColumnID: UUID? = nil
     @State var scriptExecutionRequest: String? = nil
     @State var scriptExecutionToken: Int = 0
     @State var isDarkModeUpdating: Bool = false
@@ -97,6 +114,8 @@ struct ContentView: View {
     @State var finishedDownloadID: UUID? = nil
 
     @State var measuredContentWidth: CGFloat = 0
+    /// The bottom toolbar's scroll position, to fade the edge that hides more controls.
+    @State private var toolbarScroll = ToolbarScrollMetrics()
     @State var hasFitWindowToContent = false
     @State var fitWindowRequestToken = 0
 
@@ -106,11 +125,18 @@ struct ContentView: View {
     @State var profileUrls: [String: URL] = [:]
     /// Accounts the user chose not to sign in to yet; their columns show 𝕏's own login page.
     @State var skippedAccountKeys: Set<String> = []
+    /// Set once the deck first shows. A sign-in started from the deck afterwards covers the columns
+    /// instead of replacing them, so their pages stay open.
+    @State private var hasShownDeck = false
 
     @Environment(\.openURL) private var openURL
+    /// The menu bar's commands (XDeckApp), which this view keeps up to date and carries out.
+    @EnvironmentObject private var deckCommands: DeckCommands
 
     private static let sideHeaderWidth: CGFloat = AppConfig.sideHeaderWidth
     private static let titleBarHeight: CGFloat = 30
+    private static let toolbarScrollSpace = "toolbarScroll"
+    private static let toolbarFadeWidth: CGFloat = 24
     /// 𝕏's Explore page, which has the search box at the top.
     private static let searchUrl = URL(string: "https://x.com/explore")!
     // Covers the reload plus the theme-color stabilization debounce in findThemeColor; acts as a
@@ -144,6 +170,15 @@ struct ContentView: View {
             alertMessage = "Couldn't save settings.json. The new columns will be lost when the app quits."
         }
         expandedColumnID = nil
+        // A removed active column hands over to its right neighbor, else its left one.
+        if let activeID = activeColumnID, !columns.contains(where: { $0.id == activeID }),
+           let oldIndex = appConfig.columns.firstIndex(where: { $0.id == activeID }) {
+            let remaining = Set(columns.map(\.id))
+            let old = appConfig.columns
+            let neighbor = old[(oldIndex + 1)...].first { remaining.contains($0.id) }
+                ?? old[..<oldIndex].last { remaining.contains($0.id) }
+            activeColumnID = neighbor?.id
+        }
         appConfig.columns = columns
         if isWindowFittingEnabled {
             // Give the new layout a moment to render and report its width before fitting to it.
@@ -304,6 +339,18 @@ struct ContentView: View {
         }
     }
 
+    /// A strip fading from clear to the toolbar's background at one edge (below its top border).
+    private func toolbarFade(towards edge: HorizontalEdge) -> some View {
+        LinearGradient(
+            colors: [backgroundColor.opacity(0), backgroundColor],
+            startPoint: edge == .leading ? .trailing : .leading,
+            endPoint: edge == .leading ? .leading : .trailing)
+            .frame(width: Self.toolbarFadeWidth)
+            .padding(.top, 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
     private var toolbarDivider: some View {
         Rectangle()
             .fill(Self.borderColor(for: backgroundColor))
@@ -328,6 +375,7 @@ struct ContentView: View {
             guard expandedColumnID == nil, columnsAtDragStart == nil else { return }
             columnsAtDragStart = appConfig.columns
             draggingColumnID = column.id
+            activeColumnID = column.id
             dragShift = 0
         }
         guard draggingColumnID == column.id else { return }
@@ -395,16 +443,23 @@ struct ContentView: View {
     /// ⌘1…⌘9: brings column N into view, gives its page the keyboard and flashes its title bar,
     /// so it's clear where the typing goes.
     private func goToColumn(_ number: Int) {
-        guard pendingLoginAccountKey == nil, draggingColumnID == nil,
-              appConfig.columns.indices.contains(number - 1) else { return }
-        let column = appConfig.columns[number - 1]
+        guard appConfig.columns.indices.contains(number - 1) else { return }
+        goToColumn(appConfig.columns[number - 1])
+    }
+
+    /// Makes the column active, brings it into view and gives its page the keyboard; with `flash`,
+    /// its title bar lights up too (⌘1…⌘9, ⌃Tab).
+    private func goToColumn(_ column: AppConfig.Column, flash: Bool = true) {
+        guard pendingLoginAccountKey == nil, draggingColumnID == nil else { return }
         // While a photo or video fills the window, the other columns are hidden.
         guard expandedColumnID == nil || expandedColumnID == column.id else { return }
+        activeColumnID = column.id
         columnNavigationToken += 1
         scrollRequestColumnID = column.id
         columnScrollRequest = ColumnNavigation(action: .focus, token: columnNavigationToken)
         navigate(column, .focus)
 
+        guard flash else { return }
         flashToken += 1
         let token = flashToken
         flashingColumnID = column.id
@@ -417,6 +472,83 @@ struct ContentView: View {
             DispatchQueue.main.async {
                 guard flashToken == token else { return }
                 withAnimation(.easeOut(duration: 0.6)) { flashingColumnID = nil }
+            }
+        }
+    }
+
+    /// ⌃Tab / ⌃⇧Tab: goes to the next or previous column, wrapping around.
+    private func goToAdjacentColumn(by delta: Int) {
+        let columns = appConfig.columns
+        guard !columns.isEmpty, let active = activeColumn,
+              let index = columns.firstIndex(where: { $0.id == active.id }) else { return }
+        let count = columns.count
+        goToColumn(columns[((index + delta) % count + count) % count])
+    }
+
+    /// ⌥⌘← / ⌥⌘→: moves the active column one place over; it stays active, in view and focused.
+    private func moveActiveColumn(by delta: Int) {
+        guard pendingLoginAccountKey == nil, let column = activeColumn else { return }
+        moveColumn(column, by: delta)
+        // Once the new order is laid out, so the scroll goes to the column's new place.
+        DispatchQueue.main.async {
+            goToColumn(column, flash: false)
+        }
+    }
+
+    /// Whether the column has a page to go back in or reload: a profile column has none until its
+    /// account is signed in, nor does a custom column without a valid address.
+    private func columnHasPage(_ column: AppConfig.Column) -> Bool {
+        switch column.type {
+        case .profile: return profileUrls[column.accountKey] != nil
+        case .custom: return column.url.flatMap { URL(string: $0) } != nil
+        case .forYou, .following, .notifications, .search: return true
+        }
+    }
+
+    /// What the menu bar shows: the columns, the active one and what can be done with it.
+    private var menuState: DeckCommands.State {
+        let active = activeColumn
+        return DeckCommands.State(
+            hasDeck: true,
+            isDeckShown: pendingLoginAccountKey == nil && !isShowingColumnsSheet,
+            columnTitles: appConfig.columns.map(\.displayTitle),
+            activeIndex: active.flatMap { active in appConfig.columns.firstIndex { $0.id == active.id } },
+            canGoBack: active.map { columnsThatCanGoBack.contains($0.id) } ?? false,
+            hasPage: active.map(columnHasPage) ?? false,
+            hasFixedColumnWidth: isWindowFittingEnabled,
+            canZoomIn: pageZoom < Self.zoomRange.upperBound,
+            canZoomOut: pageZoom > Self.zoomRange.lowerBound)
+    }
+
+    /// Carries out a menu bar command. The menus already disable what can't apply right now.
+    private func perform(_ command: DeckCommands.Command) {
+        switch command {
+        case .zoomIn: zoom(by: Self.zoomStep)
+        case .zoomOut: zoom(by: -Self.zoomStep)
+        case .actualSize: pageZoom = 1
+        case .refreshAll: refreshSwitch.toggle()
+        case .fitWindow:
+            if isWindowFittingEnabled { fitWindowRequestToken += 1 }
+        case .goToColumn(let number): goToColumn(number)
+        case .nextColumn: goToAdjacentColumn(by: 1)
+        case .previousColumn: goToAdjacentColumn(by: -1)
+        case .moveLeft: moveActiveColumn(by: -1)
+        case .moveRight: moveActiveColumn(by: 1)
+        case .editColumns:
+            if pendingLoginAccountKey == nil { isShowingColumnsSheet = true }
+        case .showShortcuts:
+            if pendingLoginAccountKey == nil { isShowingShortcuts.toggle() }
+        case .back, .reloadColumn, .scrollToTop, .removeColumn:
+            guard pendingLoginAccountKey == nil, let column = activeColumn else { return }
+            switch command {
+            case .back:
+                if columnsThatCanGoBack.contains(column.id) { navigate(column, .back) }
+            case .reloadColumn:
+                if columnHasPage(column) { navigate(column, .start) }
+            case .scrollToTop:
+                if columnHasPage(column) { scrollToTop(column) }
+            default:
+                removeColumn(column)
             }
         }
     }
@@ -436,6 +568,20 @@ struct ContentView: View {
     }
 
     private var hasMultipleAccounts: Bool { appConfig.accountKeys.count > 1 }
+
+    /// "Sign In" on a profile column of a skipped account: shows that account's login screen over
+    /// the deck, which comes back when it signs in or is skipped again.
+    private func signIn(accountKey: String) {
+        guard pendingLoginAccountKey == nil else { return }
+        // Typing shouldn't go on into a column hidden under the login screen.
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        skippedAccountKeys.remove(accountKey)
+    }
+
+    /// The column the column commands act on; the first one until another becomes active.
+    private var activeColumn: AppConfig.Column? {
+        appConfig.columns.first { $0.id == activeColumnID } ?? appConfig.columns.first
+    }
 
     /// The order that decides which columns show 𝕏's side navigation: frozen while a column is dragged.
     private var roleColumns: [AppConfig.Column] { columnsAtDragStart ?? appConfig.columns }
@@ -469,9 +615,12 @@ struct ContentView: View {
         let canGoBack = columnsThatCanGoBack.contains(column.id)
         let isLoading = loadingColumnIDs.contains(column.id)
         let isFlashing = flashingColumnID == column.id
+        let isActive = activeColumn?.id == column.id
+        let hasPage = columnHasPage(column)
         return HStack(spacing: 6) {
             if canGoBack {
                 Button {
+                    activeColumnID = column.id
                     navigate(column, .back)
                 } label: {
                     Image(systemName: "chevron.left")
@@ -489,6 +638,7 @@ struct ContentView: View {
                 .font(.system(size: 10, weight: .semibold))
                 .opacity(isDragging ? 1 : 0.55)
             Image(systemName: column.displaySystemImage)
+                .foregroundColor(isActive ? .accentColor : Self.textColor(for: backgroundColor))
             Text(title)
                 .fontWeight(.semibold)
                 .lineLimit(1)
@@ -512,6 +662,15 @@ struct ContentView: View {
         .overlay(alignment: .bottom) {
             if isLoading {
                 ColumnLoadingBar()
+            }
+        }
+        // The active column: a line along the top of its bar.
+        .overlay(alignment: .top) {
+            if isActive {
+                Rectangle()
+                    .fill(Color.accentColor)
+                    .frame(height: 2)
+                    .accessibilityHidden(true)
             }
         }
         .overlay(
@@ -541,13 +700,18 @@ struct ContentView: View {
                     updateColumnDrag(column, translation: value.translation.width, columnWidth: columnWidth)
                 }
                 .onEnded { _ in endColumnDrag(column) }
-                .exclusively(before: TapGesture().onEnded { scrollToTop(column) })
+                .exclusively(before: TapGesture().onEnded {
+                    activeColumnID = column.id
+                    scrollToTop(column)
+                })
         )
         .contextMenu {
             Button("Back") { navigate(column, .back) }
                 .disabled(!canGoBack)
             Button("Back to \(title)") { navigate(column, .start) }
+                .disabled(!hasPage)
             Button("Reload Column") { navigate(column, .start) }
+                .disabled(!hasPage)
             Divider()
             Button("Move Left") { moveColumn(column, by: -1) }
                 .disabled(!canMoveLeft)
@@ -560,7 +724,8 @@ struct ContentView: View {
         }
         .help("Click to scroll to top. Drag to move. Right-click for more.")
         .accessibilityElement(children: .combine)
-        .accessibilityValue(isLoading ? "Loading" : "")
+        .accessibilityValue([isActive ? "Active" : nil, isLoading ? "Loading" : nil]
+            .compactMap { $0 }.joined(separator: ", "))
         .accessibilityHint("Click to scroll to top. Drag to move this column.")
         .accessibilityAction(named: "Scroll to Top") { scrollToTop(column) }
         .accessibilityAction(named: "Back") { navigate(column, .back) }
@@ -640,7 +805,10 @@ struct ContentView: View {
                 onLoadError: { [columnID = column.id] message in
                     columnLoadErrors[columnID] = message
                 },
-                navigationRequest: columnNavigation[column.id]
+                navigationRequest: columnNavigation[column.id],
+                onFocus: { [columnID = column.id] in
+                    activeColumnID = columnID
+                }
             )
             // An overlay, not a replacement, so the web view (and its page) stays in place.
             .overlay {
@@ -653,6 +821,14 @@ struct ContentView: View {
                         navigate(column, .start)
                     }
                 }
+            }
+            .frame(width: width)
+        } else if column.type == .profile {
+            ColumnSignInView(
+                backgroundColor: backgroundColor,
+                secondaryTextColor: Self.textColor(for: backgroundColor)
+            ) {
+                signIn(accountKey: column.accountKey)
             }
             .frame(width: width)
         }
@@ -688,73 +864,17 @@ struct ContentView: View {
                     let dynamicColumnWidth = baseWidth * CGFloat(pageZoom)
 
                     ZStack {
-                        // Update zoom buttons to change only the zoom factor.
-                        Button("+") {
-                            zoom(by: Self.zoomStep)
-                        }
-                        .keyboardShortcut("+")
-                        .opacity(0)
-
-                        Button("-") {
-                            zoom(by: -Self.zoomStep)
-                        }
-                        .keyboardShortcut("-")
-                        .opacity(0)
-
-                        Button(".") {
+                        // The other shortcuts are menu bar commands (XDeckApp). ⌘. stays as an alias of
+                        // Actual Size (⌘0) without a menu item of its own.
+                        Button("Actual Size") {
                             pageZoom = 1
                         }
                         .keyboardShortcut(".")
                         .opacity(0)
+                        .accessibilityHidden(true)
 
-                        Button("0") {
-                            pageZoom = 1
-                        }
-                        .keyboardShortcut("0")
-                        .opacity(0)
-
-                        ForEach(1...9, id: \.self) { number in
-                            Button("\(number)") {
-                                goToColumn(number)
-                            }
-                            .keyboardShortcut(KeyEquivalent(Character(String(number))))
-                            .opacity(0)
-                        }
-
-                        Button("/") {
-                            if pendingLoginAccountKey == nil { isShowingShortcuts.toggle() }
-                        }
-                        .keyboardShortcut("/")
-                        .opacity(0)
-
-                        Button("e") {
-                            if pendingLoginAccountKey == nil { isShowingColumnsSheet = true }
-                        }
-                        .keyboardShortcut("e")
-                        .opacity(0)
-
-                        Button("r") {
-                            refreshSwitch.toggle()
-                        }
-                        .keyboardShortcut("r")
-                        .opacity(0)
-
-                        if isWindowFittingEnabled {
-                            Button("f") {
-                                fitWindowRequestToken += 1
-                            }
-                            .keyboardShortcut("f")
-                            .opacity(0)
-                        }
-
-                        // Same as the gear button: straight to the folder, no confirmation.
-                        Button(",") {
-                            openSettingsFolder()
-                        }
-                        .keyboardShortcut(",")
-                        .opacity(0)
-
-                        if pendingLoginAccountKey == nil {
+                        let isLoggingIn = pendingLoginAccountKey != nil
+                        if !isLoggingIn || hasShownDeck {
                             VStack(alignment: .leading, spacing: 0) {
                                 // Its own ScrollView, separate from the bottom toolbar below: the toolbar's
                                 // natural width can be wider than a narrow column configuration, and scrolling
@@ -969,11 +1089,38 @@ struct ContentView: View {
                                             .foregroundColor(Self.borderColor(for: backgroundColor)),
                                         alignment: .top
                                     )
+                                    .background(
+                                        GeometryReader { toolbarGeometry in
+                                            Color.clear.preference(
+                                                key: ToolbarScrollPreferenceKey.self,
+                                                value: ToolbarScrollMetrics(
+                                                    minX: toolbarGeometry.frame(in: .named(Self.toolbarScrollSpace)).minX,
+                                                    width: toolbarGeometry.size.width))
+                                        }
+                                    )
+                                }
+                                .coordinateSpace(name: Self.toolbarScrollSpace)
+                                .onPreferenceChange(ToolbarScrollPreferenceKey.self) { toolbarScroll = $0 }
+                                // When the toolbar is wider than the window, the edge that hides more
+                                // controls fades out, so it's clear it scrolls.
+                                .overlay(alignment: .leading) {
+                                    if toolbarScroll.minX < -1 {
+                                        toolbarFade(towards: .leading)
+                                    }
+                                }
+                                .overlay(alignment: .trailing) {
+                                    if toolbarScroll.minX + toolbarScroll.width > geometry.size.width + 1 {
+                                        toolbarFade(towards: .trailing)
+                                    }
                                 }
                             }
-                        } else {
+                            // Under a login screen started from the deck: kept, but out of sight and reach.
+                            .opacity(isLoggingIn ? 0 : 1)
+                            .allowsHitTesting(!isLoggingIn)
+                            .accessibilityHidden(isLoggingIn)
+                        }
+                        if let loginAccountKey = pendingLoginAccountKey {
                             // One account at a time; accounts already signed in pass through on their own.
-                            let loginAccountKey = pendingLoginAccountKey ?? ""
                             let loginAccountLabel: String? = hasMultipleAccounts
                                 ? (loginAccountKey.isEmpty ? "default" : loginAccountKey) : nil
                             let loginProgress: String? = hasMultipleAccounts
@@ -993,6 +1140,7 @@ struct ContentView: View {
                             )
                             // A fresh web view for each account, so each one uses its own session.
                             .id(loginAccountKey)
+                            .background(backgroundColor)
                         }
 
                     }
@@ -1020,6 +1168,15 @@ struct ContentView: View {
                                 if let url = URL(string: "https://x.com/\(message.body)"),
                                    let accountKey = pendingLoginAccountKey {
                                     profileUrls[accountKey] = url
+                                    // Signed in from the deck: the account's open columns still show
+                                    // 𝕏's login page, so they start over in the new session.
+                                    if hasShownDeck {
+                                        for column in appConfig.columns
+                                        where column.accountKey == accountKey && column.type != .profile
+                                            && columnHasPage(column) {
+                                            navigate(column, .start)
+                                        }
+                                    }
                                 }
                             case .themeColor:
                                 let color = Color(hex: message.body)
@@ -1060,6 +1217,19 @@ struct ContentView: View {
                     }
                     .onChange(of: alertMessage) { message in
                         isShowingAlert = message != nil
+                    }
+                    .onChange(of: pendingLoginAccountKey == nil) { isDeckReady in
+                        if isDeckReady { hasShownDeck = true }
+                    }
+                    .onAppear {
+                        if pendingLoginAccountKey == nil { hasShownDeck = true }
+                        deckCommands.perform = { perform($0) }
+                        deckCommands.state = menuState
+                    }
+                    .onChange(of: menuState) { deckCommands.state = $0 }
+                    .onDisappear {
+                        deckCommands.perform = nil
+                        deckCommands.state = DeckCommands.State()
                     }
                 } // End of GeometryReader
     }
@@ -1175,6 +1345,10 @@ private struct KeyboardShortcutsView: View {
     private var shortcuts: [(action: String, keys: String)] {
         [
             ("Go to column 1–9", "⌘1 … ⌘9"),
+            ("Next / previous column", "⌃Tab / ⌃⇧Tab"),
+            ("Back in the active column", "⌘["),
+            ("Reload the active column", "⇧⌘R"),
+            ("Move the active column", "⌥⌘← / ⌥⌘→"),
             ("Zoom in / out", "⌘+ / ⌘−"),
             ("Reset zoom", "⌘0"),
             ("Refresh all columns", "⌘R"),
@@ -1268,6 +1442,35 @@ private struct ColumnLoadErrorView: View {
                 .multilineTextAlignment(.center)
                 .lineLimit(3)
             Button("Try Again", action: retry)
+                .padding(.top, 4)
+        }
+        .padding(20)
+        .frame(maxWidth: 280)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(backgroundColor)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// Fills a profile column whose account isn't signed in, so it doesn't sit empty; styled like
+/// `ColumnLoadErrorView`.
+private struct ColumnSignInView: View {
+    let backgroundColor: Color
+    let secondaryTextColor: Color
+    let signIn: () -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "person.crop.circle")
+                .font(.system(size: 28))
+                .foregroundColor(.accentColor)
+            Text("Sign in to see this profile")
+                .font(.headline)
+            Text("This account isn't signed in yet.")
+                .font(.system(size: 12))
+                .foregroundColor(secondaryTextColor)
+                .multilineTextAlignment(.center)
+            Button("Sign In", action: signIn)
                 .padding(.top, 4)
         }
         .padding(20)

@@ -2,8 +2,41 @@ import SwiftUI
 import WebKit
 import AppKit
 
+/// A web view that says when it gets the keyboard, so the deck knows which column is active, and
+/// lets the menu bar see shortcuts before the page does.
+final class DeckWebView: WKWebView {
+    var onBecomeFirstResponder: (() -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let didBecome = super.becomeFirstResponder()
+        if didBecome { onBecomeFirstResponder?() }
+        return didBecome
+    }
+
+    /// WebKit sends key equivalents to the page first and only gives the menu bar the ones the page
+    /// leaves alone, later. The deck's own shortcuts (⌘[, ⇧⌘R, ⌥⌘←…) go to the menu bar first, so
+    /// a page can't swallow them; anything the menu bar doesn't use still reaches the page.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder === self,
+           !event.modifierFlags.intersection([.command, .control]).isEmpty,
+           NSApp.mainMenu?.performKeyEquivalent(with: event) == true {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    /// ⌃Tab can arrive as a plain key press, which the page or the window's key-view loop would take.
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 48, event.modifierFlags.contains(.control),
+           NSApp.mainMenu?.performKeyEquivalent(with: event) == true {
+            return
+        }
+        super.keyDown(with: event)
+    }
+}
+
 struct WebView: NSViewRepresentable {
-    typealias NSViewType = WKWebView
+    typealias NSViewType = DeckWebView
 
     /// Whether the page is loading, for a single web view (the login screen). Columns use
     /// `onLoadingChange` instead, so each one has its own state.
@@ -34,11 +67,13 @@ struct WebView: NSViewRepresentable {
     var onLoadError: ((String?) -> Void)? = nil
     /// Goes back a page, or reopens the column's own page, whenever its token changes.
     var navigationRequest: ColumnNavigation? = nil
+    /// Reports that the page got the keyboard (the user clicked into it, or ⌘1…⌘9 focused it).
+    var onFocus: (() -> Void)? = nil
 
-    func makeNSView(context: Context) -> WKWebView {
+    func makeNSView(context: Context) -> DeckWebView {
         let configuration = makeConfiguration?() ?? WKWebViewConfiguration()
         configuration.userContentController.add(context.coordinator, name: WebViewConfigurations.handlerName)
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = DeckWebView(frame: .zero, configuration: configuration)
         // Pretend Safari because 𝕏 bans the user agent of WebView
         webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
         webView.navigationDelegate = context.coordinator
@@ -53,11 +88,14 @@ struct WebView: NSViewRepresentable {
             [weak coordinator = context.coordinator] webView, _ in
             coordinator?.reportLoading(webView.isLoading)
         }
+        webView.onBecomeFirstResponder = { [weak coordinator = context.coordinator] in
+            coordinator?.reportFocus()
+        }
         context.coordinator.load(url, in: webView)
         return webView
     }
 
-    func updateNSView(_ webView: WKWebView, context: Context) {
+    func updateNSView(_ webView: DeckWebView, context: Context) {
         if url != context.coordinator.lastUrl {
             context.coordinator.lastUrl = url
             context.coordinator.load(url, in: webView)
@@ -104,7 +142,8 @@ struct WebView: NSViewRepresentable {
 
     /// The content controller holds its message handler strongly, so a removed column's web view
     /// and coordinator would never be freed without this.
-    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+    static func dismantleNSView(_ webView: DeckWebView, coordinator: Coordinator) {
+        webView.onBecomeFirstResponder = nil
         webView.configuration.userContentController.removeScriptMessageHandler(
             forName: WebViewConfigurations.handlerName)
         webView.stopLoading()
@@ -178,6 +217,12 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
             }
             owner.onLoadingChange?(isLoading)
         }
+    }
+
+    func reportFocus() {
+        guard let report = owner.onFocus else { return }
+        // Async: focus can move while SwiftUI is updating the view (⌘1…⌘9 focuses from there).
+        DispatchQueue.main.async { report() }
     }
 
     private func reportError(_ message: String?) {
