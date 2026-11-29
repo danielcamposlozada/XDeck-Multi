@@ -2503,8 +2503,8 @@ enum QuickOpen {
     static func rows(for text: String, columns: [QuickOpenColumn]) -> [Row] {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return columns.map(Row.column) }
-        let matches = columns.filter { matches($0, query) }
-        return matches.map(Row.column) + [.search(query)]
+        let found = columns.filter { Self.matches($0, query) }
+        return found.map(Row.column) + [.search(query)]
     }
 
     static func matches(_ column: QuickOpenColumn, _ query: String) -> Bool {
