@@ -37,3 +37,13 @@ export function isWebUrl(target: string): boolean {
     return false;
   }
 }
+
+/** A link to an X page (over https), which "Open Link in New Column" and "Open Link in Column" offer. */
+export function isXLink(target: string): boolean {
+  try {
+    const url = new URL(target);
+    return url.protocol === 'https:' && isInAppHost(url.hostname);
+  } catch {
+    return false;
+  }
+}

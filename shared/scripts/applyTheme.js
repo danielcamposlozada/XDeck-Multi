@@ -28,6 +28,38 @@
             bg: '#000000', bg2: '#0d0d0d', bg3: '#1a1a1a', fg: '#ffffff', fg2: '#e6e6e6', fg3: '#c7c7c7',
             brand: '#ffd400', brandHover: '#ffe042', brandPressed: '#dcab00', onBrand: '#000000', border: '#8c8c8c',
         },
+        catppuccinMocha: {
+            bg: '#1e1e2e', bg2: '#313244', bg3: '#45475a', fg: '#cdd6f4', fg2: '#bac2de', fg3: '#9399b2',
+            brand: '#cba6f7', brandHover: '#d5b8f9', brandPressed: '#b48ef0', onBrand: '#1e1e2e', border: '#45475a',
+        },
+        catppuccinLatte: {
+            bg: '#eff1f5', bg2: '#e6e9ef', bg3: '#dce0e8', fg: '#4c4f69', fg2: '#5c5f77', fg3: '#6c6f85',
+            brand: '#8839ef', brandHover: '#9a55f2', brandPressed: '#7429d6', onBrand: '#ffffff', border: '#ccd0da',
+        },
+        tokyoNight: {
+            bg: '#1a1b26', bg2: '#24283b', bg3: '#2f3549', fg: '#c0caf5', fg2: '#a9b1d6', fg3: '#7f84a3',
+            brand: '#7aa2f7', brandHover: '#8db0f8', brandPressed: '#6690e8', onBrand: '#1a1b26', border: '#3b4261',
+        },
+        gruvboxDark: {
+            bg: '#282828', bg2: '#3c3836', bg3: '#504945', fg: '#ebdbb2', fg2: '#d5c4a1', fg3: '#a89984',
+            brand: '#fe8019', brandHover: '#fe9440', brandPressed: '#d65d0e', onBrand: '#282828', border: '#504945',
+        },
+        gruvboxLight: {
+            bg: '#fbf1c7', bg2: '#f2e5bc', bg3: '#ebdbb2', fg: '#3c3836', fg2: '#504945', fg3: '#7c6f64',
+            brand: '#af3a03', brandHover: '#c24a0f', brandPressed: '#8f3002', onBrand: '#fbf1c7', border: '#d5c4a1',
+        },
+        rosePine: {
+            bg: '#191724', bg2: '#1f1d2e', bg3: '#26233a', fg: '#e0def4', fg2: '#bfbbd9', fg3: '#908caa',
+            brand: '#ebbcba', brandHover: '#f0cbc9', brandPressed: '#d9a3a1', onBrand: '#191724', border: '#403d52',
+        },
+        oneDark: {
+            bg: '#282c34', bg2: '#2f343e', bg3: '#3a3f4b', fg: '#dcdfe4', fg2: '#abb2bf', fg3: '#8b919c',
+            brand: '#61afef', brandHover: '#7bbdf2', brandPressed: '#4d9de0', onBrand: '#282c34', border: '#3e4451',
+        },
+        everforest: {
+            bg: '#2d353b', bg2: '#343f44', bg3: '#3d484d', fg: '#d3c6aa', fg2: '#b9b096', fg3: '#939f91',
+            brand: '#a7c080', brandHover: '#b5cb93', brandPressed: '#93ab6d', onBrand: '#2d353b', border: '#475258',
+        },
     };
 
     // Text on an accent color: dark on light accents (yellow), white on the others.
@@ -101,8 +133,9 @@
     window.addEventListener('load', pinThemeColor);
 
     // name: a key of `themes`, or anything else for 𝕏's own look. accent: '#rrggbb' or null for the
-    // theme's own.
-    window.__xdeckSetTheme = (name, accent) => {
+    // theme's own. accentText: '#rrggbb' for links and accent-colored text when the accent itself is
+    // too light to read on the page (the lime on a light page), or null to use the accent.
+    window.__xdeckSetTheme = (name, accent, accentText) => {
         const theme = themes[name] || null;
         let tokens = theme ? themeTokens(theme) : {};
         if (accent) {
@@ -113,6 +146,10 @@
                 'color-mix(in srgb, ' + accent + ' 76%, ' + on + ')',
                 on
             ));
+            if (accentText) {
+                tokens['--x-fg-brand'] = accentText;
+                tokens['--x-blue-500'] = accentText;
+            }
         }
         const declarations = Object.keys(tokens).map((key) => key + ': ' + tokens[key] + ' !important;').join(' ');
         let style = document.getElementById('xdeck-theme');
@@ -121,7 +158,7 @@
             new MutationObserver((records, observer) => {
                 if (!document.documentElement) return;
                 observer.disconnect();
-                window.__xdeckSetTheme(name, accent);
+                window.__xdeckSetTheme(name, accent, accentText);
             }).observe(document, { childList: true });
             return;
         }

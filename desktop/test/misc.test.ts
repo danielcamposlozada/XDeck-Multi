@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decideNavigation, isWebUrl } from '../src/main/navigation';
+import { decideNavigation, isWebUrl, isXLink } from '../src/main/navigation';
 import {
   clampZoom,
   isDarkThemeColor,
@@ -52,11 +52,20 @@ describe('navigation', () => {
     expect(isWebUrl('https://example.com')).toBe(true);
     expect(isWebUrl('smb://server/share')).toBe(false);
   });
+
+  it('offers to open X links in a column', () => {
+    expect(isXLink('https://x.com/noamxdan')).toBe(true);
+    expect(isXLink('https://mobile.twitter.com/a/status/1')).toBe(true);
+    expect(isXLink('http://x.com/a')).toBe(false);
+    expect(isXLink('https://t.co/abc')).toBe(false);
+    expect(isXLink('https://evilx.com/')).toBe(false);
+    expect(isXLink('')).toBe(false);
+  });
 });
 
 describe('prefs', () => {
   it('falls back to the defaults', () => {
-    const defaults = { pageZoom: 1, isDarkMode: false, appearance: 'system', hideAds: false, showUnreadCounts: true, theme: 'x', accentColor: null };
+    const defaults = { pageZoom: 1, isDarkMode: false, appearance: 'system', hideAds: false, showUnreadCounts: true, theme: 'x', accentColor: null, typography: 'system', postFont: 'x' };
     expect(parsePrefs(null)).toEqual(defaults);
     expect(parsePrefs('garbage')).toEqual(defaults);
     expect(parsePrefs('{"pageZoom": 9, "isDarkMode": true, "hideAds": "yes", "showUnreadCounts": 0}')).toEqual({
@@ -67,6 +76,8 @@ describe('prefs', () => {
       showUnreadCounts: true,
       theme: 'x',
       accentColor: null,
+      typography: 'system',
+      postFont: 'x',
     });
     expect(parsePrefs('{"showUnreadCounts": false}').showUnreadCounts).toBe(false);
   });
@@ -121,6 +132,8 @@ describe('window and active column', () => {
       showUnreadCounts: true,
       theme: 'x',
       accentColor: null,
+      typography: 'system',
+      postFont: 'x',
       window: { x: 10, y: 40, width: 900, height: 700, isMaximized: true, isFullScreen: false },
       activeColumnIndex: 3,
     });
@@ -132,6 +145,8 @@ describe('window and active column', () => {
       showUnreadCounts: true,
       theme: 'x',
       accentColor: null,
+      typography: 'system',
+      postFont: 'x',
     });
     expect(parsePrefs('{"window": {"x": "0", "y": 0, "width": 800, "height": 500}, "activeColumnIndex": 1.5}')).toEqual({
       pageZoom: 1,
@@ -141,6 +156,8 @@ describe('window and active column', () => {
       showUnreadCounts: true,
       theme: 'x',
       accentColor: null,
+      typography: 'system',
+      postFont: 'x',
     });
   });
 

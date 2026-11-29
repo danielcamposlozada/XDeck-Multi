@@ -2,6 +2,22 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.13.0
+
+### Added
+- **New icon.** XDeck Multi has its own logo: a lime mark on graphite.
+- **Eight more themes:** Catppuccin Mocha and Latte, Tokyo Night, Gruvbox Dark and Light, Rosé Pine, One Dark and Everforest. The Themes sheet shows four per row.
+- **Typography.** In the Themes sheet (and View → Typography on macOS), pick the type for the app's column titles, sheets and numbers: System, Technical (Space Grotesk + IBM Plex Mono), Plex (IBM Plex Sans + Mono), Character (Bricolage Grotesque + Atkinson Hyperlegible Next), Editorial (Newsreader + Inter) or Soft Serif (Fraunces + Atkinson Hyperlegible Next). Buttons and menus keep the system font.
+- **Post Font.** Read 𝕏 in Inter, Atkinson Hyperlegible Next, IBM Plex Sans, Literata, Source Serif 4 or the system font, or keep 𝕏's own. It applies at once, without reloading.
+- **Open links in another column.** Right-click a link to a profile or post for **Open Link in New Column** (right after the current one, same account), **Open Link in Column ▸** (Back brings that column back) or **Open Link in Browser**. On Windows and Linux the menu also has Copy Link, and Copy for selected text.
+- **Loading outlines.** While a column loads, it shows the outline of what's coming (posts, notifications, trends or a profile) in the page's colors, with a soft shimmer across the columns, and fades in once 𝕏 has drawn it. No shimmer with Reduce Motion.
+
+### Changed
+- **Lime is the default accent.** 𝕏's blue is now an option, **𝕏 Blue**, next to the others; a color you already picked stays. On light pages, links and lines in a light accent (lime, yellow) use a darker shade so they stay readable, while buttons keep the accent itself.
+- No white flash before a column's page appears: it starts in the page's own background.
+
+The fonts ship with the app under the SIL Open Font License (`shared/fonts/licenses/`).
+
 ## 1.12.0
 
 ### Added

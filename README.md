@@ -33,10 +33,13 @@
 - ⌘K: type part of a column's name to jump to it, or a query to add a search column next to the one you're using.
 - XDeck Multi reopens where you left it: same window size, position and screen, and the same active column.
 - If a column's page closes (often to free memory), it reloads on its own.
-- Unread counts: a blue pill on each account's Notifications column (or its first column) and the total on the Dock or taskbar icon. Turn it off with **Show Unread Counts**.
+- Unread counts: a pill in your accent color on each account's Notifications column (or its first column) and the total on the Dock or taskbar icon. Turn it off with **Show Unread Counts**.
 - **Auto Refresh** per column (right-click its title bar): every 1, 5 or 15 minutes, only while you're not reading or writing in it.
 - Light, Dark or **Match System**: right-click the dark mode switch.
-- **Themes** (palette button in the toolbar, or View → Theme on macOS): Nord, Dracula, Solarized Dark and Light, Sepia and High Contrast, plus an accent color of your choice. They recolor 𝕏's pages and the app's own bars.
+- **Themes** (palette button in the toolbar, or View → Theme on macOS): Nord, Dracula, Solarized Dark and Light, Sepia, High Contrast, Catppuccin Mocha and Latte, Tokyo Night, Gruvbox Dark and Light, Rosé Pine, One Dark and Everforest, plus an accent color of your choice (lime by default, or 𝕏 Blue and five more). They recolor 𝕏's pages and the app's own bars, and keep links readable on light pages.
+- **Typography** for the app's titles, sheets and numbers (System, Technical, Plex, Character, Editorial, Soft Serif) and a **Post Font** for 𝕏's pages (Inter, Atkinson Hyperlegible Next, IBM Plex Sans, Literata, Source Serif 4 or the system font). All fonts ship with the app under the SIL Open Font License.
+- Right-click a link to a profile or post: **Open Link in New Column**, **Open Link in Column ▸** or **Open Link in Browser**.
+- Columns show an outline of their posts while they load, then fade in once 𝕏 has drawn them.
 - Removed a column by mistake? Click **Undo** in the notice that shows for a few seconds.
 - Opening a photo or video expands that column to the full window.
 
@@ -104,7 +107,7 @@ On Windows and Linux, use Ctrl instead of ⌘.
 | ⌘ / | Show the keyboard shortcuts |
 | Alt ← / Alt → | Move the focused column's title bar left or right (Windows and Linux) |
 
-The active column, the one you last clicked or jumped to, has a blue line on its title bar. On macOS every command is also in the menu bar (View, Columns, Help). Click a column's title bar to scroll it to the top. Right-click it for Back, Reload Column, Move Left/Right, Remove Column and Edit Columns….
+The active column, the one you last clicked or jumped to, has a line in your accent color on its title bar. On macOS every command is also in the menu bar (View, Columns, Help). Click a column's title bar to scroll it to the top. Right-click it for Back, Reload Column, Move Left/Right, Remove Column and Edit Columns….
 
 ### Configuration
 

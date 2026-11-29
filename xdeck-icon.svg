@@ -1,31 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
-  <!-- Dark rounded square background -->
-  <rect width="200" height="200" rx="44" fill="#1c1c1e"/>
-
-  <g fill="white">
-    <!-- Diagonal arm: upper-right to lower-left strip -->
-    <polygon points="158,32 170,44 42,178 30,166"/>
-
-    <!-- Lower-right arm: center crossing to lower-right -->
-    <polygon points="106,94 170,166 158,180 92,110"/>
-
-    <!--
-      Bird wing: replaces the upper-left arm of the X.
-      Traces clockwise — leading edge with 3 feather-tip bumps,
-      then the trailing edge sweeps back to center.
-    -->
-    <path d="
-      M 106,94
-      C 102,78 96,66 90,54
-      C 88,48 85,40 82,36
-      C 79,32 73,46 68,50
-      C 63,54 59,34 55,28
-      C 51,22 44,40 40,46
-      C 36,52 28,40 24,38
-      C 20,36 20,52 26,60
-      C 32,68 46,76 60,84
-      C 70,90 84,98 92,110
-      Z
-    "/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title">
+  <title id="title">XDeck Multi</title>
+  <path id="background" fill="#12181C" d="
+    M 230 4 H 794 C 919 4 1020 105 1020 230 V 794
+    C 1020 919 919 1020 794 1020 H 230 C 105 1020 4 919 4 794
+    V 230 C 4 105 105 4 230 4 Z"/>
+  <g id="mark" fill="#D9F46A">
+    <path id="rear-upper" d="
+      M 235 180 H 365 Q 379 180 389 191 L 490 306 L 362 471
+      L 208 288 Q 198 275 198 260 V 217 C 198 196 214 180 235 180 Z"/>
+    <path id="rear-lower" d="
+      M 674 528 L 820 708 Q 831 722 831 738 V 797
+      C 831 818 815 834 793 834 H 654 Q 641 834 632 824 L 529 708 Z"/>
+    <path id="front-diagonal" d="
+      M 657 180 H 793 C 814 180 831 197 831 218 V 264
+      Q 831 275 824 284 L 391 825 Q 384 834 373 834 H 235
+      C 214 834 198 818 198 797 V 744 Q 198 729 207 716
+      L 633 190 Q 641 180 657 180 Z"/>
   </g>
 </svg>

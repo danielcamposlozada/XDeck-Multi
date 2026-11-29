@@ -21,7 +21,9 @@ export const SCRIPT_FILES = [
   'detectMediaOverlay',
   'videoDownload',
   'applyTheme',
+  'applyPostFont',
   'setNightMode',
+  'skeleton',
 ] as const;
 export type ScriptFile = (typeof SCRIPT_FILES)[number];
 export type ScriptLibrary = Readonly<Record<ScriptFile, string>>;
@@ -45,7 +47,11 @@ export type OnLoadScript =
   | { name: 'hideBottomBar' }
   | { name: 'hideAds' }
   | { name: 'videoDownload' }
-  | { name: 'applyTheme'; theme: ThemeId; accent: string | null }
+  | { name: 'applyTheme'; theme: ThemeId; accent: string | null; isDarkMode: boolean }
+  /** `call` comes from skeletonCallScript (skeleton.ts), which checks every value. */
+  | { name: 'skeleton'; call: string }
+  /** `call` comes from postFontCallScript (typography.ts), which only lets the fixed fonts through. */
+  | { name: 'applyPostFont'; call: string }
   | { name: 'detectMediaOverlay'; columnId: number };
 
 /** Scripts that wait for DOMContentLoaded; the rest run as soon as the page starts. */
@@ -54,7 +60,9 @@ function runsAfterLoad(script: OnLoadScript): boolean {
     script.name !== 'global' &&
     script.name !== 'detectMediaOverlay' &&
     script.name !== 'videoDownload' &&
-    script.name !== 'applyTheme'
+    script.name !== 'applyTheme' &&
+    script.name !== 'skeleton' &&
+    script.name !== 'applyPostFont'
   );
 }
 
@@ -70,7 +78,7 @@ function contentOf(library: ScriptLibrary, script: OnLoadScript): string {
       // <html> element (WebKit's document start always has it), which applyTheme.js observes.
       return [
         '(() => {',
-        `const apply = () => {\n${library.applyTheme}\n${themeCallScript(script.theme, script.accent)}\n};`,
+        `const apply = () => {\n${library.applyTheme}\n${themeCallScript(script.theme, script.accent, script.isDarkMode)}\n};`,
         'if (document.documentElement) {',
         '    apply();',
         '} else {',
@@ -82,6 +90,12 @@ function contentOf(library: ScriptLibrary, script: OnLoadScript): string {
         '}',
         '})();',
       ].join('\n');
+    case 'skeleton':
+      // skeleton.js waits for the page's <html> element itself.
+      return `(() => {\n${library.skeleton}\n${script.call}\n})();`;
+    case 'applyPostFont':
+      // applyPostFont.js waits for the page's <html> element itself.
+      return `(() => {\n${library.applyPostFont}\n${script.call}\n})();`;
     default:
       return library[script.name];
   }
@@ -117,14 +131,20 @@ export interface ColumnScriptOptions {
   hideAds: boolean;
   theme: ThemeId;
   accent: string | null;
+  /** 𝕏's mode: the page's background, which accentText is picked against. */
+  isDarkMode: boolean;
+  /** The call that sets Post Font (postFontCallScript). */
+  postFontCall: string;
+  /** The call that shows the loading skeleton (skeletonCallScript), or null for none. */
+  skeletonCall: string | null;
 }
 
 /** The scripts of a column (ContentView.makeColumn in the macOS edition). */
 export function columnScripts(options: ColumnScriptOptions): OnLoadScript[] {
-  const scripts: OnLoadScript[] = [
-    { name: 'global' },
-    { name: 'detectMediaOverlay', columnId: options.columnId },
-  ];
+  const scripts: OnLoadScript[] = [];
+  // First, so the outline covers the page as early as possible (𝕏 columns and custom pages alike).
+  if (options.skeletonCall !== null) scripts.push({ name: 'skeleton', call: options.skeletonCall });
+  scripts.push({ name: 'global' }, { name: 'detectMediaOverlay', columnId: options.columnId });
   if (options.isXColumn) {
     // Every X column reports the theme (they all share it), so none has to reload when a
     // different column becomes the leftmost.
@@ -132,7 +152,8 @@ export function columnScripts(options: ColumnScriptOptions): OnLoadScript[] {
       { name: 'findThemeColor' },
       { name: 'hideBottomBar' },
       { name: 'videoDownload' },
-      { name: 'applyTheme', theme: options.theme, accent: options.accent },
+      { name: 'applyTheme', theme: options.theme, accent: options.accent, isDarkMode: options.isDarkMode },
+      { name: 'applyPostFont', call: options.postFontCall },
     );
     if (!options.showsSideHeader) {
       scripts.push({ name: 'hideSideHeader' }, { name: 'hidePostArea' });

@@ -6,6 +6,65 @@ import AppKit
 /// lets the menu bar see shortcuts before the page does.
 final class DeckWebView: WKWebView {
     var onBecomeFirstResponder: (() -> Void)?
+    /// The 𝕏 link under the last right click (the page reports it before WebKit builds its menu).
+    var contextLinkURL: URL?
+    /// The other columns a link can be opened in, for the "Open Link in Column" submenu.
+    var linkTargets: [LinkTarget] = []
+    /// Opens a link in a column (nil: a new one, right after this column).
+    var onOpenLink: ((URL, UUID?) -> Void)?
+
+    /// Links to 𝕏 pages get "Open Link in New Column" and "Open Link in Column ▸" at the top of
+    /// WebKit's menu. "Open Link in New Window" goes: the deck has no windows to open it in.
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        menu.items.removeAll { $0.identifier?.rawValue == "WKMenuItemIdentifierOpenLinkInNewWindow" }
+        guard let url = contextLinkURL, onOpenLink != nil,
+              menu.items.contains(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierCopyLink" })
+        else { return }
+
+        var items: [NSMenuItem] = []
+        let newColumn = NSMenuItem(
+            title: "Open Link in New Column", action: #selector(openLinkFromMenu(_:)), keyEquivalent: "")
+        newColumn.target = self
+        newColumn.representedObject = LinkMenuChoice(url: url, columnID: nil)
+        items.append(newColumn)
+        if !linkTargets.isEmpty {
+            let submenu = NSMenu()
+            for target in linkTargets {
+                let item = NSMenuItem(title: target.title, action: #selector(openLinkFromMenu(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = LinkMenuChoice(url: url, columnID: target.id)
+                submenu.addItem(item)
+            }
+            let column = NSMenuItem(title: "Open Link in Column", action: nil, keyEquivalent: "")
+            column.submenu = submenu
+            items.append(column)
+        }
+        let browser = NSMenuItem(
+            title: "Open Link in Browser", action: #selector(openLinkInBrowser(_:)), keyEquivalent: "")
+        browser.target = self
+        browser.representedObject = url
+        items.append(browser)
+        items.append(.separator())
+        for (index, item) in items.enumerated() {
+            menu.insertItem(item, at: index)
+        }
+    }
+
+    override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
+        super.didCloseMenu(menu, with: event)
+        contextLinkURL = nil
+    }
+
+    @objc private func openLinkFromMenu(_ sender: NSMenuItem) {
+        guard let choice = sender.representedObject as? LinkMenuChoice else { return }
+        onOpenLink?(choice.url, choice.columnID)
+    }
+
+    @objc private func openLinkInBrowser(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSWorkspace.shared.open(url)
+    }
 
     override func becomeFirstResponder() -> Bool {
         let didBecome = super.becomeFirstResponder()
@@ -35,6 +94,21 @@ final class DeckWebView: WKWebView {
     }
 }
 
+/// A column a link can be opened in, as the "Open Link in Column" submenu lists it.
+struct LinkTarget: Equatable {
+    let id: UUID
+    let title: String
+}
+
+private final class LinkMenuChoice: NSObject {
+    let url: URL
+    let columnID: UUID?
+    init(url: URL, columnID: UUID?) {
+        self.url = url
+        self.columnID = columnID
+    }
+}
+
 struct WebView: NSViewRepresentable {
     typealias NSViewType = DeckWebView
 
@@ -59,6 +133,17 @@ struct WebView: NSViewRepresentable {
     /// Picks 𝕏's theme and accent on the page (`WebViewConfigurations.setThemeScript`). When it
     /// changes, it's applied in place too, like `isCompact`.
     var themeScript: String? = nil
+    /// Picks the font of 𝕏's pages (`WebViewConfigurations.setPostFontScript`), applied in place too.
+    var postFontScript: String? = nil
+    /// The loading skeleton's call (`WebViewConfigurations.showSkeletonScript`). It only runs at
+    /// document start, so when it changes (𝕏's mode, the theme, the column's place) only the
+    /// user scripts are swapped, for the next load.
+    var skeletonScript: String? = nil
+    /// The page's background, shown until the page paints instead of WebKit's white. Nil: WebKit's.
+    var pageBackground: NSColor? = nil
+    /// Whether the page always paints its own background (𝕏 does), so the web view can stay
+    /// transparent. Other pages get WebKit's white back once they've loaded.
+    var pageDrawsOwnBackground: Bool = false
     /// Reports video downloads to the page's download buttons; runs again whenever the token changes.
     var downloadStatesScript: String? = nil
     var downloadStatesToken: Int = 0
@@ -80,10 +165,16 @@ struct WebView: NSViewRepresentable {
     /// Reports what a `checkIdle` request found: true when the page is scrolled to the top and
     /// nothing in it is being typed into, so an auto refresh won't take anything away.
     var onIdleCheck: ((Bool) -> Void)? = nil
+    /// The other columns, for "Open Link in Column" in the page's context menu.
+    var linkTargets: [LinkTarget] = []
+    /// Opens a right-clicked 𝕏 link in a column (nil: a new one). Without it the menu stays WebKit's.
+    var onOpenLink: ((URL, UUID?) -> Void)? = nil
 
     func makeNSView(context: Context) -> DeckWebView {
         let configuration = makeConfiguration?() ?? WKWebViewConfiguration()
         configuration.userContentController.add(context.coordinator, name: WebViewConfigurations.handlerName)
+        configuration.userContentController.add(
+            context.coordinator, name: WebViewConfigurations.contextLinkHandlerName)
         let webView = DeckWebView(frame: .zero, configuration: configuration)
         // Pretend Safari because 𝕏 bans the user agent of WebView
         webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
@@ -106,16 +197,35 @@ struct WebView: NSViewRepresentable {
         webView.onBecomeFirstResponder = { [weak coordinator = context.coordinator] in
             coordinator?.reportFocus()
         }
+        if let pageBackground {
+            webView.underPageBackgroundColor = pageBackground
+            context.coordinator.lastPageBackground = pageBackground
+        }
         context.coordinator.load(url, in: webView)
         return webView
     }
 
     func updateNSView(_ webView: DeckWebView, context: Context) {
+        webView.linkTargets = linkTargets
+        webView.onOpenLink = onOpenLink
         // First, so a reload in this same update already gets the new theme's scripts.
         if themeScript != context.coordinator.lastThemeScript, let themeScript {
             context.coordinator.lastThemeScript = themeScript
             webView.evaluateJavaScript(themeScript)
             replaceUserScripts(of: webView)
+        }
+        if postFontScript != context.coordinator.lastPostFontScript, let postFontScript {
+            context.coordinator.lastPostFontScript = postFontScript
+            webView.evaluateJavaScript(postFontScript)
+            replaceUserScripts(of: webView)
+        }
+        if skeletonScript != context.coordinator.lastSkeletonScript, let skeletonScript {
+            context.coordinator.lastSkeletonScript = skeletonScript
+            replaceUserScripts(of: webView)
+        }
+        if pageBackground != context.coordinator.lastPageBackground, let pageBackground {
+            context.coordinator.lastPageBackground = pageBackground
+            webView.underPageBackgroundColor = pageBackground
         }
         if url != context.coordinator.lastUrl {
             context.coordinator.lastUrl = url
@@ -144,6 +254,10 @@ struct WebView: NSViewRepresentable {
                 if context.coordinator.canGoBack(webView) { webView.goBack() }
             case .start:
                 context.coordinator.load(url, in: webView)
+            case .open(let link):
+                // Not the column's own page: Back returns from it.
+                context.coordinator.prepareBackground(of: webView)
+                webView.load(URLRequest(url: link))
             case .focus:
                 webView.window?.makeFirstResponder(webView)
             case .scrollToTop(let smooth):
@@ -170,8 +284,11 @@ struct WebView: NSViewRepresentable {
     /// and coordinator would never be freed without this.
     static func dismantleNSView(_ webView: DeckWebView, coordinator: Coordinator) {
         webView.onBecomeFirstResponder = nil
+        webView.onOpenLink = nil
         webView.configuration.userContentController.removeScriptMessageHandler(
             forName: WebViewConfigurations.handlerName)
+        webView.configuration.userContentController.removeScriptMessageHandler(
+            forName: WebViewConfigurations.contextLinkHandlerName)
         webView.stopLoading()
     }
 
@@ -181,10 +298,10 @@ struct WebView: NSViewRepresentable {
 }
 
 /// Something done to a column's page from outside it: its Back button, "Back to …" or Reload
-/// Column (`start`), ⌘1…⌘9 (`focus`), a click on its title bar (`scrollToTop`), or asking the page
-/// whether an auto refresh can go ahead (`checkIdle`).
+/// Column (`start`), "Open Link in Column" (`open`), ⌘1…⌘9 (`focus`), a click on its title bar
+/// (`scrollToTop`), or asking the page whether an auto refresh can go ahead (`checkIdle`).
 struct ColumnNavigation: Equatable {
-    enum Action: Equatable { case back, start, focus, scrollToTop(smooth: Bool), checkIdle }
+    enum Action: Equatable { case back, start, open(URL), focus, scrollToTop(smooth: Bool), checkIdle }
     let action: Action
     let token: Int
 }
@@ -196,6 +313,9 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
     var lastHandledScriptToken: Int
     var lastIsCompact: Bool?
     var lastThemeScript: String?
+    var lastPostFontScript: String?
+    var lastSkeletonScript: String?
+    var lastPageBackground: NSColor?
     var lastDownloadStatesToken: Int = 0
     var lastNavigationToken: Int
     var urlObservation: NSKeyValueObservation?
@@ -218,12 +338,37 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
         self.lastHandledScriptToken = owner.scriptExecutionToken
         self.lastIsCompact = owner.isCompact
         self.lastThemeScript = owner.themeScript
+        self.lastPostFontScript = owner.postFontScript
+        self.lastSkeletonScript = owner.skeletonScript
         self.lastNavigationToken = owner.navigationRequest?.token ?? 0
         super.init()
     }
 
     func load(_ url: URL, in webView: WKWebView) {
+        prepareBackground(of: webView)
         startNavigation = webView.load(URLRequest(url: url))
+    }
+
+    /// Before a load the app starts: no white background of WebKit's own until the page paints, so
+    /// what shows is the page's color behind the web view and then the skeleton.
+    func prepareBackground(of webView: WKWebView) {
+        guard owner.pageBackground != nil else { return }
+        Self.setDrawsBackground(false, of: webView)
+    }
+
+    /// A page that doesn't paint its own background gets WebKit's white back once it's loaded.
+    private func restoreBackground(of webView: WKWebView) {
+        guard owner.pageBackground != nil, !owner.pageDrawsOwnBackground else { return }
+        Self.setDrawsBackground(true, of: webView)
+    }
+
+    /// WKWebView's drawsBackground (AppKit only, not public API; key-value coding reaches its
+    /// `_setDrawsBackground:`): checked first, so a WebKit without it just keeps its background.
+    private static func setDrawsBackground(_ draws: Bool, of webView: WKWebView) {
+        let hasSetter = ["setDrawsBackground:", "_setDrawsBackground:"]
+            .contains { webView.responds(to: NSSelectorFromString($0)) }
+        guard hasSetter, (webView.value(forKey: "drawsBackground") as? Bool) != draws else { return }
+        webView.setValue(draws, forKey: "drawsBackground")
     }
 
     func canGoBack(_ webView: WKWebView) -> Bool {
@@ -297,6 +442,14 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
         return true
     }
 
+    /// The link if it's to an 𝕏 page (over https, on x.com or twitter.com); other links (t.co,
+    /// outside sites) only get WebKit's own menu items.
+    static func xLink(_ url: URL) -> URL? {
+        guard url.scheme == "https", let host = url.host()?.lowercased() else { return nil }
+        let hosts = ["x.com", "twitter.com", "www.x.com", "www.twitter.com", "mobile.x.com", "mobile.twitter.com"]
+        return hosts.contains(host) ? url : nil
+    }
+
     // MARK: WKNavigationDelegate
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if navigation == startNavigation {
@@ -309,12 +462,15 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         reportCanGoBack(webView)
         reportError(nil)
+        restoreBackground(of: webView)
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        restoreBackground(of: webView)
         guard Self.isLoadFailure(error) else { return }
         reportError(error.localizedDescription)
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        restoreBackground(of: webView)
         guard Self.isLoadFailure(error) else { return }
         reportError(error.localizedDescription)
     }
@@ -355,6 +511,11 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
 
     // MARK: WKScriptMessageHandler
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == WebViewConfigurations.contextLinkHandlerName {
+            let link = (message.body as? String).flatMap { URL(string: $0) }
+            (message.webView as? DeckWebView)?.contextLinkURL = link.flatMap(Self.xLink)
+            return
+        }
         guard message.name == WebViewConfigurations.handlerName,
               let body = message.body as? String else { return }
         // 𝕏 writes to the console constantly. Forwarding those messages would redraw every column

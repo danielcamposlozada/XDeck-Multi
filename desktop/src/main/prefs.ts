@@ -1,5 +1,13 @@
 // The app's own preferences (the macOS edition keeps them in @AppStorage).
 import { DEFAULT_THEME_ID, isThemeId, normalizeAccent, type ThemeId } from './themes';
+import {
+  DEFAULT_POST_FONT_ID,
+  DEFAULT_TYPOGRAPHY_ID,
+  isPostFontId,
+  isTypographyId,
+  type PostFontId,
+  type TypographyId,
+} from './typography';
 
 /** Light, Dark, or Match System (follows the system's appearance). */
 export type Appearance = 'light' | 'dark' | 'system';
@@ -20,6 +28,10 @@ export interface Prefs {
   theme: ThemeId;
   /** The accent, '#rrggbb'; null for the theme's own. */
   accentColor: string | null;
+  /** The app's own fonts (Typography in the Themes sheet). */
+  typography: TypographyId;
+  /** The font of 𝕏's pages ("x" is 𝕏's own). */
+  postFont: PostFontId;
   /** Where the window was when the app last quit; absent on the first launch. */
   window?: WindowState;
   /** The active column's place in the row, to make it active again at the next launch. */
@@ -54,6 +66,8 @@ export const DEFAULT_PREFS: Readonly<Prefs> = {
   showUnreadCounts: true,
   theme: DEFAULT_THEME_ID,
   accentColor: null,
+  typography: DEFAULT_TYPOGRAPHY_ID,
+  postFont: DEFAULT_POST_FONT_ID,
 };
 
 export const ZOOM_STEP = 0.1;
@@ -90,6 +104,8 @@ export function parsePrefs(text: string | null): Prefs {
   if (typeof record.showUnreadCounts === 'boolean') prefs.showUnreadCounts = record.showUnreadCounts;
   if (isThemeId(record.theme)) prefs.theme = record.theme;
   prefs.accentColor = normalizeAccent(record.accentColor);
+  if (isTypographyId(record.typography)) prefs.typography = record.typography;
+  if (isPostFontId(record.postFont)) prefs.postFont = record.postFont;
   const window = parseWindowState(record.window);
   if (window !== null) prefs.window = window;
   const index = record.activeColumnIndex;

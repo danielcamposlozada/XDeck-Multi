@@ -9,7 +9,8 @@ module.exports = {
   copyright: 'Copyright © 2023 Shintaro Morikawa, © 2026 Daniel Campos Lozada',
   directories: { output: 'release', buildResources: 'build' },
   files: ['dist/**/*', '!dist/**/*.map', 'build/icon-512.png', 'package.json'],
-  extraResources: [{ from: '../shared', to: 'shared', filter: ['**/*', '!README.md'] }],
+  // The fonts themselves are in dist/renderer/fonts (copy-assets.mjs); their licenses stay here.
+  extraResources: [{ from: '../shared', to: 'shared', filter: ['**/*', '!README.md', '!fonts/*.woff2'] }],
   publish: null,
   linux: {
     target: ['AppImage', 'deb'],

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'"
     />
     <title>XDeck Multi</title>
     <link rel="stylesheet" href="host.css" />
@@ -252,6 +252,12 @@
         <div id="theme-grid" class="theme-grid" role="radiogroup" aria-label="Theme"></div>
         <h2 id="accent-label">Accent</h2>
         <div id="accent-swatches" class="accent-swatches" role="radiogroup" aria-label="Accent"></div>
+        <h2 id="typography-label">Typography</h2>
+        <!-- A card per route of the app's fonts: "Aa" and its name in its display font, a line in its text font. -->
+        <div id="typography-grid" class="typography-grid" role="radiogroup" aria-labelledby="typography-label"></div>
+        <h2 id="post-font-label">Post Font</h2>
+        <!-- The font of 𝕏's pages; each name is drawn in its own font. -->
+        <div id="post-font-list" class="post-font-list" role="radiogroup" aria-labelledby="post-font-label"></div>
         <div class="actions">
           <button id="themes-done" type="button" class="primary">Done</button>
         </div>

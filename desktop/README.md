@@ -45,6 +45,8 @@ npm run dist:win     # release/XDeck-Multi-Setup-<version>.exe (run it on Window
 | `src/main/config.ts` | `settings.json` (reading and saving the columns), account keys, column URLs, titles and search columns. |
 | `src/main/layout.ts` | Column widths, the same math as the macOS `ContentView`. |
 | `src/main/scripts.ts` | Builds each page's script from `shared/scripts`. |
+| `src/main/themes.ts`, `src/main/skeleton.ts` | Themes and accents (lime by default; `accentText`, a readable accent for links and lines on light backgrounds) and the loading skeleton's call for each column. |
+| `src/main/typography.ts` | Typography (the app's fonts) and Post Font (𝕏's font, sent to the pages as data: URLs). The fonts come from `shared/fonts`, copied to `dist/renderer/fonts` by `scripts/copy-assets.mjs`. |
 | `src/preload/column.ts` | Gives the shared scripts `webkit.messageHandlers.handler` and runs them. |
 | `src/preload/host.ts`, `src/renderer/` | The host page: column title bars and dragging, toolbar, Columns window, login banner and scroll bar. |
 | `test/` | Unit tests (Vitest), including a check that `shared/` matches the macOS edition. |

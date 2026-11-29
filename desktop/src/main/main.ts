@@ -6,6 +6,7 @@ import { ConfigError, parseConfig, type AppConfig } from './config';
 import { Deck, readTextFile } from './deck';
 import { parsePrefs } from './prefs';
 import { loadScriptLibrary } from './scripts';
+import { createFontLoader } from './typography';
 
 const isSmokeTest = process.argv.includes('--smoke-test');
 
@@ -71,6 +72,8 @@ if (!app.requestSingleInstanceLock()) {
       configDirectory,
       settingsPath,
       library: loadScriptLibrary(join(sharedDirectory, 'scripts')),
+      // shared/fonts, copied next to the host page by scripts/copy-assets.mjs (host.css uses them too).
+      loadFont: createFontLoader(join(__dirname, '..', 'renderer', 'fonts')),
       prefsPath,
       prefs: parsePrefs(readTextFile(prefsPath)),
       userAgent: app.userAgentFallback,
