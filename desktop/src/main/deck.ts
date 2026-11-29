@@ -20,11 +20,13 @@ import {
 import {
   DEFAULT_WINDOW_HEIGHT,
   DEFAULT_WINDOW_WIDTH,
+  accountColors,
   accountKey,
   accountKeys,
   columnIcon,
   columnTitle,
   columnUrl,
+  defaultColumnTitle,
   isXColumn,
   normalizeCustomUrl,
   partitionFor,
@@ -158,6 +160,8 @@ export class Deck {
   /** Where the host page has the columns while one is being dragged. */
   private dragFrame: XDeckIpc.DragFrame | null = null;
   private columnsDraft: { rows: DraftColumn[]; error: string | null } | null = null;
+  /** The column whose Rename sheet is open. */
+  private renamingColumnId: number | null = null;
   private isShortcutsOpen = false;
   /** Video downloads of this session, newest last. */
   private downloads: VideoDownload[] = [];
@@ -409,7 +413,7 @@ export class Deck {
    */
   private focusColumn(index: number): boolean {
     const entry = this.entries[index];
-    if (this.mode !== 'deck' || this.columnsDraft !== null || entry === undefined) return false;
+    if (this.mode !== 'deck' || this.isSheetOpen || entry === undefined) return false;
     if (entry.view === null && !this.needsSignIn(entry)) return false;
     const slot = this.computeColumnsLayout(this.hostLayout?.area.width ?? 0).slots[index];
     if (slot?.visible !== true) return false;
@@ -464,15 +468,30 @@ export class Deck {
     return needsSignIn(entry.column, this.profileUrls.has(accountKey(entry.column)));
   }
 
-  /** The Sign In card: the login screen of that account only, then back to the deck. */
+  /**
+   * An 𝕏 column of an account that was skipped or isn't signed in yet, of any type: its title bar
+   * shows a Sign In chip and its menu a Sign In… item. (Only a profile column also needs the card.)
+   */
+  private isSignedOut(entry: ColumnEntry): boolean {
+    return isXColumn(entry.column) && !this.profileUrls.has(accountKey(entry.column));
+  }
+
+  /** A Sheet that covers the deck is open: the Columns window, the shortcuts or Rename Column. */
+  private get isSheetOpen(): boolean {
+    return this.columnsDraft !== null || this.isShortcutsOpen || this.renamingColumnId !== null;
+  }
+
+  /**
+   * The Sign In card, the title bar's Sign In chip and its menu's Sign In…: the login screen of
+   * that account only, then back to the deck.
+   */
   private signInColumn(id: number): void {
     const entry = this.entryById(id);
-    if (this.mode !== 'deck' || this.columnsDraft !== null || entry === undefined || !this.needsSignIn(entry)) return;
+    if (this.mode !== 'deck' || this.isSheetOpen || entry === undefined || !this.isSignedOut(entry)) return;
     const key = accountKey(entry.column);
     this.activeColumnId = id;
     this.skippedAccountKeys.delete(key);
     this.signInFromDeckKey = key;
-    this.isShortcutsOpen = false;
     this.advance();
   }
 
@@ -646,8 +665,8 @@ export class Deck {
     const config = this.config;
     if (this.mode !== 'deck' || config === null) return;
 
-    // The Columns window and the shortcuts sheet cover the whole deck.
-    const isDialogOpen = this.columnsDraft !== null || this.isShortcutsOpen;
+    // The Columns window, the shortcuts sheet and Rename Column cover the whole deck.
+    const isDialogOpen = this.isSheetOpen;
     const layout = this.computeColumnsLayout(area.width);
     const dragged = new Map((this.dragFrame?.positions ?? []).map(({ id, x }) => [id, x]));
     layout.slots.forEach((slot, index) => {
@@ -712,6 +731,7 @@ export class Deck {
         accounts.push((column.account ?? '').trim());
       }
     }
+    const colors = accountColors(draft.rows.map(({ column }) => column));
     return {
       rows: draft.rows.map(({ column }) => ({
         title: columnTitle(column),
@@ -723,6 +743,7 @@ export class Deck {
               : null,
         icon: columnIcon(column),
         account: accountKey(column) === '' ? null : (column.account ?? '').trim(),
+        accountColor: colors.get(accountKey(column)) ?? null,
       })),
       accounts,
       error: draft.error,
@@ -750,7 +771,7 @@ export class Deck {
           mode: 'login',
           background,
           isDarkMode: prefs.isDarkMode,
-          accountLabel: hasMultipleAccounts || isFromDeck ? (key === '' ? 'default' : key) : null,
+          accountLabel: key === '' ? null : key,
           progress:
             hasMultipleAccounts && !isFromDeck ? `Account ${keys.indexOf(key) + 1} of ${keys.length}` : null,
           canSkip: hasMultipleAccounts || isFromDeck,
@@ -758,6 +779,8 @@ export class Deck {
       }
       case 'deck': {
         const layout = this.computeColumnsLayout(this.hostLayout?.area.width ?? 0);
+        const colors = accountColors(this.entries.map((entry) => entry.column));
+        const renaming = this.renamingColumnId === null ? undefined : this.entryById(this.renamingColumnId);
         return {
           mode: 'deck',
           background,
@@ -781,8 +804,11 @@ export class Deck {
             loadError: entry.loadError,
             isActive: entry.id === this.activeColumnId,
             needsSignIn: this.needsSignIn(entry),
+            isSignedOut: this.isSignedOut(entry),
+            accountColor: colors.get(accountKey(entry.column)) ?? null,
           })),
           dialog: this.columnsDialogState(),
+          rename: renaming === undefined ? null : { id: renaming.id, title: columnTitle(renaming.column) },
           isShortcutsOpen: this.isShortcutsOpen,
           notice: this.downloadNotice(),
           version: {
@@ -898,6 +924,12 @@ export class Deck {
       case 'columns-cancel':
         this.closeColumnsDialog();
         break;
+      case 'rename-cancel':
+        this.closeRename();
+        break;
+      case 'rename-save':
+        this.saveRename(action.title);
+        break;
       case 'columns-save':
         this.saveColumnsDialog();
         break;
@@ -945,7 +977,20 @@ export class Deck {
     const index = this.entries.findIndex((entry) => entry.id === id);
     if (index === -1 || this.mode !== 'deck') return;
     const entry = this.entries[index];
+    const signIn: Electron.MenuItemConstructorOptions[] =
+      entry !== undefined && this.isSignedOut(entry)
+        ? [
+            {
+              label: 'Sign In…',
+              click: () => {
+                this.signInColumn(id);
+              },
+            },
+            { type: 'separator' },
+          ]
+        : [];
     Menu.buildFromTemplate([
+      ...signIn,
       {
         label: 'Back',
         enabled: entry?.view?.webContents.navigationHistory.canGoBack() ?? false,
@@ -965,6 +1010,12 @@ export class Deck {
         enabled: entry?.view != null,
         click: () => {
           if (entry !== undefined) this.loadColumnStart(entry);
+        },
+      },
+      {
+        label: 'Rename…',
+        click: () => {
+          this.openRename(id);
         },
       },
       { type: 'separator' },
@@ -1013,7 +1064,7 @@ export class Deck {
 
   /** Ctrl+Shift+PageUp/PageDown. The page keeps the keyboard, since moving never recreates it. */
   private moveActiveColumn(delta: -1 | 1): void {
-    if (this.columnsDraft !== null || this.activeColumnId === null) return;
+    if (this.isSheetOpen || this.activeColumnId === null) return;
     this.moveColumn(this.activeColumnId, delta);
   }
 
@@ -1055,11 +1106,49 @@ export class Deck {
     this.layoutViews();
   }
 
+  // MARK: Renaming a column
+
+  private openRename(id: number): void {
+    if (this.mode !== 'deck' || this.isSheetOpen || this.entryById(id) === undefined) return;
+    this.renamingColumnId = id;
+    this.host.webContents.focus();
+    this.sendState();
+    this.layoutViews();
+  }
+
+  private closeRename(): void {
+    if (this.renamingColumnId === null) return;
+    this.renamingColumnId = null;
+    this.sendState();
+    this.layoutViews();
+  }
+
+  /**
+   * Saves the new name. Empty (or the default name itself) goes back to the default name. Only the
+   * title bar, the Columns window and settings.json change; the page isn't reloaded.
+   */
+  private saveRename(text: unknown): void {
+    const entry = this.renamingColumnId === null ? undefined : this.entryById(this.renamingColumnId);
+    if (entry === undefined || typeof text !== 'string') {
+      this.closeRename();
+      return;
+    }
+    const title = text.trim();
+    const { title: previous, ...rest } = entry.column;
+    const column: Column = rest;
+    if (title !== '' && title !== defaultColumnTitle(column)) column.title = title;
+    entry.column = column;
+    this.renamingColumnId = null;
+    if (column.title !== previous) this.saveColumns();
+    this.sendState();
+    this.layoutViews();
+  }
+
   // MARK: Columns window
 
   private openColumnsDialog(): void {
     // Already open (Ctrl+E again): keep the edits.
-    if (this.mode !== 'deck' || this.columnsDraft !== null) return;
+    if (this.mode !== 'deck' || this.columnsDraft !== null || this.renamingColumnId !== null) return;
     this.columnsDraft = {
       rows: this.entries.map((entry) => ({ id: entry.id, column: { ...entry.column } })),
       error: null,
@@ -1072,7 +1161,7 @@ export class Deck {
   }
 
   private openShortcuts(): void {
-    if (this.mode !== 'deck' || this.columnsDraft !== null || this.isShortcutsOpen) return;
+    if (this.mode !== 'deck' || this.isSheetOpen) return;
     this.isShortcutsOpen = true;
     this.host.webContents.focus();
     this.sendState();

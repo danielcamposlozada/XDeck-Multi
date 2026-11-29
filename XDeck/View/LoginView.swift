@@ -3,7 +3,7 @@ import SwiftUI
 struct LoginView: View {
     /// Login session to sign in to ("" is the default session).
     var accountKey: String = ""
-    /// Shown above the login page when the columns use more than one account.
+    /// The account's name, shown in the banner above the login page; nil for the default session.
     var accountLabel: String? = nil
     /// Where this account falls among the ones to sign in to, such as "Account 2 of 3".
     var progress: String? = nil
@@ -18,27 +18,31 @@ struct LoginView: View {
 
     var body: some View {
         VStack {
-            if let accountLabel {
-                HStack(spacing: 10) {
-                    Image(systemName: "person.crop.circle.badge.plus")
-                        .font(.system(size: 22))
-                        .foregroundColor(.accentColor)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Sign in to the “\(accountLabel)” account")
-                            .font(.headline)
-                        Text(progress.map { "\($0) · Each account keeps its own session." }
-                             ?? "Each account keeps its own session.")
+            // Always shown, even for a single account: it says which account this is and which
+            // ways of signing in work inside the app.
+            HStack(spacing: 10) {
+                Image(systemName: "person.crop.circle.badge.plus")
+                    .font(.system(size: 22))
+                    .foregroundColor(.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(accountLabel.map { "Sign in to the “\($0)” account" } ?? "Sign in to 𝕏")
+                        .font(.headline)
+                    if let progress {
+                        Text("\(progress) · Each account keeps its own session.")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
-                    Spacer()
-                    if let onSkip {
-                        Button("Skip for Now", action: onSkip)
-                            .help("Its columns show 𝕏's login page until you sign in there")
-                    }
+                    Text("Use your username and password — passkeys and “Sign in with Google/Apple” don't work here.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
-                .padding(.bottom, 4)
+                Spacer()
+                if let onSkip {
+                    Button("Skip for Now", action: onSkip)
+                        .help("Its columns show 𝕏's login page until you sign in there")
+                }
             }
+            .padding(.bottom, 4)
             WebView(
                 isLoading: $isLoading, url: $url, alertMessage: $alertMessage,
                 messageFromWebView: $loginViewMessage,

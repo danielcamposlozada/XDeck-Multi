@@ -262,10 +262,52 @@ button:disabled {
   white-space: nowrap;
 }
 
-.title-bar .handle {
+/* At the end of the bar: the Sign In chip, the account's dot and the handle. */
+.title-bar .title-account {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
   margin-left: auto;
   padding-left: 4px;
+}
+
+.title-bar .handle {
   white-space: nowrap;
+}
+
+/* A column whose account isn't signed in: 18 px tall, 11 px semibold, accent outline. */
+.title-bar .sign-in-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 18px;
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.title-bar .sign-in-chip:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.title-bar .sign-in-chip:focus-visible {
+  outline-offset: 1px;
+}
+
+/* The account's color, when the deck uses two or more accounts (title bars and the Columns window). */
+.account-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
 }
 
 .title-bar.dragging {
@@ -826,6 +868,23 @@ button:disabled {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* Rename Column */
+
+.sheet.small {
+  width: min(340px, 100%);
+}
+
+#rename-input {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--text-strong);
+  font: inherit;
+  user-select: text;
 }
 
 /* Keyboard Shortcuts */

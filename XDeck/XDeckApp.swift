@@ -54,7 +54,7 @@ final class DeckCommands: ObservableObject {
     enum Command {
         case zoomIn, zoomOut, actualSize, refreshAll, fitWindow
         case goToColumn(Int), nextColumn, previousColumn
-        case back, reloadColumn, scrollToTop, moveLeft, moveRight, removeColumn
+        case back, reloadColumn, renameColumn, scrollToTop, moveLeft, moveRight, removeColumn
         case editColumns, showShortcuts
     }
 
@@ -150,6 +150,8 @@ struct DeckMenuCommands: Commands {
             Button("Reload Column") { deck.send(.reloadColumn) }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(!hasActive || !state.hasPage)
+            Button("Rename…") { deck.send(.renameColumn) }
+                .disabled(!hasActive)
             Button("Scroll to Top") { deck.send(.scrollToTop) }
                 .disabled(!hasActive || !state.hasPage)
             Button("Move Left") { deck.send(.moveLeft) }

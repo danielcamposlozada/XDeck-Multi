@@ -34,8 +34,11 @@ extension AppConfig.Column {
         return query
     }
 
+    /// The column's name: the title the user gave it, else `defaultTitle`.
+    var displayTitle: String { title ?? defaultTitle }
+
     /// A short name for the column: its search query, a custom URL's path, or the type's name.
-    var displayTitle: String {
+    var defaultTitle: String {
         if let searchQuery { return searchQuery }
         guard type == .custom, let url = url.flatMap({ URL(string: $0) }) else { return type.displayName }
         let path = url.path()
@@ -50,6 +53,18 @@ extension AppConfig.Column {
         components.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "f", value: "live")]
         guard let url = components.url else { return nil }
         return AppConfig.Column(type: .custom, url: url.absoluteString, account: account)
+    }
+}
+
+/// The small circle in an account's color, on title bars and in the Columns sheet. Decorative.
+struct AccountDot: View {
+    let color: Color
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: 8, height: 8)
+            .accessibilityHidden(true)
     }
 }
 
@@ -87,6 +102,9 @@ struct ColumnsSheet: View {
         }
         return names
     }
+
+    /// Each account's dot color, from the columns as edited here; empty with a single account.
+    private var accountColors: [String: String] { AppConfig.accountColors(for: columns) }
 
     private var newColumnAccount: String? {
         switch newAccountChoice {
@@ -220,12 +238,18 @@ struct ColumnsSheet: View {
                 }
             }
             Spacer()
-            if let account = column.account, !column.accountKey.isEmpty {
-                Text(account)
-                    .font(.caption)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.secondary.opacity(0.15)))
+            HStack(spacing: 5) {
+                // Decorative: the account text next to it names the account.
+                if let hex = accountColors[column.accountKey] {
+                    AccountDot(color: Color(hex: hex))
+                }
+                if let account = column.account, !column.accountKey.isEmpty {
+                    Text(account)
+                        .font(.caption)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.secondary.opacity(0.15)))
+                }
             }
             Button {
                 columns.removeAll { $0.id == column.id }

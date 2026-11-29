@@ -22,6 +22,8 @@ export interface Column {
    * login session; columns without a name use the default session.
    */
   account?: string;
+  /** Name shown on the title bar instead of the default one (Rename…). Never blank. */
+  title?: string;
 }
 
 export interface AppConfig {
@@ -91,6 +93,13 @@ export function parseConfig(text: string): AppConfig {
       }
       column.account = item.account;
     }
+    if (item.title !== undefined && item.title !== null) {
+      if (typeof item.title !== 'string') {
+        throw new ConfigError(`${where}: "title" must be text.`);
+      }
+      // A blank title means the default name.
+      if (item.title.trim() !== '') column.title = item.title;
+    }
     config.columns.push(column);
   });
   return config;
@@ -147,6 +156,26 @@ export function sideHeaderColumnIndices(config: AppConfig): Set<number> {
   return indices;
 }
 
+/**
+ * The account colors, in order. No #1D9BF0: that blue marks the active column. The macOS edition
+ * uses the same list.
+ */
+export const ACCOUNT_COLORS = ['#F91880', '#7856FF', '#00BA7C', '#FFAD1F', '#FF7A00', '#00B8D4'] as const;
+
+/**
+ * The color of each account key, by first appearance in the columns (the default account counts
+ * as one), cycling through ACCOUNT_COLORS. Empty when the columns use a single account: no dots.
+ */
+export function accountColors(columns: readonly Column[]): Map<string, string> {
+  const keys: string[] = [];
+  for (const column of columns) {
+    const key = accountKey(column);
+    if (!keys.includes(key)) keys.push(key);
+  }
+  if (keys.length < 2) return new Map();
+  return new Map(keys.map((key, index) => [key, ACCOUNT_COLORS[index % ACCOUNT_COLORS.length] ?? '']));
+}
+
 /** The Electron session partition of an account. */
 export function partitionFor(key: string): string {
   return key === '' ? 'persist:default' : `persist:account-${encodeURIComponent(key)}`;
@@ -201,8 +230,17 @@ export function typeName(type: ColumnType): string {
   return TYPE_NAMES[type];
 }
 
-/** A short name for the column: its search query, a custom URL's path, or the type's name. */
+/**
+ * A short name for the column: the title it was renamed to, else its search query, a custom URL's
+ * path, or the type's name.
+ */
 export function columnTitle(column: Column): string {
+  const title = column.title?.trim() ?? '';
+  return title === '' ? defaultColumnTitle(column) : title;
+}
+
+/** The name a column has when it wasn't renamed. */
+export function defaultColumnTitle(column: Column): string {
   const query = searchQuery(column);
   if (query !== null) return query;
   if (column.type !== 'custom') return typeName(column.type);
@@ -246,6 +284,7 @@ export function sanitizeColumns(value: unknown): Column[] | null {
     const column: Column = { type: item.type };
     if (typeof item.url === 'string') column.url = item.url;
     if (typeof item.account === 'string' && item.account.trim() !== '') column.account = item.account;
+    if (typeof item.title === 'string' && item.title.trim() !== '') column.title = item.title;
     columns.push(column);
   }
   return columns;
@@ -269,6 +308,7 @@ export function withColumns(settingsText: string | null, columns: readonly Colum
     const item: Record<string, string> = { type: column.type };
     if (column.url !== undefined) item.url = column.url;
     if (column.account !== undefined) item.account = column.account;
+    if (column.title !== undefined && column.title.trim() !== '') item.title = column.title;
     return item;
   });
   return `${JSON.stringify(root, null, 2)}\n`;
