@@ -297,6 +297,25 @@
       <button id="open-settings" type="button" class="primary">Open Settings Folder</button>
     </section>
 
+    <!-- The launch screen: covers the login check at startup (SplashView in the macOS edition). -->
+    <div id="splash" role="status" aria-live="polite">
+      <div class="splash-center">
+        <svg class="splash-mark" viewBox="198 180 633 654" aria-hidden="true">
+          <path d="M 235 180 H 365 Q 379 180 389 191 L 490 306 L 362 471 L 208 288 Q 198 275 198 260 V 217 C 198 196 214 180 235 180 Z" />
+          <path d="M 674 528 L 820 708 Q 831 722 831 738 V 797 C 831 818 815 834 793 834 H 654 Q 641 834 632 824 L 529 708 Z" />
+          <path d="M 657 180 H 793 C 814 180 831 197 831 218 V 264 Q 831 275 824 284 L 391 825 Q 384 834 373 834 H 235 C 214 834 198 818 198 797 V 744 Q 198 729 207 716 L 633 190 Q 641 180 657 180 Z" />
+        </svg>
+        <h1 class="splash-name">XDeck <span>Multi</span></h1>
+        <p class="splash-tagline">Every account. One deck.</p>
+        <p class="splash-fact"><span class="splash-dot" aria-hidden="true"></span><span id="splash-fact"></span></p>
+      </div>
+      <footer class="splash-credits">
+        <p>Polished by Daniel Campos Lozada · noamdan.com</p>
+        <p class="dim">Based on XDeck by Shintaro Morikawa<span id="splash-version"></span></p>
+      </footer>
+    </div>
+
     <script src="host.js"></script>
+
   </body>
 </html>

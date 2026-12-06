@@ -9,6 +9,11 @@ struct LoginView: View {
     var progress: String? = nil
     /// Lets the user continue without signing in to this account for now.
     var onSkip: (() -> Void)? = nil
+    /// Called once it's clear this account isn't signed in yet: the login page finished loading and
+    /// no username showed up soon after (or loading took too long). Until then the launch screen
+    /// covers it, so accounts that are already signed in never flash the login page.
+    var onNeedsUser: (() -> Void)? = nil
+    @State private var needsUserTask: Task<Void, Never>? = nil
     @State var isLoading: Bool = false
     @State var url: URL = URL(string: "https://x.com/login")!
     @State var scriptExecutionRequest: String? = nil
@@ -52,8 +57,28 @@ struct LoginView: View {
                     onLoadScripts: [.findUserName, .findThemeColor], accountKey: accountKey) })
         }
         .padding()
+        .onAppear {
+            // Fallback in case the page never settles (offline, slow network).
+            scheduleNeedsUser(after: 12)
+        }
+        .onChange(of: isLoading) { loading in
+            // A signed-in session redirects from /login to the home page and reports its username
+            // shortly after; give it a moment before asking the user to sign in.
+            if !loading { scheduleNeedsUser(after: 4) }
+        }
+        .onDisappear { needsUserTask?.cancel() }
         .onChange(of: alertMessage) { message in
             isShowingAlert = message != nil
+        }
+    }
+
+    private func scheduleNeedsUser(after seconds: Double) {
+        guard let onNeedsUser else { return }
+        needsUserTask?.cancel()
+        needsUserTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            onNeedsUser()
         }
     }
 }

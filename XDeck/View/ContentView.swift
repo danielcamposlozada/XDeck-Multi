@@ -288,6 +288,12 @@ struct ContentView: View {
     /// Set once the deck first shows. A sign-in started from the deck afterwards covers the columns
     /// instead of replacing them, so their pages stay open.
     @State private var hasShownDeck = false
+    /// The launch screen (SplashView) has gone for good; sign-ins started from the deck don't bring it back.
+    @State private var isLaunchSplashDone = false
+    /// The launch screen has been up long enough not to flash.
+    @State private var hasSplashMinimumElapsed = false
+    /// The account whose login page turned out to need the user; the launch screen steps aside for it.
+    @State private var revealedLoginAccountKey: String? = nil
 
     @Environment(\.openURL) private var openURL
     /// The menu bar's commands (XDeckApp), which this view keeps up to date and carries out.
@@ -1108,6 +1114,14 @@ struct ContentView: View {
     }
 
     private var hasMultipleAccounts: Bool { appConfig.accountKeys.count > 1 }
+
+    /// Whether the launch screen covers the window: while each account's session is checked behind
+    /// it, and for a moment at least, so it never flashes.
+    private var showsLaunchSplash: Bool {
+        guard !isLaunchSplashDone else { return false }
+        if let key = pendingLoginAccountKey { return revealedLoginAccountKey != key }
+        return !hasSplashMinimumElapsed
+    }
 
     /// The name an account key was given in settings.json, as first written; nil for the default session.
     private func accountName(_ accountKey: String) -> String? {
@@ -2031,6 +2045,9 @@ struct ContentView: View {
                                 accountLabel: loginAccountLabel,
                                 progress: loginProgress,
                                 onSkip: skipLogin,
+                                onNeedsUser: isLaunchSplashDone ? nil : {
+                                    revealedLoginAccountKey = loginAccountKey
+                                },
                                 isShowingAlert: $isShowingAlert,
                                 alertMessage: $alertMessage,
                                 loginViewMessage: $loginViewMessage
@@ -2040,6 +2057,23 @@ struct ContentView: View {
                             .background(backgroundColor)
                         }
 
+                    }
+                    .overlay {
+                        ZStack {
+                            if showsLaunchSplash {
+                                SplashView(
+                                    columnCount: appConfig.columns.count,
+                                    accountCount: appConfig.accountKeys.count)
+                                .transition(.opacity)
+                            }
+                        }
+                        .animation(
+                            NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                                ? nil : .easeOut(duration: 0.4),
+                            value: showsLaunchSplash)
+                    }
+                    .onChange(of: showsLaunchSplash) { showing in
+                        if !showing && pendingLoginAccountKey == nil { isLaunchSplashDone = true }
                     }
                     .background(deckBackground)
                     .sheet(isPresented: $isShowingColumnsSheet) {
@@ -2159,6 +2193,9 @@ struct ContentView: View {
                         }
                     }
                     .onAppear {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                            hasSplashMinimumElapsed = true
+                        }
                         if pendingLoginAccountKey == nil {
                             hasShownDeck = true
                             revealActiveColumnAtLaunch()
