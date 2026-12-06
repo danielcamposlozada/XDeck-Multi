@@ -2,6 +2,11 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.15.0
+
+### Added
+- **Launch screen.** While the app checks whether each account is already signed in, a screen with the XDeck Multi logo, its tagline and how many columns and accounts it's opening covers the window. The login page no longer flashes by at every launch: it only shows for an account that really needs to sign in.
+
 ## 1.14.1
 
 ### Fixed

@@ -64,6 +64,7 @@ import {
 } from './layout';
 import { isLoadFailure, loadErrorText, shouldAutoRecover } from './loading';
 import { decideNavigation, isWebUrl, isXLink } from './navigation';
+import { LOGIN_REVEAL_DELAY_MS, LOGIN_REVEAL_FALLBACK_MS, SPLASH_MINIMUM_MS, splashFact } from './splash';
 import {
   MAX_ZOOM,
   MIN_ZOOM,
@@ -262,6 +263,14 @@ export class Deck {
   private entries: ColumnEntry[] = [];
   private nextColumnId = 1;
   private loginView: WebContentsView | null = null;
+  /** The launch screen has gone for good; sign-ins started from the deck don't bring it back. */
+  private isLaunchSplashDone = false;
+  /** The launch screen has been up long enough not to flash. */
+  private hasSplashMinimumElapsed = false;
+  /** The account whose login page turned out to need the user; the launch screen steps aside for it. */
+  private revealedLoginAccountKey: string | null = null;
+  /** Decides when the login page under the launch screen needs the user (see showLogin). */
+  private loginRevealTimer: ReturnType<typeof setTimeout> | null = null;
   /** The column the keyboard shortcuts act on. */
   private activeColumnId: number | null = null;
   /** The account a profile column's Sign In card is signing in; its login can always be skipped. */
@@ -453,7 +462,35 @@ export class Deck {
     if (this.options.skipLogins) {
       for (const key of accountKeys(config)) this.skippedAccountKeys.add(key);
     }
+    setTimeout(() => {
+      this.hasSplashMinimumElapsed = true;
+      this.updateSplash();
+    }, SPLASH_MINIMUM_MS);
     this.advance();
+  }
+
+  /**
+   * Whether the launch screen covers the window: while each account's session is checked behind
+   * it, and for a moment at least, so it never flashes.
+   */
+  private showsLaunchSplash(): boolean {
+    if (this.isLaunchSplashDone || this.mode === 'error' || this.options.smokeTest) return false;
+    const key = this.pendingLoginAccountKey();
+    if (key !== undefined) return this.revealedLoginAccountKey !== key;
+    return !this.hasSplashMinimumElapsed;
+  }
+
+  private splashState(): XDeckIpc.HostSplash | null {
+    const config = this.config;
+    if (config === null || !this.showsLaunchSplash()) return null;
+    return { fact: splashFact(config.columns.length, accountKeys(config).length), version: app.getVersion() };
+  }
+
+  /** Called when what the launch screen depends on changes: it shows or hides the web views too. */
+  private updateSplash(): void {
+    if (!this.showsLaunchSplash() && this.mode === 'deck') this.isLaunchSplashDone = true;
+    this.sendState();
+    this.layoutViews();
   }
 
   /** The account whose login screen is showing, or undefined once every account is ready. */
@@ -486,10 +523,32 @@ export class Deck {
     this.mode = 'login';
     this.hostLayout = null;
     this.sendState();
+    if (!this.isLaunchSplashDone) {
+      // Under the launch screen: a signed-in session goes on from /login to the home page and
+      // reports its username soon after. If none shows up a moment after the page settles (or it
+      // takes too long), the account needs the user and the login page comes out.
+      const reveal = (delay: number): void => {
+        if (this.loginRevealTimer !== null) clearTimeout(this.loginRevealTimer);
+        this.loginRevealTimer = setTimeout(() => {
+          this.loginRevealTimer = null;
+          if (this.loginView !== view) return;
+          this.revealedLoginAccountKey = key;
+          this.updateSplash();
+        }, delay);
+      };
+      reveal(LOGIN_REVEAL_FALLBACK_MS);
+      view.webContents.on('did-stop-loading', () => {
+        reveal(LOGIN_REVEAL_DELAY_MS);
+      });
+    }
     void view.webContents.loadURL(LOGIN_URL).catch(() => undefined);
   }
 
   private closeLoginView(): void {
+    if (this.loginRevealTimer !== null) {
+      clearTimeout(this.loginRevealTimer);
+      this.loginRevealTimer = null;
+    }
     if (this.loginView === null) return;
     this.pages.delete(this.loginView.webContents.id);
     this.window.contentView.removeChildView(this.loginView);
@@ -1121,6 +1180,11 @@ export class Deck {
   private layoutViews(): void {
     const hostLayout = this.hostLayout;
     if (hostLayout === null) return;
+    // The launch screen is drawn by the host page, under the web views: they stay out of sight.
+    if (this.showsLaunchSplash()) {
+      for (const view of this.pageViews()) view.setVisible(false);
+      return;
+    }
     const { area } = hostLayout;
 
     if (this.mode === 'login' && this.loginView !== null) {
@@ -1201,6 +1265,7 @@ export class Deck {
   // MARK: Host page
 
   private sendState(): void {
+    if (!this.isLaunchSplashDone && this.mode === 'deck' && !this.showsLaunchSplash()) this.isLaunchSplashDone = true;
     this.host.webContents.send('xdeck:host-state', this.hostState());
     this.rememberActiveColumn();
     this.updateBadge();
@@ -1254,6 +1319,10 @@ export class Deck {
   }
 
   private hostState(): XDeckIpc.HostState {
+    return { ...this.hostModeState(), splash: this.splashState() };
+  }
+
+  private hostModeState(): XDeckIpc.HostModeState {
     const { prefs } = this.options;
     const background = this.background;
     switch (this.mode) {

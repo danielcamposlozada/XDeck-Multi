@@ -96,7 +96,19 @@ declare namespace XDeckIpc {
     canReset: boolean;
   }
 
-  type HostState =
+  /**
+   * The launch screen: it covers the window while each account's session is checked, so the login
+   * page only shows for an account that really needs it (SplashView in the macOS edition).
+   */
+  interface HostSplash {
+    /** Such as "6 columns · 2 accounts". */
+    fact: string;
+    version: string;
+  }
+
+  type HostState = HostModeState & { splash: HostSplash | null };
+
+  type HostModeState =
     | { mode: 'loading'; background: string; look: HostLook }
     | {
         mode: 'login';

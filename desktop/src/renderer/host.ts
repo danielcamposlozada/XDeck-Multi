@@ -87,6 +87,7 @@ const sections = {
   error: byId('error'),
 };
 const loginArea = byId('login-area');
+const splash = byId('splash');
 const columnsArea = byId('columns');
 const content = byId('content');
 const titles = byId('titles');
@@ -1670,6 +1671,21 @@ function renderBadge(text: string): void {
 
 // MARK: Render
 
+/** The launch screen (in the page from the first paint); it fades out, then leaves the layout. */
+function renderSplash(state: XDeckIpc.HostSplash | null): void {
+  if (state !== null) {
+    byId('splash-fact').textContent = state.fact;
+    byId('splash-version').textContent = ` · v${state.version}`;
+    splash.classList.remove('leaving', 'gone');
+    return;
+  }
+  if (splash.classList.contains('leaving')) return;
+  splash.classList.add('leaving');
+  setTimeout(() => {
+    if (splash.classList.contains('leaving')) splash.classList.add('gone');
+  }, 450);
+}
+
 function render(state: XDeckIpc.HostState): void {
   currentMode = state.mode;
   document.documentElement.style.setProperty('--background', state.background);
@@ -1691,6 +1707,7 @@ function render(state: XDeckIpc.HostState): void {
     document.documentElement.style.setProperty('--on-accent', state.onAccent);
     document.documentElement.style.setProperty('--accent-text', state.accentText);
   }
+  renderSplash(state.splash);
   sections.rename.hidden = state.mode !== 'deck' || state.rename === null;
   sections.search.hidden = state.mode !== 'deck' || state.quickSearch === null;
 
