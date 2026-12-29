@@ -36,6 +36,12 @@
 		C8F5C1A62F9B000100A1B2C3 /* SkinsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8F5C1A52F9B000100A1B2C3 /* SkinsSheet.swift */; };
 		C8F5C1A82F9B000100A1B2C3 /* skins.json in Resources */ = {isa = PBXBuildFile; fileRef = C8F5C1A72F9B000100A1B2C3 /* skins.json */; };
 		C8F5C1AA2F9B000100A1B2C3 /* SkinTitleBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8F5C1A92F9B000100A1B2C3 /* SkinTitleBar.swift */; };
+		D1A7C0012FE1000100C4D5E6 /* ReplyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A7B0012FE1000100C4D5E6 /* ReplyStore.swift */; };
+		D1A7C0022FE1000100C4D5E6 /* ReplySecrets.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A7B0022FE1000100C4D5E6 /* ReplySecrets.swift */; };
+		D1A7C0032FE1000100C4D5E6 /* XApi.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A7B0032FE1000100C4D5E6 /* XApi.swift */; };
+		D1A7C0042FE1000100C4D5E6 /* XPost.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A7B0042FE1000100C4D5E6 /* XPost.swift */; };
+		D1A7C0052FE1000100C4D5E6 /* ReplyTray.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A7B0052FE1000100C4D5E6 /* ReplyTray.swift */; };
+		D1A7C0062FE1000100C4D5E6 /* RepliesSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A7B0062FE1000100C4D5E6 /* RepliesSheet.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -70,6 +76,12 @@
 		C8F5C1A52F9B000100A1B2C3 /* SkinsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkinsSheet.swift; sourceTree = "<group>"; };
 		C8F5C1A72F9B000100A1B2C3 /* skins.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = skins.json; path = ../shared/skins.json; sourceTree = "<group>"; };
 		C8F5C1A92F9B000100A1B2C3 /* SkinTitleBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkinTitleBar.swift; sourceTree = "<group>"; };
+		D1A7B0012FE1000100C4D5E6 /* ReplyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplyStore.swift; sourceTree = "<group>"; };
+		D1A7B0022FE1000100C4D5E6 /* ReplySecrets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplySecrets.swift; sourceTree = "<group>"; };
+		D1A7B0032FE1000100C4D5E6 /* XApi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XApi.swift; sourceTree = "<group>"; };
+		D1A7B0042FE1000100C4D5E6 /* XPost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XPost.swift; sourceTree = "<group>"; };
+		D1A7B0052FE1000100C4D5E6 /* ReplyTray.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplyTray.swift; sourceTree = "<group>"; };
+		D1A7B0062FE1000100C4D5E6 /* RepliesSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepliesSheet.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -95,6 +107,7 @@
 				C8F5C1A12F9B000100A1B2C3 /* DeckSkin.swift */,
 				C8F5C1A32F9B000100A1B2C3 /* SkinPaint.swift */,
 				C8F5C1A52F9B000100A1B2C3 /* SkinsSheet.swift */,
+				D1A7B0062FE1000100C4D5E6 /* RepliesSheet.swift */,
 				5BD50E842C14BBFE004D4A7E /* HideAdsToggle.swift */,
 				5BC0A1E02F00000000C0FFEE /* ColumnsSheet.swift */,
 				5B90B8D42A8E7A2F00185EAA /* LoginView.swift */,
@@ -102,6 +115,18 @@
 				5B90B8D12A8E6E6400185EAA /* WebView.swift */,
 			);
 			path = View;
+			sourceTree = "<group>";
+		};
+		D1A7A0002FE1000100C4D5E6 /* Replies */ = {
+			isa = PBXGroup;
+			children = (
+				D1A7B0012FE1000100C4D5E6 /* ReplyStore.swift */,
+				D1A7B0022FE1000100C4D5E6 /* ReplySecrets.swift */,
+				D1A7B0032FE1000100C4D5E6 /* XApi.swift */,
+				D1A7B0042FE1000100C4D5E6 /* XPost.swift */,
+				D1A7B0052FE1000100C4D5E6 /* ReplyTray.swift */,
+			);
+			path = Replies;
 			sourceTree = "<group>";
 		};
 		5B5F42262AAAB04F0031658B /* Config */ = {
@@ -149,6 +174,7 @@
 				5B1CC26C2A95051600DF7D83 /* View */,
 				5B0DC3532A8FC79400268684 /* WebViewConfigurations.swift */,
 				5B5685382A92FF2900298476 /* WebViewMessage.swift */,
+				D1A7A0002FE1000100C4D5E6 /* Replies */,
 				5B5F42262AAAB04F0031658B /* Config */,
 				5B56853A2A93058500298476 /* Color+Hex.swift */,
 				5B90B8C62A8E6D7400185EAA /* Assets.xcassets */,
@@ -259,6 +285,12 @@
 				C8F5C1A22F9B000100A1B2C3 /* DeckSkin.swift in Sources */,
 				C8F5C1A42F9B000100A1B2C3 /* SkinPaint.swift in Sources */,
 				C8F5C1A62F9B000100A1B2C3 /* SkinsSheet.swift in Sources */,
+				D1A7C0012FE1000100C4D5E6 /* ReplyStore.swift in Sources */,
+				D1A7C0022FE1000100C4D5E6 /* ReplySecrets.swift in Sources */,
+				D1A7C0032FE1000100C4D5E6 /* XApi.swift in Sources */,
+				D1A7C0042FE1000100C4D5E6 /* XPost.swift in Sources */,
+				D1A7C0052FE1000100C4D5E6 /* ReplyTray.swift in Sources */,
+				D1A7C0062FE1000100C4D5E6 /* RepliesSheet.swift in Sources */,
 				5B5685392A92FF2900298476 /* WebViewMessage.swift in Sources */,
 				5B90B8C52A8E6D7300185EAA /* ContentView.swift in Sources */,
 				5B90B8D52A8E7A2F00185EAA /* LoginView.swift in Sources */,

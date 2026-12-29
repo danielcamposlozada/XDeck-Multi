@@ -1248,6 +1248,202 @@ button:disabled {
   white-space: nowrap;
 }
 
+/* Replies: the chosen threads with their replies, then the search and its settings. */
+
+.pill-count {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 11px;
+  text-align: center;
+}
+
+.sheet.replies {
+  width: min(620px, 100%);
+  max-height: min(100%, 780px);
+  padding: 0;
+  overflow: hidden;
+  gap: 0;
+}
+
+.sheet.replies .sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 20px 20px 12px;
+  overflow-y: auto;
+}
+
+/* Column flex items don't give up their height here: the body scrolls instead. */
+.sheet.replies .sheet-body > * {
+  flex: none;
+}
+
+.sheet.replies .sheet-footer {
+  flex: none;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+}
+
+.replies-head,
+.replies-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.replies-head {
+  justify-content: space-between;
+}
+
+.replies-row .spacer {
+  flex: 1;
+}
+
+.sheet.replies :is(input, select, textarea) {
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--text-strong);
+  font: inherit;
+  user-select: text;
+}
+
+.sheet.replies textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.sheet.replies input[type='number'] {
+  width: 72px;
+}
+
+#replies-key,
+#replies-client-id {
+  flex: 1;
+}
+
+.reply-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reply-cards:empty::before {
+  content: attr(data-empty);
+  padding: 32px 24px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  text-align: center;
+  white-space: normal;
+}
+
+.reply-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  white-space: normal;
+}
+
+.reply-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+}
+
+.reply-author {
+  font-weight: 600;
+}
+
+.reply-handle,
+.reply-detail {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.reply-detail {
+  margin-left: auto;
+}
+
+.reply-length {
+  align-self: flex-end;
+  margin-top: -4px;
+  color: var(--text);
+  font-size: 11px;
+}
+
+.reply-length.error {
+  color: var(--error);
+}
+
+.reply-why {
+  margin: 0;
+}
+
+.reply-card blockquote {
+  display: -webkit-box;
+  margin: 0;
+  padding-left: 10px;
+  overflow: hidden;
+  border-left: 3px solid var(--border);
+  color: var(--text);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  user-select: text;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.reply-card .hint {
+  margin: 0;
+}
+
+.disclosure .hint {
+  font-weight: 400;
+}
+
+#replies-message {
+  flex: 1;
+  margin: 0;
+  white-space: normal;
+}
+
+.sheet.replies .customize p {
+  margin: 0;
+  white-space: normal;
+}
+
+.replies-spend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.replies-spend .progress {
+  flex: none;
+  width: 140px;
+}
+
+#replies-spend-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
 /* Keyboard Shortcuts */
 
 .shortcuts {
