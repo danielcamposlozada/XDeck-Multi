@@ -40,6 +40,7 @@ const ICONS: Readonly<Record<string, string>> = {
   custom: `<path ${STROKE} d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>`,
   grip: `<path ${STROKE} d="M4 7h16M4 12h16M4 17h16"/>`,
   columns: `<g ${STROKE}><rect x="3" y="5" width="13" height="14" rx="2"/><path d="M9.5 5v14M20 9v6M17 12h6"/></g>`,
+  replies: `<path ${STROKE} d="M20 15a2 2 0 0 1-2 2H9l-5 4V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2zM8 9h8M8 13h5"/>`,
   minus: `<path ${STROKE} d="M5 12h14"/>`,
   plus: `<path ${STROKE} d="M12 5v14M5 12h14"/>`,
   refresh: `<path ${STROKE} d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/>`,
@@ -82,6 +83,7 @@ const sections = {
   dialog: byId('columns-dialog'),
   shortcuts: byId('shortcuts-dialog'),
   skins: byId('skins-dialog'),
+  replies: byId('replies-dialog'),
   rename: byId('rename-dialog'),
   search: byId('search-dialog'),
   error: byId('error'),
@@ -1035,6 +1037,7 @@ document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || deckState === null) return;
   if (deckState.isShortcutsOpen) window.xdeckHost.send({ type: 'shortcuts-close' });
   else if (deckState.skins !== null) window.xdeckHost.send({ type: 'skins-close' });
+  else if (deckState.replies !== null) closeReplies();
   else if (deckState.rename !== null) window.xdeckHost.send({ type: 'rename-cancel' });
   else if (deckState.quickSearch !== null) cancelQuickSearch();
   else if (deckState.dialog !== null) window.xdeckHost.send({ type: 'columns-cancel' });
@@ -1045,11 +1048,11 @@ document.addEventListener('keydown', (event) => {
 /** Tab and Shift+Tab go around the open sheet instead of leaving it. */
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Tab') return;
-  const sheet = [sections.dialog, sections.shortcuts, sections.skins, sections.rename, sections.search].find(
+  const sheet = [sections.dialog, sections.shortcuts, sections.skins, sections.replies, sections.rename, sections.search].find(
     (section) => !section.hidden,
   );
   if (sheet === undefined) return;
-  const focusable = [...sheet.querySelectorAll<HTMLElement>('button, input, select, [tabindex]')].filter(
+  const focusable = [...sheet.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex]')].filter(
     (element) => !(element as HTMLButtonElement).disabled && element.tabIndex >= 0 && element.checkVisibility(),
   );
   const first = focusable[0];
@@ -1340,6 +1343,347 @@ customizeToggle.addEventListener('click', () => {
   customizeOpen.set(skin, customizeToggle.getAttribute('aria-expanded') !== 'true');
   renderSkins(deckState?.skins ?? null);
 });
+
+// MARK: Replies
+
+const replyCards = byId('reply-cards');
+const replyAccount = selectById('reply-account');
+const repliesKey = inputById('replies-key');
+const ownPosts = byId('own-posts');
+const repliesClientId = inputById('replies-client-id');
+const repliesAge = inputById('replies-age');
+const repliesMin = inputById('replies-min');
+const repliesCap = inputById('replies-cap');
+let repliesWereOpen = false;
+
+function textAreaById(id: string): HTMLTextAreaElement {
+  const element = byId(id);
+  if (!(element instanceof HTMLTextAreaElement)) throw new Error(`#${id} is not a text area.`);
+  return element;
+}
+const repliesSearches = textAreaById('replies-searches');
+const repliesCriteria = textAreaById('replies-criteria');
+
+/** A field being typed in keeps what's in it when a new state arrives. */
+function setField(field: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  if (document.activeElement !== field && field.value !== value) field.value = value;
+}
+
+/** Fields are sent when they lose the focus, so this lets go of the one being typed in first. */
+function closeReplies(): void {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  window.xdeckHost.send({ type: 'replies-close' });
+}
+
+function replyButton(className: string, label: string, title: string, action: XDeckIpc.HostAction): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = className;
+  button.textContent = label;
+  button.title = title;
+  button.addEventListener('click', () => {
+    window.xdeckHost.send(action);
+  });
+  return button;
+}
+
+/** "124 of 280", in red when it's too long for an account without Premium. */
+function setLength(item: Element | null, length: number): void {
+  const label = item?.querySelector('.reply-length');
+  if (!label) return;
+  label.textContent = `${length} of 280`;
+  label.classList.toggle('error', length > 280);
+}
+
+function replyCard(card: XDeckIpc.ReplyCard): HTMLLIElement {
+  const { id } = card;
+  const item = document.createElement('li');
+  item.className = 'reply-card';
+  item.dataset.id = id;
+  const head = document.createElement('div');
+  head.className = 'reply-head';
+  const author = textSpan('reply-author', card.name === '' ? (card.handle ?? 'Thread') : card.name);
+  head.append(author);
+  if (card.name !== '' && card.handle !== null) head.append(textSpan('reply-handle', card.handle));
+  head.append(textSpan('reply-detail', card.detail));
+  const why = document.createElement('p');
+  why.className = 'reply-why';
+  why.textContent = card.why;
+  why.hidden = card.why === '';
+  const quote = document.createElement('blockquote');
+  quote.textContent = card.text;
+  quote.hidden = card.text === '';
+  const field = document.createElement('textarea');
+  field.rows = 3;
+  field.setAttribute('aria-label', `Reply to ${author.textContent}`);
+  field.addEventListener('change', () => {
+    window.xdeckHost.send({ type: 'reply-edit', id, text: field.value });
+  });
+  const clip = document.createElement('p');
+  clip.className = 'hint';
+  clip.textContent = `Attach: ${card.clip}`;
+  clip.hidden = card.clip === '';
+  const profile = document.createElement('p');
+  profile.className = 'hint';
+  profile.textContent = 'Not checked for 𝕏’s “Automated” label. Open the thread to see the profile.';
+  profile.hidden = card.isProfileChecked;
+  const buttons = document.createElement('div');
+  buttons.className = 'replies-row';
+  buttons.append(
+    replyButton('primary', 'Open Reply', '𝕏’s reply window with this text. You post it there.', {
+      type: 'reply-open',
+      id,
+      page: 'reply',
+    }),
+    replyButton('bordered', 'Open Thread', 'The thread on 𝕏', { type: 'reply-open', id, page: 'thread' }),
+    textSpan('spacer', ''),
+    replyButton('link accent', 'Posted', 'You posted it: take it off the list', {
+      type: 'reply-done',
+      id,
+      result: 'posted',
+    }),
+    replyButton('link', 'Skip', 'Take it off the list', { type: 'reply-done', id, result: 'skipped' }),
+    replyButton('link', 'Automated', 'It’s an automated account: hide it for good', {
+      type: 'reply-done',
+      id,
+      result: 'automated',
+    }),
+  );
+  item.append(head, why, quote, field, textSpan('reply-length', ''), clip, profile, buttons);
+  return item;
+}
+
+/** How long Publish waits for its second press. */
+const CONFIRM_MS = 6000;
+
+function ownPostCard(card: XDeckIpc.PostCard, account: string | null): HTMLLIElement {
+  const { id } = card;
+  const item = document.createElement('li');
+  item.className = 'reply-card';
+  item.dataset.id = id;
+  const why = document.createElement('p');
+  why.className = 'reply-why';
+  why.textContent = card.why;
+  why.hidden = card.why === '';
+  const field = document.createElement('textarea');
+  field.rows = 3;
+  field.setAttribute('aria-label', 'Post');
+  field.disabled = card.isUnknown || card.isPublishing;
+  field.addEventListener('change', () => {
+    window.xdeckHost.send({ type: 'post-edit', id, text: field.value });
+  });
+  const note = document.createElement('p');
+  note.className = card.isUnknown ? 'error' : 'hint';
+  note.textContent = card.isUnknown
+    ? 'It may be up already. Look at your profile, then press Posted or Skip.'
+    : card.clip === ''
+      ? ''
+      : `Attach: ${card.clip}. Posts with a file go out from 𝕏’s window.`;
+  note.hidden = note.textContent === '';
+  const buttons = document.createElement('div');
+  buttons.className = 'replies-row';
+  if (!card.isUnknown) {
+    const { price } = card;
+    if (price !== null && account !== null) {
+      // Two presses: the first one shows the account and the price.
+      const publish = document.createElement('button');
+      publish.type = 'button';
+      publish.className = 'primary';
+      publish.disabled = card.isPublishing;
+      publish.textContent = card.isPublishing ? 'Publishing…' : `Publish · ${price}`;
+      let isConfirming = false;
+      publish.addEventListener('click', () => {
+        if (isConfirming) {
+          publish.disabled = true;
+          window.xdeckHost.send({ type: 'post-publish', id, text: field.value, price });
+          return;
+        }
+        isConfirming = true;
+        publish.textContent = `Publish as ${account} for ${price}?`;
+        setTimeout(() => {
+          isConfirming = false;
+          if (!publish.disabled) publish.textContent = `Publish · ${price}`;
+        }, CONFIRM_MS);
+      });
+      buttons.append(publish);
+    }
+    const open = replyButton(price === null ? 'primary' : 'bordered', 'Open in 𝕏', '𝕏’s window with this text. Posting there is free.', {
+      type: 'post-open',
+      id,
+    });
+    open.disabled = card.isPublishing;
+    buttons.append(open);
+  }
+  buttons.append(
+    textSpan('spacer', ''),
+    replyButton('link accent', 'Posted', 'You posted it: take it off the list', { type: 'post-done', id, result: 'posted' }),
+    replyButton('link', 'Skip', 'Take it off the list', { type: 'post-done', id, result: 'skipped' }),
+  );
+  item.append(why, field, textSpan('reply-length', ''), note, buttons);
+  return item;
+}
+
+function renderOwnPosts(sheet: XDeckIpc.RepliesSheet): void {
+  // The text isn't in the key: it changes while it's edited, and the price says when that matters.
+  const key = JSON.stringify([
+    sheet.connectedAs,
+    // A message means Publish answered, so its button starts over.
+    sheet.message?.text,
+    ...sheet.posts.map((card) => [card.id, card.why, card.clip, card.price, card.isUnknown, card.isPublishing]),
+  ]);
+  syncChildren(ownPosts, key, () => sheet.posts.map((card) => ownPostCard(card, sheet.connectedAs)));
+  for (const card of sheet.posts) {
+    const item = ownPosts.querySelector(`[data-id="${card.id}"]`);
+    setLength(item, card.length);
+    const field = item?.querySelector('textarea');
+    if (field) setField(field, card.text);
+  }
+  byId('own-posts-title').hidden = sheet.posts.length === 0;
+  ownPosts.hidden = sheet.posts.length === 0;
+  const isConnected = sheet.connectedAs !== null;
+  byId('replies-connect-row').hidden = isConnected;
+  byId('replies-connect-hint').hidden = isConnected;
+  byId('replies-connect-hint').textContent = `At console.x.com, set your app up as a Native App with this callback: ${sheet.callbackUrl}`;
+  byId('replies-connected').hidden = !isConnected;
+  byId('replies-connected-text').textContent = `Your own posts can go out as ${sheet.connectedAs ?? ''}.`;
+  setField(repliesClientId, sheet.clientId);
+  buttonById('replies-connect').disabled = sheet.clientId === '';
+}
+
+function renderReplyCount(count: number): void {
+  const badge = byId('reply-count');
+  badge.hidden = count === 0;
+  badge.textContent = String(count);
+}
+
+function renderReplies(sheet: XDeckIpc.RepliesSheet | null): void {
+  if (sheet === null) {
+    if (repliesWereOpen && deckState?.dialog === null) buttonById('open-replies').focus();
+    repliesWereOpen = false;
+    return;
+  }
+  const isOpening = !repliesWereOpen;
+  repliesWereOpen = true;
+  // The cards are built again only when the list or something fixed in it changes.
+  const key = JSON.stringify(sheet.cards.map((card) => [card.id, card.name, card.handle, card.text, card.why, card.clip, card.isProfileChecked]));
+  syncChildren(replyCards, key, () => sheet.cards.map(replyCard));
+  for (const card of sheet.cards) {
+    const item = replyCards.querySelector(`[data-id="${card.id}"]`);
+    const field = item?.querySelector('textarea');
+    if (field) setField(field, card.reply);
+    setLength(item, card.length);
+    const detail = item?.querySelector('.reply-detail');
+    if (detail) detail.textContent = card.detail;
+  }
+  const isEmpty = sheet.cards.length === 0 && sheet.posts.length === 0;
+  replyCards.hidden = sheet.cards.length === 0 && !isEmpty;
+  replyCards.dataset.empty = sheet.isBroken
+    ? ''
+    : 'Nothing waiting. Add a thread you want to answer or a post you’re working on, and finish it when you like.';
+  renderOwnPosts(sheet);
+  byId('replies-aged').hidden = sheet.agedCount === 0;
+  byId('replies-aged').textContent = `${sheet.agedCount} set aside for being older than ${sheet.maxAgeHours} hours.`;
+  const message = byId('replies-message');
+  message.hidden = sheet.message === null;
+  message.className = sheet.message?.isError === true ? 'error' : 'hint';
+  message.textContent = sheet.message?.text ?? '';
+
+  const accounts = sheet.accounts.map(({ key: accountKey, name }) => `${accountKey}:${name}`).join(' ');
+  if (replyAccount.dataset.accounts !== accounts) {
+    replyAccount.dataset.accounts = accounts;
+    replyAccount.replaceChildren(...sheet.accounts.map(({ key: accountKey, name }) => new Option(name, accountKey)));
+  }
+  replyAccount.value = sheet.account;
+
+  buttonById('replies-find').disabled = !sheet.canSearch;
+  buttonById('replies-find').textContent = sheet.isSearching ? 'Searching…' : 'Find Threads';
+  buttonById('replies-find').title = sheet.runCost;
+  buttonById('replies-copy').disabled = !sheet.canCopy;
+  buttonById('replies-paste').disabled = sheet.isBroken;
+  byId('replies-found').textContent =
+    sheet.foundCount === 0 ? `${sheet.runCost}.` : `${sheet.foundCount} found, for Copy for Claude to hand over. ${sheet.runCost}.`;
+  byId('replies-spend-fill').style.width = `${sheet.spentShare * 100}%`;
+  byId('replies-spend-text').textContent = sheet.spent;
+  byId('replies-key-form').hidden = sheet.hasKey;
+  byId('replies-key-saved').hidden = !sheet.hasKey;
+  setField(repliesSearches, sheet.searches);
+  setField(repliesAge, String(sheet.maxAgeHours));
+  setField(repliesMin, String(sheet.minReplies));
+  setField(repliesCap, String(sheet.capDollars));
+  setField(repliesCriteria, sheet.criteria);
+  if (isOpening) {
+    if (isEmpty && !sheet.isBroken) setFolded(addToggle, addForm, true);
+    (isEmpty && !sheet.isBroken ? addUrl : buttonById('replies-done')).focus();
+  }
+}
+
+function setFolded(toggle: HTMLButtonElement, body: HTMLElement, isOpen: boolean): void {
+  toggle.setAttribute('aria-expanded', String(isOpen));
+  body.hidden = !isOpen;
+}
+for (const name of ['replies-claude', 'replies-api']) {
+  const toggle = buttonById(`${name}-toggle`);
+  const body = byId(name);
+  toggle.addEventListener('click', () => {
+    setFolded(toggle, body, body.hidden !== false);
+  });
+}
+
+const addToggle = buttonById('replies-add-toggle');
+const addForm = byId('replies-add');
+const addUrl = inputById('add-url');
+const addText = textAreaById('add-text');
+const addError = byId('add-error');
+addToggle.addEventListener('click', () => {
+  setFolded(addToggle, addForm, addForm.hidden !== false);
+  if (!addForm.hidden) addUrl.focus();
+});
+addForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const url = addUrl.value.trim();
+  const text = addText.value.trim();
+  // The same addresses parsePostUrl takes; the main process checks again.
+  const isPost = /^https:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/\w+\/status\/\d+/i.test(url);
+  const error =
+    url !== '' && !isPost
+      ? 'That isn’t a link to a post on 𝕏. Open the thread and copy its address.'
+      : url === '' && text === ''
+        ? 'Paste a link, write a post, or both.'
+        : '';
+  addError.textContent = error;
+  addError.hidden = error === '';
+  if (error !== '') return;
+  window.xdeckHost.send({ type: 'replies-add', url, text });
+  addUrl.value = '';
+  addText.value = '';
+  setFolded(addToggle, addForm, false);
+});
+replyAccount.addEventListener('change', () => {
+  window.xdeckHost.send({ type: 'replies-account', account: replyAccount.value });
+});
+byId('replies-key-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (repliesKey.value.trim() === '') return;
+  window.xdeckHost.send({ type: 'replies-set-key', key: repliesKey.value });
+  repliesKey.value = '';
+});
+repliesClientId.addEventListener('change', () => {
+  window.xdeckHost.send({ type: 'replies-client-id', clientId: repliesClientId.value });
+});
+repliesCap.addEventListener('change', () => {
+  window.xdeckHost.send({ type: 'replies-cap', dollars: repliesCap.valueAsNumber });
+});
+for (const field of [repliesSearches, repliesAge, repliesMin, repliesCriteria]) {
+  field.addEventListener('change', () => {
+    window.xdeckHost.send({
+      type: 'replies-settings',
+      searches: repliesSearches.value,
+      minReplies: Number.parseInt(repliesMin.value, 10),
+      maxAgeHours: Number.parseInt(repliesAge.value, 10),
+      criteria: repliesCriteria.value,
+    });
+  });
+}
 
 // MARK: Look
 
@@ -1699,6 +2043,7 @@ function render(state: XDeckIpc.HostState): void {
   sections.dialog.hidden = state.mode !== 'deck' || state.dialog === null;
   sections.shortcuts.hidden = state.mode !== 'deck' || !state.isShortcutsOpen;
   sections.skins.hidden = state.mode !== 'deck' || state.skins === null;
+  sections.replies.hidden = state.mode !== 'deck' || state.replies === null;
   // The skin and the app's own fonts (Typography): host.css and skins.css paint with them.
   renderLook(state.look);
   // The app's own accent: the active column, the unread pills, the Sign In chips, focus rings…
@@ -1717,6 +2062,7 @@ function render(state: XDeckIpc.HostState): void {
       dialogWasOpen = false;
       shortcutsWereOpen = false;
       skinsWereOpen = false;
+      repliesWereOpen = false;
       renamingId = null;
       isSearchOpen = false;
       renderUndo(null);
@@ -1761,6 +2107,7 @@ function render(state: XDeckIpc.HostState): void {
         state.dialog !== null ||
         state.isShortcutsOpen ||
         state.skins !== null ||
+        state.replies !== null ||
         state.rename !== null ||
         state.quickSearch !== null;
       if (state.dialog !== null) renderDialog(state.dialog);
@@ -1777,6 +2124,8 @@ function render(state: XDeckIpc.HostState): void {
         buttonById('skins').focus();
       }
       skinsWereOpen = state.skins !== null;
+      renderReplyCount(state.replyCount);
+      renderReplies(state.replies);
       renderRename(state.rename);
       renderQuickSearch(state.quickSearch);
       renderUndo(state.undo);
@@ -1787,6 +2136,7 @@ function render(state: XDeckIpc.HostState): void {
       dialogWasOpen = false;
       shortcutsWereOpen = false;
       skinsWereOpen = false;
+      repliesWereOpen = false;
       renamingId = null;
       byId('error-message').textContent = state.message;
       byId('error-path').textContent = state.settingsPath;
@@ -1833,6 +2183,14 @@ onClick('shortcuts', { type: 'shortcuts-open' });
 onClick('shortcuts-done', { type: 'shortcuts-close' });
 onClick('skins', { type: 'skins-open' });
 onClick('skins-done', { type: 'skins-close' });
+onClick('open-replies', { type: 'replies-open' });
+onClick('replies-find', { type: 'replies-find' });
+onClick('replies-copy', { type: 'replies-copy' });
+onClick('replies-paste', { type: 'replies-paste' });
+onClick('replies-connect', { type: 'replies-connect' });
+onClick('replies-disconnect', { type: 'replies-disconnect' });
+onClick('replies-remove-key', { type: 'replies-remove-key' });
+buttonById('replies-done').addEventListener('click', closeReplies);
 onClick('reset-skin', { type: 'reset-skin' });
 onClick('github', { type: 'open-link', link: 'github' });
 onClick('open-settings', { type: 'open-settings-folder' });

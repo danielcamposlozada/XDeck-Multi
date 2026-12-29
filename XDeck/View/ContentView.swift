@@ -234,6 +234,9 @@ struct ContentView: View {
     @State var isShowingColumnsSheet = false
     @State private var isShowingShortcuts = false
     @State private var isShowingSkins = false
+    @State private var isShowingReplies = false
+    /// The Replies sheet's threads, posts and searches (replies.json).
+    @StateObject private var replyTray = ReplyTray()
     /// The column whose Rename sheet is open.
     @State private var renamingColumn: AppConfig.Column? = nil
     /// Whether the Go to Column or Search sheet (⌘K) is open.
@@ -560,6 +563,24 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Add, remove or reorder columns")
+
+                Button {
+                    isShowingReplies = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Label("Replies", systemImage: "text.bubble")
+                        if replyTray.count > 0 {
+                            Text("\(replyTray.count)")
+                                .font(typography.numeric(size: 11))
+                                .foregroundColor(deckAccentText)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(toolbarCapsule)
+                }
+                .buttonStyle(.plain)
+                .help("Drafts of your replies and posts")
 
                 toolbarDivider
 
@@ -1015,7 +1036,7 @@ struct ContentView: View {
         return DeckCommands.State(
             hasDeck: true,
             isDeckShown: pendingLoginAccountKey == nil && !isShowingColumnsSheet && renamingColumn == nil
-                && !isShowingQuickSearch && !isShowingSkins,
+                && !isShowingQuickSearch && !isShowingSkins && !isShowingReplies,
             columnTitles: menuColumnTitles,
             activeIndex: active.flatMap { active in appConfig.columns.firstIndex { $0.id == active.id } },
             canGoBack: active.map { columnsThatCanGoBack.contains($0.id) } ?? false,
@@ -1054,9 +1075,10 @@ struct ContentView: View {
         case .moveLeft: moveActiveColumn(by: -1)
         case .moveRight: moveActiveColumn(by: 1)
         case .editColumns:
-            if pendingLoginAccountKey == nil { isShowingColumnsSheet = true }
+            if pendingLoginAccountKey == nil, !isShowingReplies { isShowingColumnsSheet = true }
         case .goToColumnOrSearch:
-            if pendingLoginAccountKey == nil, !isShowingColumnsSheet, renamingColumn == nil, !isShowingSkins {
+            if pendingLoginAccountKey == nil, !isShowingColumnsSheet, renamingColumn == nil, !isShowingSkins,
+               !isShowingReplies {
                 isShowingQuickSearch = true
             }
         case .showShortcuts:
@@ -1253,6 +1275,16 @@ struct ContentView: View {
         let activeKey = activeColumn?.accountKey ?? ""
         return QuickOpenSheet.Accounts(
             names: names, selected: names.first { $0.lowercased() == activeKey })
+    }
+
+    /// The deck's 𝕏 accounts for the Replies sheet, by their @name once they're signed in.
+    private var replyAccounts: [RepliesSheet.Account] {
+        var seen: Set<String> = []
+        return appConfig.columns.filter { $0.isXColumn && seen.insert($0.accountKey).inserted }.map { column in
+            let key = column.accountKey
+            let handle = profileUrls[key].map { "@" + $0.lastPathComponent }
+            return RepliesSheet.Account(key: key, name: handle ?? accountName(key) ?? "Default")
+        }
     }
 
     /// The columns the ⌘K sheet lists, in order.
@@ -1850,7 +1882,8 @@ struct ContentView: View {
                 linkTargets: linkTargets(besides: column),
                 onOpenLink: { [columnID = column.id] link, targetID in
                     openLink(link, from: columnID, in: targetID)
-                }
+                },
+                onAddReply: { [replyTray] link in _ = replyTray.add(url: link.absoluteString, text: "") }
             )
             // Behind the web view, which draws no background of its own until its page paints, so
             // a load starts in the page's colors rather than white.
@@ -2088,6 +2121,12 @@ struct ContentView: View {
                     }
                     .sheet(isPresented: $isShowingSkins) {
                         skinsSheet
+                            .environment(\.deckTypography, typography)
+                            .environment(\.deckSkin, look)
+                            .skinSheet()
+                    }
+                    .sheet(isPresented: $isShowingReplies) {
+                        RepliesSheet(tray: replyTray, accounts: replyAccounts)
                             .environment(\.deckTypography, typography)
                             .environment(\.deckSkin, look)
                             .skinSheet()

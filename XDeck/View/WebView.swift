@@ -12,6 +12,8 @@ final class DeckWebView: WKWebView {
     var linkTargets: [LinkTarget] = []
     /// Opens a link in a column (nil: a new one, right after this column).
     var onOpenLink: ((URL, UUID?) -> Void)?
+    /// Puts a post's link in the Replies tray.
+    var onAddReply: ((URL) -> Void)?
 
     /// Links to 𝕏 pages get "Open Link in New Column" and "Open Link in Column ▸" at the top of
     /// WebKit's menu. "Open Link in New Window" goes: the deck has no windows to open it in.
@@ -40,6 +42,12 @@ final class DeckWebView: WKWebView {
             column.submenu = submenu
             items.append(column)
         }
+        if onAddReply != nil, ReplyText.parsePostURL(url.absoluteString) != nil {
+            let reply = NSMenuItem(title: "Add to Replies", action: #selector(addReplyFromMenu(_:)), keyEquivalent: "")
+            reply.target = self
+            reply.representedObject = url
+            items.append(reply)
+        }
         let browser = NSMenuItem(
             title: "Open Link in Browser", action: #selector(openLinkInBrowser(_:)), keyEquivalent: "")
         browser.target = self
@@ -59,6 +67,11 @@ final class DeckWebView: WKWebView {
     @objc private func openLinkFromMenu(_ sender: NSMenuItem) {
         guard let choice = sender.representedObject as? LinkMenuChoice else { return }
         onOpenLink?(choice.url, choice.columnID)
+    }
+
+    @objc private func addReplyFromMenu(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        onAddReply?(url)
     }
 
     @objc private func openLinkInBrowser(_ sender: NSMenuItem) {
@@ -111,6 +124,9 @@ private final class LinkMenuChoice: NSObject {
 
 struct WebView: NSViewRepresentable {
     typealias NSViewType = DeckWebView
+
+    /// Pretend Safari because 𝕏 bans the user agent of WebView
+    static let safariUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
 
     /// Whether the page is loading, for a single web view (the login screen). Columns use
     /// `onLoadingChange` instead, so each one has its own state.
@@ -172,6 +188,8 @@ struct WebView: NSViewRepresentable {
     var linkTargets: [LinkTarget] = []
     /// Opens a right-clicked 𝕏 link in a column (nil: a new one). Without it the menu stays WebKit's.
     var onOpenLink: ((URL, UUID?) -> Void)? = nil
+    /// Puts a right-clicked post's link in the Replies tray (only its address).
+    var onAddReply: ((URL) -> Void)? = nil
 
     func makeNSView(context: Context) -> DeckWebView {
         let configuration = makeConfiguration?() ?? WKWebViewConfiguration()
@@ -179,8 +197,7 @@ struct WebView: NSViewRepresentable {
         configuration.userContentController.add(
             context.coordinator, name: WebViewConfigurations.contextLinkHandlerName)
         let webView = DeckWebView(frame: .zero, configuration: configuration)
-        // Pretend Safari because 𝕏 bans the user agent of WebView
-        webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
+        webView.customUserAgent = Self.safariUserAgent
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         // 𝕏 changes pages without loading new ones, but the address changes each time.
@@ -211,6 +228,7 @@ struct WebView: NSViewRepresentable {
     func updateNSView(_ webView: DeckWebView, context: Context) {
         webView.linkTargets = linkTargets
         webView.onOpenLink = onOpenLink
+        webView.onAddReply = onAddReply
         // First, so a reload in this same update already gets the new theme's scripts.
         if themeScript != context.coordinator.lastThemeScript, let themeScript {
             context.coordinator.lastThemeScript = themeScript
@@ -293,6 +311,7 @@ struct WebView: NSViewRepresentable {
     static func dismantleNSView(_ webView: DeckWebView, coordinator: Coordinator) {
         webView.onBecomeFirstResponder = nil
         webView.onOpenLink = nil
+        webView.onAddReply = nil
         webView.configuration.userContentController.removeScriptMessageHandler(
             forName: WebViewConfigurations.handlerName)
         webView.configuration.userContentController.removeScriptMessageHandler(

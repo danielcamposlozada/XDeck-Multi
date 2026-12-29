@@ -90,6 +90,7 @@ if (!app.requestSingleInstanceLock()) {
       // shared/fonts, copied next to the host page by scripts/copy-assets.mjs (host.css uses them too).
       loadFont: createFontLoader(join(__dirname, '..', 'renderer', 'fonts')),
       prefsPath,
+      secretsPath: join(app.getPath('userData'), 'x-api-secrets'),
       prefs,
       skins,
       userAgent: app.userAgentFallback,

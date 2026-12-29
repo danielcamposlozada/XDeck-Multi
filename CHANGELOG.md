@@ -2,6 +2,16 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## Unreleased
+
+### Added
+- **Replies.** A new toolbar button opens a place for drafts: 𝕏 threads you want to answer and posts you're working on, until you post them. **Open Reply** opens 𝕏's own reply window with your text in it, signed in as the account you pick: you edit it there, attach a file if you like, and post it. XDeck Multi never replies, likes or follows, and it needs no account or key for this.
+  - **Add your own**: paste a thread's link, write a post, or both. Right-click a post's link → **Add to Replies** does the same.
+  - **Write with Claude** (optional): **Copy for Claude** copies the threads that still need a reply, and **Paste Replies** brings back its answer, in order of importance and with a line on why. Threads older than 48 hours, or the limit you choose, leave the list on their own; the ones you add don't.
+  - **Find threads and publish with 𝕏's API** (optional, with your own developer account): **Find Threads** looks for busy, recent threads with 𝕏's official API. Accounts whose profile says they're automated are left out, and **Automated** hides one for good. Your own posts can go out from an account you connect, one at a time: **Publish** shows the account and the price, and asks for a second press.
+  - You choose the most the API can cost in any 31 days (US$5 to start with; 0 turns off anything paid), and the tray shows what was spent.
+  - The key and the connected accounts are kept in the Keychain (macOS), or encrypted with the system's credential store (Windows, Linux).
+
 ## 1.15.0
 
 ### Added

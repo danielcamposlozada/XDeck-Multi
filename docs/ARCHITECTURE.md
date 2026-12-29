@@ -1,6 +1,6 @@
 # Architecture
 
-XDeck Multi shows X (x.com) in several columns, each one a full web page, and changes those pages with small injected scripts. It doesn't use X's API and has no server.
+XDeck Multi shows X (x.com) in several columns, each one a full web page, and changes those pages with small injected scripts. It has no server, and uses X's API only for the optional [Replies](#replies) tray.
 
 There are two editions of the app in this repository:
 
@@ -83,6 +83,24 @@ The scripts in `shared/scripts/` run inside x.com and talk back to the app with 
 On macOS they are `WKUserScript`s. In the Windows and Linux edition, a sandboxed preload (`desktop/src/preload/column.ts`) defines the same `webkit.messageHandlers.handler.postMessage` with `contextBridge` and sends the messages over IPC, so the scripts run unchanged.
 
 The macOS edition still embeds its own copy of the scripts in `WebViewConfigurations.swift`. `desktop/test/shared.test.ts` fails if the two copies differ.
+
+## Replies
+
+The Replies tray keeps drafts: threads to answer, each with its reply, and the user's own posts. It works alone; writing with Claude and X's API are optional, and each folds away. Both editions keep it in `replies.json`, next to `settings.json`, and behave the same (`desktop/test/replies.test.ts` and `xapi.test.ts` describe how):
+
+| | macOS (`XDeck/Replies/`) | Windows and Linux (`desktop/src/main/`) |
+|---|---|---|
+| Threads, posts, spending, pasting | `ReplyStore.swift` | `replies.ts` |
+| Searching with the API | `XApi.swift` | `xapi.ts` |
+| Publishing your own posts | `XPost.swift` | `xpost.ts` |
+| Key and tokens | `ReplySecrets.swift` (Keychain) | `secrets.ts` (`safeStorage`) |
+| The sheet and X's windows | `ReplyTray.swift`, `View/RepliesSheet.swift` | `reply-tray.ts`, `src/renderer/` |
+
+- **X's pages are never automated.** A reply opens in X's own reply window (`https://x.com/intent/tweet?in_reply_to=…&text=…`) with none of the app's scripts in it, and the user presses Reply there. X's API turns away replies to people who didn't mention the account, and X asks for approval before AI-written replies go out by API, so the app doesn't send any.
+- **A batch** is JSON: `threads` (`url`, `reply`, and optionally `author`, `text`, `replies`, `reposts`, `likes`, `views`, `why`, `clip`, `automated`), `posts` (`text`, `why`, `clip`), `searches`, `minReplies`, `maxAgeHours` and `criteria`. It can't change the spending limit. The order of `threads` is the order in the tray.
+- **Spending.** Each request books its worst case in `replies.json` before it goes out and settles it when X answers; without an answer, the worst case stays. Nothing is sent if it would go over the user's limit (`capDollars`, 5 until changed) in 31 days, or if the file can't be saved. The prices are constants at the top of `ReplyStore.swift` and `replies.ts`.
+- **Publishing** marks the post before sending it. If X doesn't answer, the post can't be sent again from the app, so it never goes out twice.
+- X's API doesn't say whether an account has the "Automated" label, so the filter reads the profile's text, and the batch or the user can mark an account.
 
 ## Windows and Linux edition
 

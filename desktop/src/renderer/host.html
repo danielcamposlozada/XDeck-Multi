@@ -58,6 +58,9 @@
           <button id="open-columns" type="button" class="pill" title="Add, remove or reorder columns">
             <span data-icon="columns" aria-hidden="true"></span>Columns
           </button>
+          <button id="open-replies" type="button" class="pill" title="Drafts of your replies and posts" aria-haspopup="dialog">
+            <span data-icon="replies" aria-hidden="true"></span>Replies<span id="reply-count" class="pill-count" hidden></span>
+          </button>
 
           <span class="divider" aria-hidden="true"></span>
 
@@ -284,6 +287,106 @@
         </div>
         <div class="actions sheet-footer">
           <button id="skins-done" type="button" class="primary">Done</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="replies-dialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="replies-title" hidden>
+      <div class="sheet replies">
+        <div class="sheet-body">
+          <div class="replies-head">
+            <h1 id="replies-title">Replies</h1>
+            <label class="replies-account" for="reply-account">Reply as <select id="reply-account"></select></label>
+          </div>
+          <button id="replies-add-toggle" type="button" class="disclosure" aria-expanded="false" aria-controls="replies-add">
+            <span class="disclosure-arrow" aria-hidden="true"></span><span>Add your own</span>
+          </button>
+          <form id="replies-add" class="customize" hidden>
+            <label for="add-url">Link to the thread, or nothing for a new post</label>
+            <input id="add-url" type="text" autocomplete="off" spellcheck="false" placeholder="https://x.com/name/status/123…" aria-describedby="add-error" />
+            <label for="add-text">Your reply or post</label>
+            <textarea id="add-text" rows="3"></textarea>
+            <p id="add-error" class="error" role="alert" hidden></p>
+            <div class="actions"><button type="submit" class="bordered">Add</button></div>
+          </form>
+          <!-- The threads to answer, the most important first, each with its reply. -->
+          <ol id="reply-cards" class="reply-cards"></ol>
+          <h2 id="own-posts-title" hidden>Your own posts</h2>
+          <ol id="own-posts" class="reply-cards"></ol>
+          <p id="replies-aged" class="hint" hidden></p>
+
+          <!-- Both of these are optional: the drafts above work without them. -->
+          <button id="replies-claude-toggle" type="button" class="disclosure" aria-expanded="false" aria-controls="replies-claude">
+            <span class="disclosure-arrow" aria-hidden="true"></span><span>Write with Claude</span><span class="hint">Optional</span>
+          </button>
+          <div id="replies-claude" class="customize" hidden>
+            <p class="hint">
+              Copies the threads that still need a reply. Paste them to Claude, copy its answer and bring it back here with
+              Paste Replies. Nothing is sent on its own.
+            </p>
+            <div class="replies-row">
+              <button id="replies-copy" type="button" class="bordered">Copy for Claude</button>
+              <button id="replies-paste" type="button" class="bordered">Paste Replies</button>
+            </div>
+            <label for="replies-criteria">What Claude should know</label>
+            <textarea id="replies-criteria" rows="4" placeholder="Which threads suit you, how you write, what to leave out…"></textarea>
+          </div>
+
+          <button id="replies-api-toggle" type="button" class="disclosure" aria-expanded="false" aria-controls="replies-api">
+            <span class="disclosure-arrow" aria-hidden="true"></span><span>Find threads and publish with 𝕏’s API</span><span class="hint">Optional</span>
+          </button>
+          <div id="replies-api" class="customize" hidden>
+            <p class="hint">
+              This needs a developer account of your own at console.x.com, and 𝕏 charges it for each search and each post
+              published from here. Anything you open in 𝕏’s window and post there is free.
+            </p>
+            <div class="replies-row">
+              <label for="replies-cap">Spend at most $</label>
+              <input id="replies-cap" type="number" min="0" max="1000" step="any" />
+              <span>in any 31 days</span>
+            </div>
+            <div class="replies-spend">
+              <span class="progress"><span id="replies-spend-fill"></span></span>
+              <span id="replies-spend-text" class="hint"></span>
+            </div>
+            <h2>Find threads</h2>
+            <form id="replies-key-form" class="replies-row">
+              <label for="replies-key">Your API key</label>
+              <input id="replies-key" type="password" autocomplete="off" spellcheck="false" placeholder="Bearer Token" />
+              <button type="submit" class="bordered">Save Key</button>
+            </form>
+            <div id="replies-key-saved" class="replies-row">
+              <span>Your API key is saved on this computer.</span>
+              <button id="replies-remove-key" type="button" class="link accent">Remove</button>
+            </div>
+            <label for="replies-searches">Searches, one per line</label>
+            <textarea id="replies-searches" rows="3" spellcheck="false" placeholder="(&quot;recommend a book&quot; OR &quot;what should I read&quot;) lang:en"></textarea>
+            <div class="replies-row">
+              <label for="replies-age">Leave out threads older than</label>
+              <input id="replies-age" type="number" min="1" max="167" /> hours
+              <label for="replies-min">or with fewer than</label>
+              <input id="replies-min" type="number" min="0" max="10000" /> replies
+            </div>
+            <div class="replies-row">
+              <button id="replies-find" type="button" class="bordered">Find Threads</button>
+              <span id="replies-found" class="hint"></span>
+            </div>
+            <h2>Publish your own posts</h2>
+            <div id="replies-connect-row" class="replies-row">
+              <label for="replies-client-id">Client ID</label>
+              <input id="replies-client-id" type="text" autocomplete="off" spellcheck="false" />
+              <button id="replies-connect" type="button" class="bordered">Connect Account</button>
+            </div>
+            <p id="replies-connect-hint" class="hint"></p>
+            <div id="replies-connected" class="replies-row">
+              <span id="replies-connected-text"></span>
+              <button id="replies-disconnect" type="button" class="link accent">Disconnect</button>
+            </div>
+          </div>
+        </div>
+        <div class="actions sheet-footer">
+          <p id="replies-message" role="status" hidden></p>
+          <button id="replies-done" type="button" class="primary">Done</button>
         </div>
       </div>
     </section>

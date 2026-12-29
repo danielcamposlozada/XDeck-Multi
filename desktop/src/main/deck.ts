@@ -113,6 +113,8 @@ import {
   type SkinData,
 } from './skins';
 import { ACCENTS, accentTextOn, normalizeAccent, textOnAccent } from './themes';
+import { parsePostUrl } from './replies';
+import { ReplyTray } from './reply-tray';
 import { postFontCallScript, type FontLoader } from './typography';
 import { badgeText, parseUnreadCount, unreadPillIndices, unreadText, type UnreadCount } from './unread';
 import {
@@ -167,6 +169,8 @@ export interface DeckOptions {
   /** shared/skins.json (skins.ts). */
   skins: SkinData;
   prefsPath: string;
+  /** Where 𝕏's API key and tokens go, encrypted (the Replies sheet). */
+  secretsPath: string;
   prefs: Prefs;
   userAgent: string;
   icon: string | undefined;
@@ -290,6 +294,8 @@ export class Deck {
   private renamingColumnId: number | null = null;
   private isShortcutsOpen = false;
   private isSkinsOpen = false;
+  private isRepliesOpen = false;
+  private readonly replyTray: ReplyTray;
   /**
    * The Go to Column or Search sheet (Ctrl+K), while it is open, and the page that had the keyboard
    * before (null when it was the host page), which gets it back on Cancel.
@@ -400,6 +406,18 @@ export class Deck {
     } else {
       this.entries = options.config.columns.map((column) => this.newEntry(column));
     }
+
+    this.replyTray = new ReplyTray({
+      configDirectory: options.configDirectory,
+      secretsPath: options.secretsPath,
+      icon: options.icon,
+      parent: this.window,
+      accounts: () => this.replyAccounts(),
+      sessionFor: (key) => this.prepareSession(partitionFor(key)),
+      onChange: () => {
+        if (this.mode === 'deck' && !this.window.isDestroyed()) this.sendState();
+      },
+    });
 
     this.registerIpc();
     nativeTheme.on('updated', this.onNativeThemeUpdated);
@@ -579,10 +597,15 @@ export class Deck {
         this.activeColumnId = entry.id;
         if (index !== 0) this.revealColumnId = entry.id;
       }
-      // Development aid (README): open the Skins sheet right away, for captures.
+      // Development aid (README): open the Skins or Replies sheet right away, for captures.
       if (!app.isPackaged && process.env.XDECK_OPEN_SHEET === 'skins') {
         setTimeout(() => {
           this.openSkins();
+        }, 0);
+      }
+      if (!app.isPackaged && process.env.XDECK_OPEN_SHEET === 'replies') {
+        setTimeout(() => {
+          this.openReplies();
         }, 0);
       }
     }
@@ -912,6 +935,7 @@ export class Deck {
       this.columnsDraft !== null ||
       this.isShortcutsOpen ||
       this.isSkinsOpen ||
+      this.isRepliesOpen ||
       this.renamingColumnId !== null ||
       this.quickSearch !== null
     );
@@ -1051,6 +1075,14 @@ export class Deck {
           this.openLinkInNewColumn(sourceId, link);
         },
       });
+      if (parsePostUrl(link) !== null) {
+        template.push({
+          label: 'Add to Replies',
+          click: () => {
+            this.replyTray.addThread(link);
+          },
+        });
+      }
       const showsAccount = this.deckAccounts().length > 1;
       const targets = this.entries.filter((entry) => entry.id !== sourceId && entry.view !== null);
       if (targets.length > 0) {
@@ -1407,6 +1439,8 @@ export class Deck {
           })),
           dialog: this.columnsDialogState(),
           rename: renaming === undefined ? null : { id: renaming.id, title: columnTitle(renaming.column) },
+          replies: this.isRepliesOpen ? this.replyTray.sheet() : null,
+          replyCount: this.replyTray.count,
           quickSearch: this.quickSearchState(),
           undo:
             this.removedColumn === null
@@ -1551,6 +1585,35 @@ export class Deck {
         this.isSkinsOpen = false;
         this.sendState();
         this.layoutViews();
+        break;
+      case 'replies-open':
+        this.openReplies();
+        break;
+      case 'replies-close':
+        this.isRepliesOpen = false;
+        this.sendState();
+        this.layoutViews();
+        break;
+      case 'replies-find':
+      case 'replies-copy':
+      case 'replies-paste':
+      case 'replies-add':
+      case 'replies-set-key':
+      case 'replies-remove-key':
+      case 'replies-settings':
+      case 'replies-cap':
+      case 'replies-account':
+      case 'replies-client-id':
+      case 'replies-connect':
+      case 'replies-disconnect':
+      case 'post-edit':
+      case 'post-publish':
+      case 'post-open':
+      case 'post-done':
+      case 'reply-edit':
+      case 'reply-open':
+      case 'reply-done':
+        if (this.isRepliesOpen) void this.replyTray.handle(action);
         break;
       case 'set-skin':
         if (isSkinId(this.options.skins, action.skin)) this.setSkin(action.skin);
@@ -2173,6 +2236,7 @@ export class Deck {
     };
     this.isShortcutsOpen = false;
     this.isSkinsOpen = false;
+    this.isRepliesOpen = false;
     // Opened with Ctrl+E from a page, the keyboard has to move to the dialog.
     this.host.webContents.focus();
     this.sendState();
@@ -2193,6 +2257,25 @@ export class Deck {
     this.host.webContents.focus();
     this.sendState();
     this.layoutViews();
+  }
+
+  private openReplies(): void {
+    if (this.mode !== 'deck' || this.isSheetOpen) return;
+    this.isRepliesOpen = true;
+    this.host.webContents.focus();
+    this.sendState();
+    this.layoutViews();
+  }
+
+  /** The deck's 𝕏 accounts, by their @name once they're signed in. */
+  private replyAccounts(): { key: string; name: string }[] {
+    const accounts: { key: string; name: string }[] = [];
+    for (const { column } of this.entries) {
+      const key = accountKey(column);
+      if (!isXColumn(column) || accounts.some((item) => item.key === key)) continue;
+      accounts.push({ key, name: this.handleFor(column) ?? 'Default' });
+    }
+    return accounts;
   }
 
   private closeColumnsDialog(): void {

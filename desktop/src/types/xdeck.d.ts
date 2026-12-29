@@ -171,6 +171,10 @@ declare namespace XDeckIpc {
         dialog: ColumnsDialog | null;
         /** The Rename Column sheet, while it is open: the column and its current name. */
         rename: { id: number; title: string } | null;
+        /** The Replies sheet, while it's open. */
+        replies: RepliesSheet | null;
+        /** How many chosen replies wait, for the toolbar's Replies button. */
+        replyCount: number;
         /** The Go to Column or Search sheet (Ctrl+K), while it is open. */
         quickSearch: QuickSearch | null;
         /** The Undo toast after Remove Column: the removed column's name. */
@@ -279,6 +283,74 @@ declare namespace XDeckIpc {
     error: string | null;
   }
 
+  /** A thread on the Replies sheet, with its reply. */
+  interface ReplyCard {
+    id: string;
+    name: string;
+    /** "@name", or null when unknown. */
+    handle: string | null;
+    /** "3h · 223 replies · 1.2K likes · 77K views" */
+    detail: string;
+    text: string;
+    why: string;
+    reply: string;
+    /** As 𝕏 counts it. */
+    length: number;
+    clip: string;
+    /** Whoever chose it looked at the profile and it has no "Automated" label. */
+    isProfileChecked: boolean;
+  }
+
+  /** A post of the user's own, waiting. */
+  interface PostCard {
+    id: string;
+    text: string;
+    length: number;
+    why: string;
+    clip: string;
+    /** "$0.015", or null when it can't go out by the API (a file to attach, no connected account). */
+    price: string | null;
+    /** It was sent and 𝕏's answer never came: it may be up. */
+    isUnknown: boolean;
+    isPublishing: boolean;
+  }
+
+  interface RepliesSheet {
+    cards: ReplyCard[];
+    posts: PostCard[];
+    /** Threads found that nobody has chosen from yet. */
+    foundCount: number;
+    /** Copy for Claude has something to hand over. */
+    canCopy: boolean;
+    /** Chosen threads that got too old and left the list on their own. */
+    agedCount: number;
+    /** "$0.16 of $5.00 spent in the last 31 days", and the share of it from 0 to 1. */
+    spent: string;
+    spentShare: number;
+    /** The user's limit, in dollars. */
+    capDollars: number;
+    /** "Up to $0.16 each time" */
+    runCost: string;
+    hasKey: boolean;
+    canSearch: boolean;
+    isSearching: boolean;
+    /** The deck's accounts by key, and the one replies open with. */
+    accounts: { key: string; name: string }[];
+    account: string;
+    clientId: string;
+    /** The callback address to register in 𝕏's developer console. */
+    callbackUrl: string;
+    /** The @name connected to publish as, for the account chosen; null for none. */
+    connectedAs: string | null;
+    searches: string;
+    minReplies: number;
+    maxAgeHours: number;
+    criteria: string;
+    message: { text: string; isError: boolean } | null;
+    /** replies.json couldn't be read: nothing here works until it's fixed. */
+    isBroken: boolean;
+  }
+
   interface Notice {
     kind: 'working' | 'done' | 'failed';
     text: string;
@@ -326,6 +398,34 @@ declare namespace XDeckIpc {
     | { type: 'shortcuts-close' }
     | { type: 'skins-open' }
     | { type: 'skins-close' }
+    | { type: 'replies-open' }
+    | { type: 'replies-close' }
+    | { type: 'replies-find' }
+    /** Copies the threads that need a reply, to write them elsewhere. */
+    | { type: 'replies-copy' }
+    /** Adds the batch on the clipboard. */
+    | { type: 'replies-paste' }
+    /** Adds a thread by its address, or a post of the user's own when url is empty. */
+    | { type: 'replies-add'; url: string; text: string }
+    | { type: 'replies-set-key'; key: string }
+    | { type: 'replies-remove-key' }
+    | { type: 'replies-settings'; searches: string; minReplies: number; maxAgeHours: number; criteria: string }
+    | { type: 'replies-cap'; dollars: number }
+    | { type: 'replies-account'; account: string }
+    | { type: 'replies-client-id'; clientId: string }
+    /** 𝕏's own page to allow publishing as the chosen account. */
+    | { type: 'replies-connect' }
+    | { type: 'replies-disconnect' }
+    | { type: 'post-edit'; id: string; text: string }
+    /** Publishes it by the API; the price is the one the button showed. */
+    | { type: 'post-publish'; id: string; text: string; price: string }
+    | { type: 'post-open'; id: string }
+    | { type: 'post-done'; id: string; result: 'posted' | 'skipped' }
+    | { type: 'reply-edit'; id: string; text: string }
+    /** 𝕏's own reply window with the text in it, or the thread. The user posts there. */
+    | { type: 'reply-open'; id: string; page: 'reply' | 'thread' }
+    /** Takes the thread off the list; automated hides the account for good. */
+    | { type: 'reply-done'; id: string; result: 'posted' | 'skipped' | 'automated' }
     | { type: 'set-skin'; skin: string }
     /** A locked skin stores it; Day/Night set Appearance. */
     | { type: 'set-variant'; variant: string }
