@@ -32,6 +32,7 @@ describe('columnScripts', () => {
       'global',
       'detectMediaOverlay',
       'findThemeColor',
+      'findAvatar',
       'hideBottomBar',
       'videoDownload',
       'applyTheme',
@@ -45,7 +46,7 @@ describe('columnScripts', () => {
       columnScripts({ ...column, type: 'forYou', showsSideHeader: true, hideAds: true }).map(
         (script) => script.name,
       ),
-    ).toEqual(['skeleton', 'global', 'detectMediaOverlay', 'findThemeColor', 'hideBottomBar', 'videoDownload', 'applyTheme', 'applySkin', 'applyPostFont', 'hideAds', 'clickForYouTab']);
+    ).toEqual(['skeleton', 'global', 'detectMediaOverlay', 'findThemeColor', 'findAvatar', 'hideBottomBar', 'videoDownload', 'applyTheme', 'applySkin', 'applyPostFont', 'hideAds', 'clickForYouTab']);
     expect(columnScripts({ ...column, type: 'custom', isXColumn: false }).map((script) => script.name)).toEqual([
       'skeleton',
       'global',

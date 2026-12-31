@@ -6,6 +6,7 @@ struct WebViewMessage: Decodable {
 
     enum MessageType: String, Decodable {
         case userName
+        case avatar
         case themeColor
         case mediaOverlay
         case downloadVideo

@@ -2,6 +2,12 @@ import SwiftUI
 import WebKit
 import AppKit
 
+/// What the menu's Reply Later carries.
+private struct ReplyLaterChoice {
+    let url: URL
+    let text: String
+}
+
 /// A web view that says when it gets the keyboard, so the deck knows which column is active, and
 /// lets the menu bar see shortcuts before the page does. Sideways scrolling goes on to the row of
 /// columns when the page has nowhere left to scroll that way (from XDeck, by morishin).
@@ -9,18 +15,21 @@ final class DeckWebView: WKWebView {
     var onBecomeFirstResponder: (() -> Void)?
     /// The 𝕏 link under the last right click (the page reports it before WebKit builds its menu).
     var contextLinkURL: URL?
+    /// The post under it, wherever in the post the click was, and what it says.
+    var contextPost: (url: URL, text: String)?
     /// The other columns a link can be opened in, for the "Open Link in Column" submenu.
     var linkTargets: [LinkTarget] = []
     /// Opens a link in a column (nil: a new one, right after this column).
     var onOpenLink: ((URL, UUID?) -> Void)?
-    /// Puts a post's link in the Replies tray.
-    var onAddReply: ((URL) -> Void)?
+    /// Puts a post in the Reply Later list.
+    var onAddReply: ((URL, String) -> Void)?
 
     /// Links to 𝕏 pages get "Open Link in New Column" and "Open Link in Column ▸" at the top of
     /// WebKit's menu. "Open Link in New Window" goes: the deck has no windows to open it in.
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
         menu.items.removeAll { $0.identifier?.rawValue == "WKMenuItemIdentifierOpenLinkInNewWindow" }
+        addReplyLater(to: menu)
         guard let url = contextLinkURL, onOpenLink != nil,
               menu.items.contains(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierCopyLink" })
         else { return }
@@ -43,12 +52,6 @@ final class DeckWebView: WKWebView {
             column.submenu = submenu
             items.append(column)
         }
-        if onAddReply != nil, ReplyText.parsePostURL(url.absoluteString) != nil {
-            let reply = NSMenuItem(title: "Add to Replies", action: #selector(addReplyFromMenu(_:)), keyEquivalent: "")
-            reply.target = self
-            reply.representedObject = url
-            items.append(reply)
-        }
         let browser = NSMenuItem(
             title: "Open Link in Browser", action: #selector(openLinkInBrowser(_:)), keyEquivalent: "")
         browser.target = self
@@ -60,9 +63,22 @@ final class DeckWebView: WKWebView {
         }
     }
 
+    /// Reply Later, for a link to a post or anywhere on a post. Under the link's own items, if any.
+    private func addReplyLater(to menu: NSMenu) {
+        guard onAddReply != nil else { return }
+        let link = contextLinkURL.flatMap { ReplyText.parsePostURL($0.absoluteString) == nil ? nil : $0 }
+        guard let url = contextPost?.url ?? link else { return }
+        let item = NSMenuItem(title: "Reply Later", action: #selector(addReplyFromMenu(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = ReplyLaterChoice(url: url, text: contextPost?.text ?? "")
+        if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
+        menu.insertItem(item, at: 0)
+    }
+
     override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
         super.didCloseMenu(menu, with: event)
         contextLinkURL = nil
+        contextPost = nil
     }
 
     @objc private func openLinkFromMenu(_ sender: NSMenuItem) {
@@ -71,8 +87,8 @@ final class DeckWebView: WKWebView {
     }
 
     @objc private func addReplyFromMenu(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL else { return }
-        onAddReply?(url)
+        guard let choice = sender.representedObject as? ReplyLaterChoice else { return }
+        onAddReply?(choice.url, choice.text)
     }
 
     @objc private func openLinkInBrowser(_ sender: NSMenuItem) {
@@ -263,7 +279,7 @@ struct WebView: NSViewRepresentable {
     /// Opens a right-clicked 𝕏 link in a column (nil: a new one). Without it the menu stays WebKit's.
     var onOpenLink: ((URL, UUID?) -> Void)? = nil
     /// Puts a right-clicked post's link in the Replies tray (only its address).
-    var onAddReply: ((URL) -> Void)? = nil
+    var onAddReply: ((URL, String) -> Void)? = nil
 
     func makeNSView(context: Context) -> DeckWebView {
         let configuration = makeConfiguration?() ?? WKWebViewConfiguration()
@@ -626,8 +642,10 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
             return
         }
         if message.name == WebViewConfigurations.contextLinkHandlerName {
-            let link = (message.body as? String).flatMap { URL(string: $0) }
-            (message.webView as? DeckWebView)?.contextLinkURL = link.flatMap(Self.xLink)
+            guard let webView = message.webView as? DeckWebView, let body = message.body as? [String: String] else { return }
+            webView.contextLinkURL = body["link"].flatMap { URL(string: $0) }.flatMap(Self.xLink)
+            let post = body["post"].flatMap { ReplyText.parsePostURL($0) == nil ? nil : URL(string: $0) }
+            webView.contextPost = post.map { ($0, body["text"] ?? "") }
             return
         }
         guard message.name == WebViewConfigurations.handlerName,
@@ -638,6 +656,11 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
             #if DEBUG
             print("[WKScriptMessage] \(body)")
             #endif
+            return
+        }
+        // Straight there: the binding keeps only the last message of the columns.
+        if let photo = AccountPhotos.message(body) {
+            AccountPhotos.shared.receive(name: photo.name, source: photo.source)
             return
         }
         owner.messageFromWebView = body

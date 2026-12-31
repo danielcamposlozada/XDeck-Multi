@@ -114,6 +114,10 @@ struct ReplyThread: Codable, Identifiable, Equatable {
     var isManual: Bool?
     /// The pictures and videos that go with the reply, by their names in replies-media.
     var files: [String]? = nil
+    /// The account key this one goes out with; nil for the main account.
+    var account: String? = nil
+    /// The @name it was posted with, once it was.
+    var postedAs: String? = nil
     var status: Status
 
     /// When a post was written: 𝕏's ids start with it.
@@ -158,6 +162,8 @@ struct OwnPost: Codable, Identifiable, Equatable {
     var addedAt: String
     /// Like a thread's.
     var files: [String]? = nil
+    var account: String? = nil
+    var postedAs: String? = nil
     /// It went to the API and may be up: put back, it can't be published again from here.
     var wasSent: Bool? = nil
     var status: Status
@@ -195,8 +201,9 @@ struct ReplyStore: Codable, Equatable {
     var maxAgeHours = ReplyLimits.defaultMaxAgeHours
     /// How to choose the threads, in the user's or Claude's words. Goes along with Copy for Claude.
     var criteria = ""
-    /// The account key replies open with.
-    var account = ""
+    /// The key of the account the user usually replies from. Only the user sets it; nil until then, so
+    /// the sheet asks. (Up to 1.17 `account` kept the last one used, which isn't the same.)
+    var mainAccount: String? = nil
     /// The Client ID of the user's app in 𝕏's developer console, to connect accounts. Not a secret.
     var clientId = ""
     var threads: [ReplyThread] = []
@@ -278,8 +285,10 @@ struct ReplyStore: Codable, Equatable {
             hiddenHandles.removeAll { $0 == handle }
             threads[index].isManual = true
             threads[index].status = .open
+            threads[index].postedAs = nil
         } else if let index = posts.firstIndex(where: { $0.id == id }) {
             posts[index].status = posts[index].wasSent == true ? .unknown : .open
+            posts[index].postedAs = nil
         }
     }
 
@@ -370,7 +379,7 @@ extension ReplyStore {
         store.criteria = ReplyText.clean(object["criteria"], ReplyLimits.maxCriteria)
         store.capDollars = (ReplyText.isBool(object["capDollars"]) ? nil : object["capDollars"] as? Double)
             .flatMap(ReplyText.cap) ?? ReplyLimits.defaultCapDollars
-        store.account = object["account"] as? String ?? ""
+        store.mainAccount = object["mainAccount"] as? String
         store.clientId = ReplyText.clientID(object["clientId"] as? String ?? "")
         store.hiddenHandles = (object["hiddenHandles"] as? [String] ?? [])
             .map { ReplyText.normalizeHandle($0).lowercased() }.filter { !$0.isEmpty }
@@ -387,10 +396,11 @@ extension ReplyStore {
 // MARK: - Adding by hand
 
 extension ReplyStore {
-    /// A thread the user picked, by its address alone (nothing is read from 𝕏), with or without the
-    /// reply. One already in the list goes to the top. False when it isn't a post's address.
-    mutating func addThread(url: String, reply: String, now: Date) -> Bool {
+    /// A thread the user picked, by its address, with or without the reply; and what the post says, when
+    /// it was picked on the post itself. One already in the list goes to the top. False when it isn't a post's address.
+    mutating func addThread(url: String, reply: String, now: Date, saying said: String = "") -> Bool {
         guard let post = ReplyText.parsePostURL(url) else { return false }
+        let said = ReplyText.clean(said, ReplyLimits.maxText)
         let reply = ReplyText.clean(reply, ReplyLimits.maxReply)
         if let index = threads.firstIndex(where: { $0.id == post.id }) {
             if !reply.isEmpty {
@@ -401,12 +411,14 @@ extension ReplyStore {
             threads[index].isSent = false
             threads[index].authorCheck = .checked
             if threads[index].handle.isEmpty { threads[index].handle = post.handle }
+            if threads[index].text.isEmpty { threads[index].text = said }
+            threads[index].postedAs = nil
             threads[index].priority = ReplyLimits.manualPriority
             threads[index].status = .open
             return true
         }
         threads.append(ReplyThread(
-            id: post.id, handle: post.handle, name: "", authorId: "", text: "", foundAt: ReplyDate.string(now),
+            id: post.id, handle: post.handle, name: "", authorId: "", text: said, foundAt: ReplyDate.string(now),
             replies: nil, reposts: nil, likes: nil, views: nil, authorCheck: .checked, reply: reply,
             isEdited: !reply.isEmpty, clip: "", why: "", priority: ReplyLimits.manualPriority, isSent: false,
             isManual: true, status: .open))
@@ -817,5 +829,42 @@ enum ReplyText {
             }
         }
         return length
+    }
+}
+
+// MARK: - Accounts and what was posted
+
+/// An account of the deck, as the Replies sheet shows it.
+struct ReplyAccount: Identifiable, Equatable {
+    let key: String
+    /// Without the @; nil until it has signed in.
+    let handle: String?
+    let fallbackName: String
+    var id: String { key }
+    var name: String { handle.map { "@\($0)" } ?? fallbackName }
+}
+
+enum ReplyAccounts {
+    /// The account the user chose as the main one, or the only one there is. nil: the user has to say.
+    static func main(_ key: String?, in accounts: [ReplyAccount]) -> ReplyAccount? {
+        accounts.first { $0.key == key } ?? (accounts.count == 1 ? accounts.first : nil)
+    }
+
+    /// The account a draft goes out with: its own, or the main one. Never a guess.
+    static func account(of key: String?, main: String?, in accounts: [ReplyAccount]) -> ReplyAccount? {
+        accounts.first { $0.key == key && key != nil } ?? self.main(main, in: accounts)
+    }
+}
+
+enum PostedReply {
+    /// The post `handle` published since `date`, among the links of 𝕏's page. A post's id has its time.
+    static func find(in links: [String], by handle: String, since date: Date) -> URL? {
+        for link in links {
+            guard let post = ReplyText.parsePostURL(link), post.handle.lowercased() == handle.lowercased(),
+                  let id = Int64(post.id) else { continue }
+            let time = Double(id >> 22) / 1000 + 1_288_834_974.657
+            if time > date.timeIntervalSince1970 { return URL(string: "https://x.com/\(post.handle)/status/\(post.id)") }
+        }
+        return nil
     }
 }

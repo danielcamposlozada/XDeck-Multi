@@ -20,7 +20,9 @@ final class ReplyTray: ObservableObject {
     @Published private(set) var isSearching = false
     /// The post being sent; one at a time.
     @Published private(set) var publishingID: String?
-    /// Opened in 𝕏's window since the app started: their cards ask whether they were posted.
+    /// 𝕏's page for the draft being posted, over the list.
+    @Published private(set) var composer: ReplyComposer?
+    /// Left 𝕏's page without a sign of the post: their cards ask whether they were posted.
     @Published private(set) var openedIDs: Set<String> = []
     /// replies.json couldn't be read: nothing works until it's fixed.
     @Published private(set) var isBroken = false
@@ -29,7 +31,8 @@ final class ReplyTray: ObservableObject {
     private let window = XWindow()
     /// The last card taken off the list, for Undo.
     private var lastFinished: String?
-    private var attaching: Task<Void, Never>?
+    /// The name each draft was last opened with.
+    private var openedAs: [String: String] = [:]
     private var hasLoadedSecrets = false
 
     init() {
@@ -142,8 +145,20 @@ final class ReplyTray: ObservableObject {
         saveQuietly()
     }
 
-    func setAccount(_ key: String) {
-        store.account = key
+    /// The account the user usually replies from. Nothing else changes it.
+    func setMainAccount(_ key: String) {
+        store.mainAccount = key
+        saveQuietly()
+    }
+
+    /// The account of one draft; the main one again with its key.
+    func setAccount(_ key: String, of id: String) {
+        let own = key == store.mainAccount ? nil : key
+        if let index = store.threads.firstIndex(where: { $0.id == id }) {
+            store.threads[index].account = own
+        } else if let index = store.posts.firstIndex(where: { $0.id == id }) {
+            store.posts[index].account = own
+        }
         saveQuietly()
     }
 
@@ -211,6 +226,13 @@ final class ReplyTray: ObservableObject {
         return nil
     }
 
+    /// Reply Later, on a post's menu.
+    func addPost(at url: URL, saying text: String) {
+        guard !isBroken, store.addThread(url: url.absoluteString, reply: "", now: Date(), saying: text) else { return }
+        message = nil
+        saveQuietly()
+    }
+
     func editReply(_ id: String, _ text: String) {
         let text = String(text.prefix(ReplyLimits.maxReply))
         // An empty reply would take the card away while it's being rewritten.
@@ -222,25 +244,45 @@ final class ReplyTray: ObservableObject {
         saveQuietly()
     }
 
-    func openReply(_ id: String, accountKey: String) {
+    func openReply(_ id: String, as account: ReplyAccount) {
         guard let thread = store.threads.first(where: { $0.id == id }) else { return }
-        openedIDs.insert(id)
-        openComposer(thread.replyIntentURL, files: thread.files ?? [], accountKey: accountKey, title: "Reply")
+        openComposer(id, isReply: true, url: thread.replyIntentURL, files: thread.files ?? [], account: account)
     }
 
-    /// 𝕏's window with the text in it, and then the files. The user posts it there.
-    private func openComposer(_ url: URL, files: [String], accountKey: String, title: String) {
-        attaching?.cancel()
-        let webView = window.open(url, accountKey: accountKey, title: title)
+    /// 𝕏's page with the text in it, and then the files. The user posts it there.
+    private func openComposer(_ id: String, isReply: Bool, url: URL, files: [String], account: ReplyAccount) {
+        composer?.close()
         message = nil
-        guard !files.isEmpty else { return }
-        message = Message(text: "Adding the files in 𝕏’s window…")
-        attaching = Task { [weak self] in
-            let isAttached = await ReplyAttacher.attach(files, to: webView)
-            guard !Task.isCancelled else { return }
-            self?.message = isAttached ? nil : Message(
-                text: "𝕏’s window didn’t take the files. Add them there with its picture button.", isError: true)
+        openedAs[id] = account.name
+        composer = ReplyComposer(
+            draftID: id, isReply: isReply, url: url, files: files, account: account
+        ) { [weak self] _ in self?.markPosted(id, isReply: isReply) }
+    }
+
+    /// 𝕏 shows the new post: the draft is done. Its page stays until the user goes back.
+    private func markPosted(_ id: String, isReply: Bool) {
+        if isReply { finishThread(id, status: .posted) } else { finishPost(id, status: .posted) }
+        message = Message(text: "Posted as \(openedAs[id] ?? "").")
+    }
+
+    /// Back to the drafts. Without a sign of the post, its card asks.
+    func closeComposer() {
+        guard let composer else { return }
+        composer.close()
+        if case .posted = composer.phase {} else if composer.hasLeft { openedIDs.insert(composer.draftID) }
+        self.composer = nil
+    }
+
+    /// "Did it post?" answered on 𝕏's page.
+    func confirmPosted() {
+        guard let composer else { return }
+        if composer.isReply {
+            finishThread(composer.draftID, status: .posted)
+        } else {
+            finishPost(composer.draftID, status: .posted)
         }
+        composer.close()
+        self.composer = nil
     }
 
     // MARK: Files
@@ -310,6 +352,7 @@ final class ReplyTray: ObservableObject {
         guard let index = store.threads.firstIndex(where: { $0.id == id }) else { return }
         reportFinished(id)
         store.threads[index].status = status
+        store.threads[index].postedAs = status == .posted ? openedAs[id] : nil
         if isAutomated { store.hideAutomated(store.threads[index].handle) }
         saveQuietly()
     }
@@ -323,16 +366,16 @@ final class ReplyTray: ObservableObject {
         saveQuietly()
     }
 
-    func openPost(_ id: String, accountKey: String) {
+    func openPost(_ id: String, as account: ReplyAccount) {
         guard let post = store.posts.first(where: { $0.id == id }) else { return }
-        openedIDs.insert(id)
-        openComposer(post.intentURL, files: post.files ?? [], accountKey: accountKey, title: "Post")
+        openComposer(id, isReply: false, url: post.intentURL, files: post.files ?? [], account: account)
     }
 
     func finishPost(_ id: String, status: OwnPost.Status) {
         guard publishingID != id, let index = store.posts.firstIndex(where: { $0.id == id }) else { return }
         reportFinished(id)
         store.posts[index].status = status
+        store.posts[index].postedAs = status == .posted ? openedAs[id] : nil
         saveQuietly()
     }
 
@@ -361,45 +404,21 @@ final class ReplyTray: ObservableObject {
     }
 }
 
-/// 𝕏's own page in a window of its own, signed in as an account of the deck. The app does one thing in
-/// it: puts the files of the reply in the post being written (`ReplyAttacher`).
+/// 𝕏's own page, signed in as an account of the deck. Links out of 𝕏 open in the browser.
 @MainActor
-final class XWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
-    private var window: NSWindow?
-    private var onCallback: (@MainActor (URL) -> Void)?
-
-    /// With `onCallback`, the window closes when 𝕏 sends it to the callback address.
-    @discardableResult
-    func open(
-        _ url: URL, accountKey: String, title: String, onCallback: (@MainActor (URL) -> Void)? = nil
-    ) -> WKWebView {
-        window?.close()
+class XPage: NSObject, WKNavigationDelegate, WKUIDelegate {
+    func makeWebView(accountKey: String) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = AccountSessions.dataStore(for: accountKey)
         let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 760), configuration: configuration)
         webView.customUserAgent = WebView.safariUserAgent
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        let window = NSWindow(
-            contentRect: webView.frame, styleMask: [.titled, .closable, .resizable, .miniaturizable],
-            backing: .buffered, defer: false)
-        window.title = title
-        window.isReleasedWhenClosed = false
-        window.contentView = webView
-        window.delegate = self
-        window.center()
-        self.window = window
-        self.onCallback = onCallback
-        webView.load(URLRequest(url: url))
-        window.makeKeyAndOrderFront(nil)
         return webView
     }
 
-    func windowWillClose(_ notification: Notification) {
-        guard notification.object as? NSWindow === window else { return }
-        window = nil
-        onCallback = nil
-    }
+    /// Whether the address was 𝕏's answer to Connect Account, which isn't a page to show.
+    func takeCallback(_ url: URL) -> Bool { false }
 
     func webView(
         _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
@@ -409,10 +428,8 @@ final class XWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDeleg
             decisionHandler(.allow)
             return
         }
-        if XAuthorization.isCallback(url), let report = onCallback {
+        if takeCallback(url) {
             decisionHandler(.cancel)
-            window?.close()
-            report(url)
             return
         }
         if Coordinator.xLink(url) != nil || url.scheme == "about" {
@@ -442,5 +459,43 @@ final class XWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDeleg
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         completionHandler(panel.runModal() == .OK ? panel.urls : nil)
+    }
+}
+
+/// 𝕏's page in a window of its own: a thread to look at, or Connect Account.
+@MainActor
+final class XWindow: XPage, NSWindowDelegate {
+    private var window: NSWindow?
+    private var onCallback: (@MainActor (URL) -> Void)?
+
+    /// With `onCallback`, the window closes when 𝕏 sends it to the callback address.
+    func open(_ url: URL, accountKey: String, title: String, onCallback: (@MainActor (URL) -> Void)? = nil) {
+        window?.close()
+        let webView = makeWebView(accountKey: accountKey)
+        let window = NSWindow(
+            contentRect: webView.frame, styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            backing: .buffered, defer: false)
+        window.title = title
+        window.isReleasedWhenClosed = false
+        window.contentView = webView
+        window.delegate = self
+        window.center()
+        self.window = window
+        self.onCallback = onCallback
+        webView.load(URLRequest(url: url))
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard notification.object as? NSWindow === window else { return }
+        window = nil
+        onCallback = nil
+    }
+
+    override func takeCallback(_ url: URL) -> Bool {
+        guard XAuthorization.isCallback(url), let report = onCallback else { return false }
+        window?.close()
+        report(url)
+        return true
     }
 }

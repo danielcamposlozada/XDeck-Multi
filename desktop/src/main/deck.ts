@@ -412,6 +412,7 @@ export class Deck {
       secretsPath: options.secretsPath,
       icon: options.icon,
       parent: this.window,
+      readComposerScript: options.library.readComposer,
       accounts: () => this.replyAccounts(),
       sessionFor: (key) => this.prepareSession(partitionFor(key)),
       onChange: () => {
@@ -1053,21 +1054,33 @@ export class Deck {
       if (decision === 'external') void shell.openExternal(event.url);
     });
     contents.on('context-menu', (_event, params) => {
-      this.showPageMenu(contents, params);
+      void this.showPageMenu(contents, params);
     });
     return view;
   }
 
   /**
    * Right click in a column's page: for links, Open Link in New Column and Open Link in Column ▸
-   * (X pages only), Open Link in Browser and Copy Link; Copy for selected text.
+   * (X pages only), Open Link in Browser and Copy Link; Copy for selected text. Anywhere on a post,
+   * Reply Later.
    */
-  private showPageMenu(contents: WebContents, params: ContextMenuParams): void {
+  private async showPageMenu(contents: WebContents, params: ContextMenuParams): Promise<void> {
+    const post = await this.postAt(contents, params);
+    if (contents.isDestroyed()) return;
     const info = this.pages.get(contents.id);
     if (info?.kind !== 'column' || this.mode !== 'deck') return;
     const sourceId = info.id;
     const link = params.linkURL;
     const template: Electron.MenuItemConstructorOptions[] = [];
+    if (post !== null) {
+      template.push({
+        label: 'Reply Later',
+        click: () => {
+          this.replyTray.addThread(post.url, post.text);
+        },
+      });
+      if (isWebUrl(link)) template.push({ type: 'separator' });
+    }
     if (isXLink(link)) {
       template.push({
         label: 'Open Link in New Column',
@@ -1075,14 +1088,6 @@ export class Deck {
           this.openLinkInNewColumn(sourceId, link);
         },
       });
-      if (parsePostUrl(link) !== null) {
-        template.push({
-          label: 'Add to Replies',
-          click: () => {
-            this.replyTray.addThread(link);
-          },
-        });
-      }
       const showsAccount = this.deckAccounts().length > 1;
       const targets = this.entries.filter((entry) => entry.id !== sourceId && entry.view !== null);
       if (targets.length > 0) {
@@ -1125,6 +1130,26 @@ export class Deck {
       template.push({ role: 'copy' });
     }
     if (template.length > 0) Menu.buildFromTemplate(template).popup();
+  }
+
+  /** The post under a right click (shared/scripts/findPost.js), or the one its link goes to. */
+  private async postAt(contents: WebContents, params: ContextMenuParams): Promise<{ url: string; text: string } | null> {
+    const linked = isXLink(params.linkURL) && parsePostUrl(params.linkURL) !== null ? params.linkURL : null;
+    const fallback = linked === null ? null : { url: linked, text: '' };
+    if (!isXLink(contents.getURL())) return fallback;
+    const zoom = contents.getZoomFactor();
+    const place = `${Math.round(params.x / zoom)}, ${Math.round(params.y / zoom)}`;
+    try {
+      const found: unknown = await Promise.race([
+        contents.executeJavaScript(`(${this.options.library.findPost})(document.elementFromPoint(${place}))`),
+        // A page that's busy must not keep the menu from opening.
+        new Promise((resolve) => setTimeout(resolve, 400, null)),
+      ]);
+      if (!isRecord(found) || typeof found.url !== 'string' || parsePostUrl(found.url) === null) return fallback;
+      return { url: found.url, text: typeof found.text === 'string' ? found.text : '' };
+    } catch {
+      return fallback;
+    }
   }
 
   /** A column for the link right after the one it was in, with the same account. */
@@ -1591,6 +1616,7 @@ export class Deck {
         break;
       case 'replies-close':
         this.isRepliesOpen = false;
+        this.replyTray.closeComposer();
         this.sendState();
         this.layoutViews();
         break;
@@ -1617,6 +1643,12 @@ export class Deck {
       case 'reply-drop-files':
       case 'reply-remove-file':
       case 'reply-put-back':
+      case 'composer-bounds':
+      case 'composer-back':
+      case 'composer-posted':
+      case 'composer-view':
+      case 'composer-retry':
+      case 'composer-show-files':
         if (this.isRepliesOpen) void this.replyTray.handle(action);
         break;
       case 'set-skin':
@@ -2241,6 +2273,7 @@ export class Deck {
     this.isShortcutsOpen = false;
     this.isSkinsOpen = false;
     this.isRepliesOpen = false;
+    this.replyTray.closeComposer();
     // Opened with Ctrl+E from a page, the keyboard has to move to the dialog.
     this.host.webContents.focus();
     this.sendState();
@@ -2522,6 +2555,11 @@ export class Deck {
         if (url === null) return;
         this.profileUrls.set(info.accountKey, url);
         this.advance();
+        break;
+      }
+      case 'avatar': {
+        const [name = '', source = ''] = message.body.split(' ');
+        this.replyTray.photos.receive(name, source);
         break;
       }
       case 'themeColor': {

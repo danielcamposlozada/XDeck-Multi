@@ -6,8 +6,10 @@ import {
   DEFAULT_CAP_DOLLARS,
   SPEND_WINDOW_DAYS,
   agedCount,
+  ComposerWatch,
   capMicros,
   chosenThreads,
+  draftAccount,
   dollars,
   emptyStore,
   exportThreads,
@@ -19,8 +21,10 @@ import {
   importSummary,
   importThreads,
   looksAutomated,
+  mainAccount,
   parseCap,
   parsePostUrl,
+  photoUrl,
   parseStore,
   postCostMicros,
   postIntentUrl,
@@ -421,5 +425,95 @@ describe('files and Finished', () => {
     post.wasSent = true;
     putBack(store, post.id);
     expect(post.status).toBe('unknown');
+  });
+});
+
+describe('accounts', () => {
+  const accounts = [
+    { key: 'game', name: '@AsteroidPong' },
+    { key: '', name: '@noamxdan' },
+  ];
+
+  it('asks for the main account instead of guessing it', () => {
+    expect(mainAccount(null, accounts)).toBeNull();
+    expect(draftAccount(null, null, accounts)).toBeNull();
+    expect(mainAccount('gone', accounts)).toBeNull();
+    expect(mainAccount(null, accounts.slice(0, 1))?.key).toBe('game');
+    expect(mainAccount('', accounts)?.name).toBe('@noamxdan');
+  });
+
+  it('lets one draft go out from another account', () => {
+    expect(draftAccount(null, '', accounts)?.key).toBe('');
+    expect(draftAccount('game', '', accounts)?.key).toBe('game');
+    expect(draftAccount('gone', '', accounts)?.key).toBe('');
+  });
+
+  it('forgets the last account used before 1.18, and keeps the chosen one', () => {
+    const old = { ...emptyStore(), account: 'game' };
+    expect(parseStore(JSON.stringify(old)).mainAccount).toBeNull();
+    const store = filled({ url: `https://x.com/Ana/status/${idAt(1)}`, reply: 'a' });
+    store.mainAccount = '';
+    const thread = store.threads[0];
+    if (thread === undefined) throw new Error('No thread.');
+    thread.account = 'game';
+    expect(parseStore(serializeStore(store))).toEqual(store);
+  });
+
+  it('only takes profile photos from 𝕏', () => {
+    expect(photoUrl('https://pbs.twimg.com/profile_images/1/a_normal.jpg')).toBe('https://pbs.twimg.com/profile_images/1/a_200x200.jpg');
+    expect(photoUrl('https://pbs.twimg.com/media/a.jpg')).toBeNull();
+    expect(photoUrl('https://pbs.twimg.com.example.com/profile_images/a.jpg')).toBeNull();
+    expect(photoUrl('http://pbs.twimg.com/profile_images/a.jpg')).toBeNull();
+    expect(photoUrl('')).toBeNull();
+  });
+});
+
+describe('ComposerWatch', () => {
+  const link = (handle: string, hoursAgo: number): string => `https://x.com/${handle}/status/${idAt(hoursAgo)}`;
+  const reading = (isWriting: boolean, ...posts: string[]) => ({ isWriting, account: '@noamxdan', photo: '', posts });
+
+  it('says it was posted only with a new post by that account', () => {
+    const watch = new ComposerWatch('NoamXDan', NOW - HOUR);
+    watch.read(reading(false, link('noamxdan', 0.5)), NOW);
+    expect(watch.phase).toBe('writing');
+    watch.read(reading(true, link('noamxdan', 0.4)), NOW);
+    expect(watch.hasLeft).toBe(false);
+    // One it had before, one that was there while writing, someone else's.
+    watch.read(reading(false, link('noamxdan', 2), link('noamxdan', 0.4), link('ana', 0)), NOW);
+    expect(watch.phase).toBe('writing');
+    expect(watch.hasLeft).toBe(true);
+    expect(watch.read(reading(false, link('noamxdan', 0)), NOW + 1000)).toBe(true);
+    expect(watch.phase).toBe('posted');
+    expect(watch.postedUrl).toBe(link('noamxdan', 0));
+  });
+
+  it('asks when there’s no sign of it, and not while it’s being written', () => {
+    const watch = new ComposerWatch('noamxdan', NOW);
+    watch.read(reading(true), NOW);
+    watch.read(reading(false), NOW + 1000);
+    watch.read(reading(false), NOW + 5000);
+    expect(watch.phase).toBe('writing');
+    watch.read(reading(false), NOW + 10_000);
+    expect(watch.phase).toBe('unsure');
+    watch.read(reading(true), NOW + 11_000);
+    expect(watch.phase).toBe('writing');
+    expect(watch.hasLeft).toBe(false);
+  });
+
+  it('warns when 𝕏 is signed in as someone else', () => {
+    const watch = new ComposerWatch('AsteroidPong', NOW);
+    watch.read(reading(true), NOW);
+    expect(watch.otherName).toBe('@noamxdan');
+  });
+});
+
+describe('Reply Later', () => {
+  it('keeps what the post says, and never over what was there', () => {
+    const store = emptyStore();
+    const url = `https://x.com/Ana/status/${idAt(1)}`;
+    addThread(store, url, '', NOW);
+    addThread(store, url, '', NOW, 'Show me your game');
+    addThread(store, url, '', NOW, 'Something else');
+    expect(store.threads.map(({ handle, text }) => [handle, text])).toEqual([['Ana', 'Show me your game']]);
   });
 });

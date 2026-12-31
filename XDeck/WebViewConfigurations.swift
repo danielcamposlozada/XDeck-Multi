@@ -40,6 +40,7 @@ struct WebViewConfigurations {
     enum OnLoadScript {
         case global
         case findUserName
+        case findAvatar
         case findThemeColor
         case clickForYouTab
         case hidePostArea
@@ -68,6 +69,7 @@ struct WebViewConfigurations {
             switch self {
             case .global: return WebViewConfigurations.global
             case .findUserName: return WebViewConfigurations.findUserName
+            case .findAvatar: return WebViewConfigurations.findAvatar
             case .findThemeColor: return WebViewConfigurations.findThemeColor
             case .clickForYouTab: return WebViewConfigurations.clickForYouTab
             case .hidePostArea: return WebViewConfigurations.hidePostArea
@@ -95,7 +97,7 @@ struct WebViewConfigurations {
 
         var runAfterLoad: Bool {
             switch self {
-            case .findUserName, .findThemeColor, .clickForYouTab, .clickFollowingTab, .hideSideHeader, .hidePostArea, .hideAds, .hideBottomBar:
+            case .findUserName, .findAvatar, .findThemeColor, .clickForYouTab, .clickFollowingTab, .hideSideHeader, .hidePostArea, .hideAds, .hideBottomBar:
                 return true
             case .global, .detectMediaOverlay, .videoDownload, .applyTheme, .setTheme, .applySkin, .setSkin, .applyPostFont, .setPostFont,
                  .contextLink, .skeleton, .showSkeleton:
@@ -105,7 +107,7 @@ struct WebViewConfigurations {
     }
 
     static let handlerName = "handler";
-    /// Receives the link under a right click (`contextLink`), or "" when there's none.
+    /// Receives the link and the post under a right click (`contextLink`), each "" when there's none.
     static let contextLinkHandlerName = "contextLink"
     /// Receives whether anything under the pointer can still scroll sideways (`reportHorizontalScroll`).
     static let horizontalScrollHandlerName = "horizontalScroll"
@@ -115,8 +117,27 @@ struct WebViewConfigurations {
     private static let contextLink: String = """
         document.addEventListener('contextmenu', (event) => {
             const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
-            webkit.messageHandlers.\(Self.contextLinkHandlerName).postMessage(link ? link.href : '');
+            const post = (\(Self.findPost))(event.target);
+            webkit.messageHandlers.\(Self.contextLinkHandlerName).postMessage({
+                link: link ? link.href : '', post: post ? post.url : '', text: post ? post.text : '',
+            });
         }, true);
+        """
+
+    private static let findPost: String = """
+        ((element) => {
+            // The post under a right click, for Reply Later: its address and what it says. A quoted post
+            // has no link of its own, so the one that quotes it counts.
+            let post = element?.closest?.('article');
+            while (post) {
+                const own = (selector) => [...post.querySelectorAll(selector)].filter((item) => item.closest('article') === post);
+                const links = own('a[href*="/status/"]');
+                const link = links.find((item) => item.querySelector('time')) ?? links[0];
+                if (link) return { url: link.href, text: own('div[lang]:not([lang=""])')[0]?.innerText ?? '' };
+                post = post.parentElement?.closest('article');
+            }
+            return null;
+        })
         """
 
     static func makeConfiguration(onLoadScripts: [OnLoadScript], accountKey: String = "") -> WKWebViewConfiguration {
@@ -216,6 +237,40 @@ struct WebViewConfigurations {
         style.innerHTML = "div:has(> main):has(> :nth-child(4)) > main div:has(> div > div[role='progressbar']) { display: none; }";
         document.querySelector('head').appendChild(style);
     """
+
+    private static let findAvatar: String = """
+        (() => {
+            // The photo of the account the page is signed in as, for the Replies sheet. 𝕏 names every
+            // photo "@name", so the app can tell whose it is and drops any that isn't the user's.
+            let tries = 0;
+            const look = () => {
+                const photo = [...document.querySelectorAll('header img[alt^="@"], nav img[alt^="@"]')]
+                    .find((image) => image.src.startsWith('https://pbs.twimg.com/profile_images/'));
+                if (photo) {
+                    const message = JSON.stringify({ type: "avatar", body: `${photo.alt} ${photo.src}` });
+                    webkit.messageHandlers.handler.postMessage(message);
+                } else if (++tries < 30) {
+                    setTimeout(look, 2000);
+                }
+            };
+            look();
+        })();
+        """
+
+    static let readComposer: String = """
+        (() => {
+            // What the Replies sheet shows around 𝕏's reply: whether it's still being written, as whom, and
+            // the posts linked on the page, where the new one appears. It only reads.
+            const dialog = document.querySelector('[role="dialog"]');
+            const photo = [...(dialog?.querySelectorAll('form img[alt^="@"]') ?? [])].at(-1);
+            return JSON.stringify({
+                isWriting: Boolean(dialog?.querySelector('textarea, [role="textbox"]')),
+                account: photo?.alt ?? '',
+                photo: photo?.src ?? '',
+                posts: [...new Set([...document.querySelectorAll('a[href*="/status/"]')].map((link) => link.href))].slice(0, 300),
+            });
+        })();
+        """
 
     private static let findUserName: String = """
         (() => {

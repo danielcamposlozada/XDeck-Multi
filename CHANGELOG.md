@@ -2,6 +2,20 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.18.0
+
+### Added
+- **Reply Later on any post.** Right-click anywhere on a post, not only on its link, and choose **Reply Later**: it goes to your list with its author and what it says.
+- **Reply without leaving XDeck.** 𝕏's own reply now opens in the same window, in place of the list, with your text and files already in it. You press Reply there, and **Back to Drafts** returns to the list.
+- **The account's photo and @name** show at the top, on each draft, on its button (**Continue as @name**) and over 𝕏's page.
+- **Another account for one reply.** **Change** on a draft only changes that one, and a tag says when it isn't your main account.
+- **It notices when a reply was posted**: once 𝕏 shows the new post, the draft moves to Finished with the account it went out from. When there's no sign of it, it asks.
+- A warning when 𝕏 is signed in as a different account from the one shown.
+
+### Changed
+- **Replies is now called Reply Later**, in the toolbar and in the menu.
+- **Your main account stays put.** It used to remember the last account you used, so a reply could go out from the wrong one. Now it asks once which account you usually reply from, and only you change it.
+
 ## 1.17.0
 
 ### Added

@@ -4,7 +4,9 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BrowserWindow, clipboard, dialog, nativeImage, net, shell, type BaseWindow, type Session } from 'electron';
 import { isWebUrl, isXLink } from './navigation';
-import { MediaError, ReplyMedia, attachFiles } from './reply-media';
+import { AccountPhotos } from './account-photos';
+import { ReplyComposer } from './reply-composer';
+import { MediaError, ReplyMedia } from './reply-media';
 import {
   FILE_EXTENSIONS,
   MAX_FILES,
@@ -18,6 +20,7 @@ import {
   capMicros,
   chosenThreads,
   dollars,
+  draftAccount,
   emptyStore,
   exportThreads,
   fileTitle,
@@ -28,6 +31,7 @@ import {
   importSummary,
   importThreads,
   isVideo,
+  mainAccount,
   parseCap,
   parseStore,
   postCostMicros,
@@ -49,6 +53,7 @@ import {
   unansweredThreads,
   waitingPosts,
   type OwnPost,
+  type ReplyAccount,
   type ReplyStore,
   type ReplyThread,
 } from './replies';
@@ -63,13 +68,18 @@ export interface ReplyTrayOptions {
   secretsPath: string;
   icon: string | undefined;
   parent: BaseWindow;
-  accounts: () => { key: string; name: string }[];
+  accounts: () => ReplyAccount[];
+  readComposerScript: string;
   /** The account's signed-in session. */
   sessionFor: (accountKey: string) => Session;
   onChange: () => void;
 }
 
 type Message = XDeckIpc.RepliesSheet['message'];
+
+function handleOf(name: string): string | null {
+  return name.startsWith('@') ? name.slice(1) : null;
+}
 
 export class ReplyTray {
   private readonly path: string;
@@ -83,7 +93,13 @@ export class ReplyTray {
   private window: BrowserWindow | null = null;
   private readonly media: ReplyMedia;
   private readonly thumbnails = new Map<string, string | null>();
-  /** Opened in 𝕏's window since the app started: their cards ask whether they were posted. */
+  /** 𝕏's page for the draft being posted, over the list. */
+  private composer: ReplyComposer | null = null;
+  private composerAccount: ReplyAccount | null = null;
+  readonly photos: AccountPhotos;
+  /** The name each draft was last opened with. */
+  private readonly openedAs = new Map<string, string>();
+  /** Left 𝕏's page without a sign of the post: their cards ask whether they were posted. */
   private readonly openedIds = new Set<string>();
   /** The last card taken off the list, for Undo. */
   private undoId: string | null = null;
@@ -91,6 +107,12 @@ export class ReplyTray {
   constructor(private readonly options: ReplyTrayOptions) {
     this.path = join(options.configDirectory, 'replies.json');
     this.media = new ReplyMedia(join(options.configDirectory, 'replies-media'));
+    // No cookies: a photo's address is public.
+    this.photos = new AccountPhotos(
+      join(options.configDirectory, 'avatars'),
+      (url) => net.fetch(url, { credentials: 'omit' }),
+      options.onChange,
+    );
     this.secrets = new SecretStore(options.secretsPath);
     void this.secrets.load().then(options.onChange);
     try {
@@ -133,9 +155,25 @@ export class ReplyTray {
     return this.isBroken ? 0 : chosenThreads(this.store, Date.now()).length + waitingPosts(this.store).length;
   }
 
+  /** The main account, which Connect Account is about. */
   private get account(): string {
     const accounts = this.options.accounts();
-    return accounts.some(({ key }) => key === this.store.account) ? this.store.account : (accounts[0]?.key ?? '');
+    return (mainAccount(this.store.mainAccount, accounts) ?? accounts[0])?.key ?? '';
+  }
+
+  /** The account a draft goes out with; null until the user says which. */
+  private accountOf(draft: ReplyThread | OwnPost): ReplyAccount | null {
+    return draftAccount(draft.account, this.store.mainAccount, this.options.accounts());
+  }
+
+  /** The permission to publish as a post's account, if the user connected it. */
+  private connectionOf(post: OwnPost) {
+    const account = this.accountOf(post);
+    return account === null ? undefined : this.secrets.value.accounts[account.key];
+  }
+
+  private accountCard({ key, name }: ReplyAccount): XDeckIpc.ReplyAccount {
+    return { key, name, photo: this.photos.get(handleOf(name)) };
   }
 
   sheet(): XDeckIpc.RepliesSheet {
@@ -158,6 +196,7 @@ export class ReplyTray {
             length: postLength(thread.reply),
             clip: thread.clip,
             files: this.fileCards(thread.files),
+            account: this.accountOf(thread)?.key ?? null,
             isOpened: this.openedIds.has(thread.id),
             isProfileChecked: thread.authorCheck === 'checked',
           })),
@@ -170,20 +209,22 @@ export class ReplyTray {
             why: post.why,
             clip: post.clip,
             files: this.fileCards(post.files),
+            account: this.accountOf(post)?.key ?? null,
             isOpened: this.openedIds.has(post.id),
-            price: connection !== undefined && post.clip === '' && post.files.length === 0 ? price(postCostMicros(post.text)) : null,
+            price: this.connectionOf(post) !== undefined && post.clip === '' && post.files.length === 0 ? price(postCostMicros(post.text)) : null,
             isUnknown: post.status === 'unknown' && this.publishingId !== post.id,
             isPublishing: this.publishingId === post.id,
           })),
       finished: this.isBroken
         ? []
         : [
-            ...finishedThreads(store).map(({ id, handle, reply }) => ({
+            ...finishedThreads(store).map(({ id, handle, reply, postedAs }) => ({
               id,
-              title: handle === '' ? 'Reply' : `@${handle}`,
+              title: handle === '' ? 'Reply' : `To @${handle}`,
               text: reply,
+              postedAs,
             })),
-            ...finishedPosts(store).map(({ id, text }) => ({ id, title: 'Post', text })),
+            ...finishedPosts(store).map(({ id, text, postedAs }) => ({ id, title: 'Post', text, postedAs })),
           ],
       maxFiles: MAX_FILES,
       undoId: this.undoId,
@@ -202,8 +243,9 @@ export class ReplyTray {
         store.searches.length > 0 &&
         remainingMicros(store, now) >= POSTS_PER_SEARCH * POST_READ_MICROS,
       isSearching: this.isSearching,
-      accounts: this.options.accounts(),
-      account: this.account,
+      accounts: this.options.accounts().map((account) => this.accountCard(account)),
+      mainAccount: mainAccount(store.mainAccount, this.options.accounts())?.key ?? null,
+      composer: this.composerCard(),
       clientId: store.clientId,
       callbackUrl: CALLBACK_URL,
       connectedAs: connection === undefined ? null : `@${connection.handle}`,
@@ -216,9 +258,9 @@ export class ReplyTray {
     };
   }
 
-  /** Add to Replies, on a link's menu: only its address is used. */
-  addThread(url: string): void {
-    if (this.isBroken || !addThread(this.store, url, '', Date.now())) return;
+  /** Reply Later, on the menu of a post or of a link to one. */
+  addThread(url: string, said: string): void {
+    if (this.isBroken || !addThread(this.store, url, '', Date.now(), said)) return;
     this.message = null;
     this.saveQuietly();
     this.options.onChange();
@@ -278,8 +320,51 @@ export class ReplyTray {
         this.store.capDollars = parseCap(action.dollars) ?? this.store.capDollars;
         break;
       case 'replies-account':
-        if (this.options.accounts().some(({ key }) => key === action.account)) this.store.account = action.account;
+        if (!this.options.accounts().some(({ key }) => key === action.account)) return;
+        if (action.id === null) {
+          // The account the user usually replies from. Nothing else changes it.
+          this.store.mainAccount = action.account;
+        } else {
+          const draft = this.draft(action.id);
+          if (draft === undefined) return;
+          draft.account = action.account === this.store.mainAccount ? null : action.account;
+        }
         break;
+      case 'composer-bounds': {
+        const { x, y, width, height } = action;
+        if (![x, y, width, height].every(Number.isFinite)) return;
+        this.composer?.setBounds({
+          x: Math.round(x),
+          y: Math.round(y),
+          width: Math.round(width),
+          height: Math.round(height),
+        });
+        return;
+      }
+      case 'composer-back':
+        this.closeComposer();
+        this.options.onChange();
+        return;
+      case 'composer-posted': {
+        const { composer } = this;
+        if (composer === null) return;
+        this.finish(composer.options.draftId, 'posted');
+        composer.close();
+        this.composer = null;
+        break;
+      }
+      case 'composer-view':
+        if (this.composer?.watch.postedUrl != null) this.composer.show(this.composer.watch.postedUrl);
+        return;
+      case 'composer-retry':
+        this.composer?.attach();
+        this.options.onChange();
+        return;
+      case 'composer-show-files': {
+        const path = this.composer?.options.paths[0];
+        if (path !== undefined) shell.showItemInFolder(path);
+        return;
+      }
       case 'replies-client-id':
         this.store.clientId = sanitizeClientId(action.clientId);
         break;
@@ -309,10 +394,8 @@ export class ReplyTray {
         return;
       }
       case 'post-done': {
-        const post = this.store.posts.find(({ id }) => id === action.id);
-        if (post === undefined || this.publishingId === post.id) return;
-        post.status = action.result === 'posted' ? 'posted' : 'skipped';
-        this.reportFinished(post.id);
+        if (this.publishingId === action.id) return;
+        this.finish(action.id, action.result);
         break;
       }
       case 'reply-edit': {
@@ -329,15 +412,14 @@ export class ReplyTray {
         const thread = this.store.threads.find(({ id }) => id === action.id);
         if (thread === undefined) return;
         if (action.page === 'reply') this.openComposer(thread, replyIntentUrl(thread));
-        else this.openWindow(postUrl(thread));
+        else this.openWindow(postUrl(thread), this.accountOf(thread)?.key ?? this.account);
         return;
       }
       case 'reply-done': {
         const thread = this.store.threads.find(({ id }) => id === action.id);
         if (thread === undefined) return;
-        thread.status = action.result === 'posted' ? 'posted' : 'skipped';
         if (action.result === 'automated') hideAutomated(this.store, thread.handle);
-        this.reportFinished(thread.id);
+        this.finish(thread.id, action.result === 'posted' ? 'posted' : 'skipped');
         break;
       }
       case 'reply-put-back':
@@ -378,7 +460,12 @@ export class ReplyTray {
     this.options.onChange();
   }
 
-  private reportFinished(id: string): void {
+  private finish(id: string, status: 'posted' | 'skipped'): void {
+    const draft =
+      this.store.threads.find((thread) => thread.id === id) ?? this.store.posts.find((post) => post.id === id);
+    if (draft === undefined) return;
+    draft.status = status;
+    draft.postedAs = status === 'posted' ? (this.openedAs.get(id) ?? null) : null;
     this.openedIds.delete(id);
     this.undoId = id;
     this.message = { text: 'Moved to Finished. Nothing changed on 𝕏.', isError: false };
@@ -434,22 +521,57 @@ export class ReplyTray {
     this.options.onChange();
   }
 
-  /** 𝕏's window with the text in it, and then the files. The user posts it there. */
+  /** 𝕏's page with the text in it, and then the files. The user posts it there. */
   private openComposer(draft: ReplyThread | OwnPost, url: string): void {
-    this.openedIds.add(draft.id);
-    const { webContents } = this.openWindow(url);
-    const paths = draft.files.filter((name) => this.media.exists(name)).map((name) => this.media.path(name));
-    this.message = paths.length === 0 ? null : { text: 'Adding the files in 𝕏’s window…', isError: false };
-    this.options.onChange();
-    if (paths.length === 0) return;
-    const { message } = this;
-    void attachFiles(webContents, paths).then((isAttached) => {
-      if (this.message !== message) return;
-      this.message = isAttached
-        ? null
-        : { text: '𝕏’s window didn’t take the files. Add them there with its picture button.', isError: true };
-      this.options.onChange();
+    const account = this.accountOf(draft);
+    if (account === null) return;
+    this.closeComposer();
+    this.message = null;
+    this.openedAs.set(draft.id, account.name);
+    this.composer = new ReplyComposer({
+      draftId: draft.id,
+      isReply: 'reply' in draft,
+      url,
+      paths: draft.files.filter((name) => this.media.exists(name)).map((name) => this.media.path(name)),
+      accountName: account.name,
+      handle: handleOf(account.name),
+      session: this.options.sessionFor(account.key),
+      parent: this.options.parent,
+      script: this.options.readComposerScript,
+      onPhoto: (name, source) => {
+        this.photos.receive(name, source);
+      },
+      // 𝕏 shows the new post: the draft is done. Its page stays until the user goes back.
+      onPosted: () => {
+        this.finish(draft.id, 'posted');
+        this.message = { text: `Posted as ${account.name}.`, isError: false };
+        this.saveQuietly();
+      },
+      onChange: this.options.onChange,
     });
+    this.composerAccount = account;
+    this.options.onChange();
+  }
+
+  private composerCard(): XDeckIpc.ReplyComposer | null {
+    if (this.composer === null || this.composerAccount === null) return null;
+    const { watch, filesState, options } = this.composer;
+    return {
+      account: this.accountCard(this.composerAccount),
+      isReply: options.isReply,
+      phase: watch.phase,
+      files: filesState,
+      otherName: watch.otherName,
+    };
+  }
+
+  /** Back to the drafts. Without a sign of the post, its card asks. */
+  closeComposer(): void {
+    const { composer } = this;
+    if (composer === null) return;
+    if (composer.watch.phase !== 'posted' && composer.watch.hasLeft) this.openedIds.add(composer.options.draftId);
+    composer.close();
+    this.composer = null;
   }
 
   private async find(): Promise<void> {
@@ -491,9 +613,9 @@ export class ReplyTray {
   /** One press of Publish, for one post, at the price the button showed. */
   private async publishPost(action: Extract<XDeckIpc.HostAction, { type: 'post-publish' }>): Promise<void> {
     const post = this.openPost(action.id);
-    const key = this.account;
-    const tokens = this.secrets.value.accounts[key];
-    if (post === undefined || tokens === undefined || this.publishingId !== null || typeof action.text !== 'string') return;
+    const key = post === undefined ? undefined : this.accountOf(post)?.key;
+    const tokens = post === undefined ? undefined : this.connectionOf(post);
+    if (post === undefined || key === undefined || tokens === undefined || this.publishingId !== null || typeof action.text !== 'string') return;
     if (action.text.trim() === '') return;
     post.text = action.text.slice(0, 2000);
     if (price(postCostMicros(post.text)) !== action.price) {
@@ -539,7 +661,7 @@ export class ReplyTray {
     const key = this.account;
     if (clientId === '') return;
     const authorization = beginAuthorization(clientId);
-    this.openWindow(authorization.url, (callbackUrl) => {
+    this.openWindow(authorization.url, key, (callbackUrl) => {
       void finishAuthorization({
         store: this.store,
         fetch: (url, init) => net.fetch(url, init),
@@ -566,10 +688,10 @@ export class ReplyTray {
   }
 
   /**
-   * 𝕏's own page in a window of its own, signed in as the chosen account. No preload and no scripts: the
-   * app only puts the reply's files in the post being written (attachFiles). With onCallback, the window closes when 𝕏 sends it to CALLBACK_URL.
+   * 𝕏's own page in a window of its own, to look at a thread or connect an account. No preload and no
+   * scripts. With onCallback, the window closes when 𝕏 sends it to CALLBACK_URL.
    */
-  private openWindow(url: string, onCallback?: (url: string) => void): BrowserWindow {
+  private openWindow(url: string, accountKey: string, onCallback?: (url: string) => void): void {
     this.window?.close();
     const window = new BrowserWindow({
       parent: this.options.parent,
@@ -579,7 +701,7 @@ export class ReplyTray {
       autoHideMenuBar: true,
       ...(this.options.icon === undefined ? {} : { icon: this.options.icon }),
       webPreferences: {
-        session: this.options.sessionFor(this.account),
+        session: this.options.sessionFor(accountKey),
         contextIsolation: true,
         sandbox: true,
         nodeIntegration: false,
@@ -615,6 +737,5 @@ export class ReplyTray {
       if (isWebUrl(event.url)) void shell.openExternal(event.url);
     });
     void window.loadURL(url).catch(() => undefined);
-    return window;
   }
 }

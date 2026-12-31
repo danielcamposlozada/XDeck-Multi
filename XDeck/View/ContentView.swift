@@ -568,7 +568,7 @@ struct ContentView: View {
                     isShowingReplies = true
                 } label: {
                     HStack(spacing: 6) {
-                        Label("Replies", systemImage: "text.bubble")
+                        Label("Reply Later", systemImage: "text.bubble")
                         if replyTray.count > 0 {
                             Text("\(replyTray.count)")
                                 .font(typography.numeric(size: 11))
@@ -580,7 +580,7 @@ struct ContentView: View {
                     .background(toolbarCapsule)
                 }
                 .buttonStyle(.plain)
-                .help("Drafts of your replies and posts")
+                .help("The posts you’re going to answer, and your own drafts")
 
                 toolbarDivider
 
@@ -1282,12 +1282,12 @@ struct ContentView: View {
     }
 
     /// The deck's 𝕏 accounts for the Replies sheet, by their @name once they're signed in.
-    private var replyAccounts: [RepliesSheet.Account] {
+    private var replyAccounts: [ReplyAccount] {
         var seen: Set<String> = []
         return appConfig.columns.filter { $0.isXColumn && seen.insert($0.accountKey).inserted }.map { column in
             let key = column.accountKey
-            let handle = profileUrls[key].map { "@" + $0.lastPathComponent }
-            return RepliesSheet.Account(key: key, name: handle ?? accountName(key) ?? "Default")
+            return ReplyAccount(
+                key: key, handle: profileUrls[key]?.lastPathComponent, fallbackName: accountName(key) ?? "Default")
         }
     }
 
@@ -1830,7 +1830,7 @@ struct ContentView: View {
                             .applyTheme, .setTheme(theme: pageTheme, accent: themeAccent, accentText: themeAccentText),
                             .applySkin, .setSkin(treatment: skinTreatment, flags: skinFlags),
                             .applyPostFont, .setPostFont(id: pageFont),
-                            .findThemeColor, .hideBottomBar, .videoDownload, .contextLink,
+                            .findThemeColor, .findAvatar, .hideBottomBar, .videoDownload, .contextLink,
                         ])
                         if !showsSideHeader {
                             scripts.append(contentsOf: [.hideSideHeader, .hidePostArea])
@@ -1887,7 +1887,7 @@ struct ContentView: View {
                 onOpenLink: { [columnID = column.id] link, targetID in
                     openLink(link, from: columnID, in: targetID)
                 },
-                onAddReply: { [replyTray] link in _ = replyTray.add(url: link.absoluteString, text: "") }
+                onAddReply: { [replyTray] link, text in replyTray.addPost(at: link, saying: text) }
             )
             // Behind the web view, which draws no background of its own until its page paints, so
             // a load starts in the page's colors rather than white.
@@ -2197,7 +2197,7 @@ struct ContentView: View {
                                 }
                             case .themeColor:
                                 pageThemeDidChange(message.body)
-                            case .mediaOverlay, .downloadVideo:
+                            case .avatar, .mediaOverlay, .downloadVideo:
                                 break
                             }
                             // Clear it so the next account's messages register even if they repeat this one.
@@ -2209,8 +2209,8 @@ struct ContentView: View {
                            let messageData = messageText.data(using: .utf8),
                            let message = try? JSONDecoder().decode(WebViewMessage.self, from: messageData) {
                             switch message.type {
-                            case .userName:
-                                // Usernames come from the login screen, one per account.
+                            case .userName, .avatar:
+                                // Usernames come from the login screen, one per account; photos go to AccountPhotos.
                                 break
                             case .themeColor:
                                 pageThemeDidChange(message.body)

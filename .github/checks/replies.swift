@@ -28,6 +28,7 @@ struct ReplyChecks {
         pasting()
         byHand()
         text()
+        accounts()
         print(failures == 0 ? "All good." : "\(failures) failed.")
         exit(failures == 0 ? 0 : 1)
     }
@@ -127,10 +128,31 @@ struct ReplyChecks {
               "drops what wasn't chosen")
     }
 
+    static func accounts() {
+        let both = [
+            ReplyAccount(key: "game", handle: "AsteroidPong", fallbackName: "game"),
+            ReplyAccount(key: "", handle: "noamxdan", fallbackName: "Default"),
+        ]
+        check(ReplyAccounts.main(nil, in: both) == nil, "asks for the main account instead of guessing it")
+        check(ReplyAccounts.main(nil, in: [both[0]])?.key == "game", "takes the only account")
+        check(ReplyAccounts.account(of: nil, main: "", in: both)?.name == "@noamxdan", "uses the main account")
+        check(ReplyAccounts.account(of: "game", main: "", in: both)?.key == "game", "one draft can use another")
+        let opened = now.addingTimeInterval(-3600)
+        let mine = "https://x.com/noamxdan/status/\(id(hoursAgo: 0.5))"
+        check(PostedReply.find(in: ["https://x.com/ana/status/\(id(hoursAgo: 0))", mine], by: "NoamXDan", since: opened)?
+            .absoluteString == mine, "finds the new post by that account")
+        check(PostedReply.find(in: ["https://x.com/noamxdan/status/\(id(hoursAgo: 2))"], by: "noamxdan", since: opened) == nil,
+              "ignores older posts")
+        let old = #"{"version":1,"charges":[],"threads":[],"account":"game"}"#
+        check((try? ReplyStore.parse(Data(old.utf8)))?.mainAccount == nil, "forgets the last account used before 1.18")
+    }
+
     static func byHand() {
         var store = ReplyStore()
         let old = "https://x.com/mine/status/\(id(hoursAgo: 24 * 200))"
         check(store.addThread(url: old, reply: "", now: now), "adds a thread by its link")
+        _ = store.addThread(url: old, reply: "", now: now, saying: "Show me your game")
+        check(store.threads.map(\.text) == ["Show me your game"], "keeps what the post says")
         check(!store.addThread(url: "https://example.com/mine/status/1", reply: "x", now: now), "refuses another link")
         store.prune(now: now.addingTimeInterval(90 * ReplyLimits.day))
         check(store.chosenThreads(now: now).map(\.handle) == ["mine"], "keeps it whatever its age")

@@ -58,7 +58,7 @@ enum ReplyMedia {
     }
 }
 
-/// Puts files in the post 𝕏's window is writing, as if they had been picked there. It only fills in the
+/// Puts files in the post 𝕏's page is writing, as if they had been picked there. It only fills in the
 /// file field: the user looks at the post and presses Reply or Post.
 @MainActor
 enum ReplyAttacher {
@@ -81,7 +81,7 @@ enum ReplyAttacher {
         let deadline = clock.now + patience
         while clock.now < deadline, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(400))
-            guard webView.window != nil else { return true } // Closed: nothing to report.
+            guard !Task.isCancelled else { return true } // Closed: nothing to report.
             guard await run("\(field) return field !== null;", in: webView) == true else { continue }
             if await send(files, to: webView) { return true }
             try? await Task.sleep(for: .seconds(1))

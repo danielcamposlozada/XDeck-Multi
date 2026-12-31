@@ -58,8 +58,8 @@
           <button id="open-columns" type="button" class="pill" title="Add, remove or reorder columns">
             <span data-icon="columns" aria-hidden="true"></span>Columns
           </button>
-          <button id="open-replies" type="button" class="pill" title="Drafts of your replies and posts" aria-haspopup="dialog">
-            <span data-icon="replies" aria-hidden="true"></span>Replies<span id="reply-count" class="pill-count" hidden></span>
+          <button id="open-replies" type="button" class="pill" title="The posts you’re going to answer, and your own drafts" aria-haspopup="dialog">
+            <span data-icon="replies" aria-hidden="true"></span>Reply Later<span id="reply-count" class="pill-count" hidden></span>
           </button>
 
           <span class="divider" aria-hidden="true"></span>
@@ -295,12 +295,18 @@
       <div class="sheet replies">
         <div class="sheet-body">
           <div class="replies-head">
-            <h1 id="replies-title">Replies</h1>
-            <label class="replies-account" for="reply-account">Reply as <select id="reply-account"></select></label>
+            <h1 id="replies-title">Reply Later</h1>
+            <div id="reply-account" class="replies-account"></div>
           </div>
           <div class="replies-head">
             <p id="replies-intro" class="hint"></p>
             <button id="replies-add-toggle" type="button" class="bordered" aria-expanded="false" aria-controls="replies-add">New Draft</button>
+          </div>
+          <!-- Until the user says which account is the main one. -->
+          <div id="replies-ask-account" class="reply-card" hidden>
+            <h2>Which account do you usually reply from?</h2>
+            <div id="replies-ask-list" class="account-list"></div>
+            <p class="hint">It stays until you change it here. Any reply can still go out from another one.</p>
           </div>
           <form id="replies-add" class="reply-card" hidden>
             <label for="add-url">Link to the post you’re answering. Leave it empty for a new post.</label>
@@ -347,7 +353,7 @@
           <div id="replies-api" class="customize" hidden>
             <p class="hint">
               This needs a developer account of your own at console.x.com, and 𝕏 charges it for each search and each post
-              published from here. Anything you open in 𝕏’s window and post there is free.
+              published from here. Anything you post yourself on 𝕏’s page is free.
             </p>
             <div class="replies-row">
               <label for="replies-cap">Spend at most $</label>
@@ -398,6 +404,16 @@
           <button id="replies-undo" type="button" class="bordered" hidden>Undo</button>
           <button id="replies-done" type="button" class="bordered">Close</button>
         </div>
+        <!-- 𝕏's page in place of the list, with the account always on top. -->
+        <div id="composer" class="composer" hidden>
+          <div class="composer-bar">
+            <button id="composer-back" type="button" class="bordered">← Back to Drafts</button>
+            <div id="composer-account" class="draft-account"></div>
+          </div>
+          <div id="composer-notice" class="composer-notice" role="status" hidden></div>
+          <div id="composer-page" class="composer-page"></div>
+        </div>
+        <div id="account-menu" class="account-menu account-list" popover></div>
       </div>
     </section>
 

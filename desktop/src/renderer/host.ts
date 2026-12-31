@@ -1035,6 +1035,8 @@ newAccountName.addEventListener('input', () => {
 // Escape closes the open sheet wherever the focus is, even outside it.
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || deckState === null) return;
+  // Escape closes the account list first, and never a reply being written.
+  if (accountMenu.matches(':popover-open') || deckState.replies?.composer != null) return;
   if (deckState.isShortcutsOpen) window.xdeckHost.send({ type: 'shortcuts-close' });
   else if (deckState.skins !== null) window.xdeckHost.send({ type: 'skins-close' });
   else if (deckState.replies !== null) closeReplies();
@@ -1347,7 +1349,10 @@ customizeToggle.addEventListener('click', () => {
 // MARK: Replies
 
 const replyCards = byId('reply-cards');
-const replyAccount = selectById('reply-account');
+const replyAccount = byId('reply-account');
+const accountMenu = byId('account-menu');
+const composerPane = byId('composer');
+const composerPage = byId('composer-page');
 const repliesKey = inputById('replies-key');
 const ownPosts = byId('own-posts');
 const repliesClientId = inputById('replies-client-id');
@@ -1453,10 +1458,95 @@ function takeDrops(item: HTMLElement, id: string): void {
   });
 }
 
+type Accounts = Pick<XDeckIpc.RepliesSheet, 'accounts' | 'mainAccount'>;
+
+/** The account's photo, or its initial until there's one. Its name is always next to it. */
+function accountPhoto({ name, photo }: XDeckIpc.ReplyAccount, size = ''): HTMLElement {
+  const circle = textSpan(`account-photo ${size}`, '');
+  circle.setAttribute('aria-hidden', 'true');
+  if (photo === null) {
+    circle.textContent = name.replace('@', '').slice(0, 1).toUpperCase();
+  } else {
+    const image = document.createElement('img');
+    image.src = photo;
+    image.alt = '';
+    circle.append(image);
+  }
+  return circle;
+}
+
+/** One row per account. `id` is the draft it's for, or null for the main account. */
+function accountRows({ accounts, mainAccount }: Accounts, selected: string | null, id: string | null): HTMLElement[] {
+  return accounts.map((account) => {
+    const isMain = account.key === mainAccount;
+    const row = replyButton('account-row', '', '', { type: 'replies-account', account: account.key, id });
+    row.setAttribute('aria-pressed', String(account.key === selected));
+    row.append(accountPhoto(account), textSpan('account-name', account.name));
+    if (isMain) row.append(textSpan('account-tag', 'Main'));
+    row.append(textSpan('check', account.key === selected ? '✓' : ''));
+    row.addEventListener('click', () => {
+      accountMenu.hidePopover();
+    });
+    return row;
+  });
+}
+
+function opensAccounts(button: HTMLButtonElement, sheet: Accounts, selected: string | null, id: string | null): void {
+  button.setAttribute('aria-haspopup', 'true');
+  button.addEventListener('click', () => {
+    accountMenu.replaceChildren(...accountRows(sheet, selected, id));
+    accountMenu.showPopover();
+    const place = button.getBoundingClientRect();
+    const menu = accountMenu.getBoundingClientRect();
+    accountMenu.style.left = `${Math.max(8, place.right - menu.width)}px`;
+    accountMenu.style.top = `${Math.max(8, Math.min(place.bottom + 4, window.innerHeight - menu.height - 8))}px`;
+    accountMenu.querySelector('button')?.focus();
+  });
+}
+
+/** Who a draft goes out as, next to its button. Change is only for that draft. */
+function draftAccountRow(sheet: Accounts, key: string | null, id: string, verb: string): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'draft-account';
+  const account = sheet.accounts.find((item) => item.key === key);
+  if (account === undefined) row.append(textSpan('reply-label', 'Choose the account first'));
+  else {
+    row.append(...accountLabel(account, verb));
+    if (key !== sheet.mainAccount && sheet.mainAccount !== null) row.append(textSpan('account-tag', 'Not your main account'));
+  }
+  row.append(textSpan('spacer', ''));
+  if (sheet.accounts.length > 1) {
+    const change = document.createElement('button');
+    change.type = 'button';
+    change.className = 'bordered';
+    change.textContent = account === undefined ? 'Choose…' : 'Change';
+    change.title = 'Only for this one';
+    opensAccounts(change, sheet, key, id);
+    row.append(change);
+  }
+  return row;
+}
+
+function accountLabel(account: XDeckIpc.ReplyAccount, verb: string): HTMLElement[] {
+  const text = document.createElement('div');
+  text.className = 'draft-account-text';
+  text.append(textSpan('hint', verb), textSpan('account-name', account.name));
+  return [accountPhoto(account), text];
+}
+
+/** Opens 𝕏's page in the sheet. It says and shows who the draft goes out as. */
+function continueButton(account: XDeckIpc.ReplyAccount, title: string, action: XDeckIpc.HostAction): HTMLButtonElement {
+  const button = replyButton('primary continue', '', title, action);
+  button.append(accountPhoto(account, 'small'), textSpan('', `Continue as ${account.name}`));
+  return button;
+}
+
 const REMOVE_TITLE = 'Moves it to Finished. Nothing changes on 𝕏.';
 
-function replyCard(card: XDeckIpc.ReplyCard, maxFiles: number): HTMLLIElement {
+function replyCard(card: XDeckIpc.ReplyCard, sheet: XDeckIpc.RepliesSheet): HTMLLIElement {
   const { id } = card;
+  const { maxFiles } = sheet;
+  const account = sheet.accounts.find(({ key }) => key === card.account);
   const item = document.createElement('li');
   item.className = 'reply-card';
   item.dataset.id = id;
@@ -1499,16 +1589,16 @@ function replyCard(card: XDeckIpc.ReplyCard, maxFiles: number): HTMLLIElement {
     buttons.append(
       textSpan('reply-label', 'Did you post it on 𝕏?'),
       replyButton('primary', 'Yes, I Posted It', 'Moves it to Finished', { type: 'reply-done', id, result: 'posted' }),
-      replyButton('bordered', 'No, Open Again', '𝕏’s window with this text and its files', open),
+      replyButton('bordered', 'No, Open Again', '𝕏’s own reply, here, with this text and its files', open),
     );
-  } else {
+  } else if (account !== undefined) {
     buttons.append(
-      replyButton('primary', 'Open in 𝕏 to Reply', '𝕏’s window with this text and its files. You check it and press Reply there.', open),
+      continueButton(account, '𝕏’s own reply, here, with this text and its files. You check it and press Reply.', open),
       replyButton('bordered', 'See the Post', 'The thread on 𝕏', { type: 'reply-open', id, page: 'thread' }),
     );
   }
   buttons.append(textSpan('spacer', ''), replyButton('bordered', 'Remove', REMOVE_TITLE, { type: 'reply-done', id, result: 'skipped' }));
-  item.append(head, quote, why, label, field, textSpan('reply-length', ''), filesRow(card, maxFiles), profile, buttons);
+  item.append(head, quote, why, label, field, textSpan('reply-length', ''), filesRow(card, maxFiles), profile, draftAccountRow(sheet, card.account, id, 'Replying as'), buttons);
   takeDrops(item, id);
   return item;
 }
@@ -1516,8 +1606,10 @@ function replyCard(card: XDeckIpc.ReplyCard, maxFiles: number): HTMLLIElement {
 /** How long Publish waits for its second press. */
 const CONFIRM_MS = 6000;
 
-function ownPostCard(card: XDeckIpc.PostCard, account: string | null, maxFiles: number): HTMLLIElement {
+function ownPostCard(card: XDeckIpc.PostCard, sheet: XDeckIpc.RepliesSheet): HTMLLIElement {
   const { id } = card;
+  const { maxFiles } = sheet;
+  const account = sheet.accounts.find(({ key }) => key === card.account);
   const item = document.createElement('li');
   item.className = 'reply-card';
   item.dataset.id = id;
@@ -1538,9 +1630,9 @@ function ownPostCard(card: XDeckIpc.PostCard, account: string | null, maxFiles: 
   note.hidden = note.textContent === '';
   const buttons = document.createElement('div');
   buttons.className = 'replies-row';
-  if (!card.isUnknown) {
+  if (!card.isUnknown && account !== undefined) {
     const { price } = card;
-    if (price !== null && account !== null) {
+    if (price !== null) {
       // Two presses: the first one shows the account and the price.
       const publish = document.createElement('button');
       publish.type = 'button';
@@ -1555,7 +1647,7 @@ function ownPostCard(card: XDeckIpc.PostCard, account: string | null, maxFiles: 
           return;
         }
         isConfirming = true;
-        publish.textContent = `Publish as ${account} for ${price}?`;
+        publish.textContent = `Publish as ${account.name} for ${price}?`;
         setTimeout(() => {
           isConfirming = false;
           if (!publish.disabled) publish.textContent = `Publish · ${price}`;
@@ -1563,12 +1655,10 @@ function ownPostCard(card: XDeckIpc.PostCard, account: string | null, maxFiles: 
       });
       buttons.append(publish);
     }
-    const open = replyButton(
-      price === null && !card.isOpened ? 'primary' : 'bordered',
-      card.isOpened ? 'Open Again' : 'Open in 𝕏 to Post',
-      '𝕏’s window with this text and its files. You post it there, for free.',
-      { type: 'post-open', id },
-    );
+    const open = continueButton(account, '𝕏’s own page, here, with this text and its files. You press Post, for free.', {
+      type: 'post-open',
+      id,
+    });
     open.disabled = card.isPublishing;
     buttons.append(open);
   }
@@ -1581,6 +1671,7 @@ function ownPostCard(card: XDeckIpc.PostCard, account: string | null, maxFiles: 
   if (!card.isUnknown) {
     item.append(filesRow(card, maxFiles));
     if (!card.isPublishing) takeDrops(item, id);
+    item.append(draftAccountRow(sheet, card.account, id, 'Posting as'));
   }
   item.append(note, buttons);
   return item;
@@ -1590,7 +1681,9 @@ function finishedRow(card: XDeckIpc.FinishedCard): HTMLLIElement {
   const item = document.createElement('li');
   const back = replyButton('bordered', 'Put Back', 'Back to the list', { type: 'reply-put-back', id: card.id });
   back.setAttribute('aria-label', `Put back ${card.title}`);
-  item.append(textSpan('reply-author', card.title), textSpan('finished-text', card.text), back);
+  item.append(textSpan('reply-author', card.title), textSpan('finished-text', card.text));
+  if (card.postedAs !== null) item.append(textSpan('account-tag', `Posted as ${card.postedAs}`));
+  item.append(back);
   return item;
 }
 
@@ -1613,12 +1706,13 @@ buttonById('replies-undo').addEventListener('click', (event) => {
 function renderOwnPosts(sheet: XDeckIpc.RepliesSheet): void {
   // The text isn't in the key: it changes while it's edited, and the price says when that matters.
   const key = JSON.stringify([
-    sheet.connectedAs,
+    sheet.accounts,
+    sheet.mainAccount,
     // A message means Publish answered, so its button starts over.
     sheet.message?.text,
-    ...sheet.posts.map((card) => [card.id, card.why, card.clip, card.files, card.isOpened, card.price, card.isUnknown, card.isPublishing]),
+    ...sheet.posts.map((card) => [card.id, card.why, card.clip, card.files, card.account, card.isOpened, card.price, card.isUnknown, card.isPublishing]),
   ]);
-  syncChildren(ownPosts, key, () => sheet.posts.map((card) => ownPostCard(card, sheet.connectedAs, sheet.maxFiles)));
+  syncChildren(ownPosts, key, () => sheet.posts.map((card) => ownPostCard(card, sheet)));
   for (const card of sheet.posts) {
     const item = ownPosts.querySelector(`[data-id="${card.id}"]`);
     setLength(item, card.length);
@@ -1643,6 +1737,93 @@ function renderReplyCount(count: number): void {
   badge.textContent = String(count);
 }
 
+/** The account the user usually replies from, on top; until there's one, the question. */
+function renderMainAccount(sheet: XDeckIpc.RepliesSheet): void {
+  const main = sheet.accounts.find(({ key }) => key === sheet.mainAccount);
+  const key = JSON.stringify([sheet.accounts, sheet.mainAccount]);
+  byId('replies-ask-account').hidden = main !== undefined || sheet.accounts.length === 0 || sheet.isBroken;
+  syncChildren(byId('replies-ask-list'), key, () => accountRows(sheet, null, null));
+  syncChildren(replyAccount, key, () => {
+    if (main === undefined) return [];
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'bordered main-account';
+    button.setAttribute('aria-label', `Usually reply as ${main.name}`);
+    button.disabled = sheet.accounts.length < 2;
+    button.append(accountPhoto(main, 'large'), textSpan('account-name', main.name));
+    if (sheet.accounts.length > 1) button.append(textSpan('', '▾'));
+    opensAccounts(button, sheet, main.key, null);
+    return [textSpan('hint', 'Usually reply as'), button];
+  });
+}
+
+/** What the strip over 𝕏's page says, with its buttons; null for nothing. */
+function composerNotice(composer: XDeckIpc.ReplyComposer): { text: string; isError: boolean; buttons: HTMLElement[] } | null {
+  const { name } = composer.account;
+  if (composer.phase === 'posted') {
+    return { text: `✓ Posted as ${name}.`, isError: false, buttons: [replyButton('bordered', 'View on 𝕏', '', { type: 'composer-view' })] };
+  }
+  if (composer.phase === 'unsure') {
+    return {
+      text: 'Did it post? Check here on 𝕏 before trying again, so it doesn’t go out twice.',
+      isError: false,
+      buttons: [
+        replyButton('bordered', 'Yes, I Posted It', '', { type: 'composer-posted' }),
+        replyButton('bordered', 'Not Yet', '', { type: 'composer-back' }),
+      ],
+    };
+  }
+  if (composer.otherName !== null) {
+    return { text: `𝕏 is signed in as ${composer.otherName} here, not ${name}. Go back before you post.`, isError: true, buttons: [] };
+  }
+  if (composer.files === 'adding') {
+    return {
+      text: `Adding your files… Press ${composer.isReply ? 'Reply' : 'Post'} once you see them here.`,
+      isError: false,
+      buttons: [],
+    };
+  }
+  if (composer.files === 'failed') {
+    return {
+      text: 'Your files weren’t added. Try again, or use 𝕏’s picture button.',
+      isError: true,
+      buttons: [
+        replyButton('bordered', 'Show Files', '', { type: 'composer-show-files' }),
+        replyButton('bordered', 'Try Again', '', { type: 'composer-retry' }),
+      ],
+    };
+  }
+  return null;
+}
+
+/** 𝕏's page is a view of its own over #composer-page: the main process has to know where that is. */
+function reportComposerBounds(): void {
+  if (composerPane.hidden) return;
+  const { x, y, width, height } = composerPage.getBoundingClientRect();
+  window.xdeckHost.send({ type: 'composer-bounds', x, y, width, height });
+}
+new ResizeObserver(reportComposerBounds).observe(composerPage);
+window.addEventListener('resize', reportComposerBounds);
+
+function renderComposer(composer: XDeckIpc.ReplyComposer | null): void {
+  const wasComposing = !composerPane.hidden;
+  composerPane.hidden = composer === null;
+  composerPane.parentElement?.classList.toggle('composing', composer !== null);
+  if (composer === null) {
+    if (wasComposing) buttonById('replies-done').focus();
+    return;
+  }
+  if (!wasComposing) accountMenu.hidePopover();
+  const verb = composer.isReply ? 'Replying as' : 'Posting as';
+  syncChildren(byId('composer-account'), JSON.stringify([composer.account, verb]), () => accountLabel(composer.account, verb));
+  const notice = composerNotice(composer);
+  const strip = byId('composer-notice');
+  strip.hidden = notice === null;
+  strip.classList.toggle('error', notice?.isError === true);
+  syncChildren(strip, JSON.stringify([notice?.text]), () => (notice === null ? [] : [textSpan('', notice.text), ...notice.buttons]));
+  if (!wasComposing) reportComposerBounds();
+}
+
 function renderReplies(sheet: XDeckIpc.RepliesSheet | null): void {
   if (sheet === null) {
     if (repliesWereOpen && deckState?.dialog === null) buttonById('open-replies').focus();
@@ -1652,8 +1833,12 @@ function renderReplies(sheet: XDeckIpc.RepliesSheet | null): void {
   const isOpening = !repliesWereOpen;
   repliesWereOpen = true;
   // The cards are built again only when the list or something fixed in it changes.
-  const key = JSON.stringify(sheet.cards.map((card) => [card.id, card.name, card.handle, card.text, card.why, card.clip, card.files, card.isOpened, card.isProfileChecked]));
-  syncChildren(replyCards, key, () => sheet.cards.map((card) => replyCard(card, sheet.maxFiles)));
+  const key = JSON.stringify([
+    sheet.accounts,
+    sheet.mainAccount,
+    ...sheet.cards.map((card) => [card.id, card.name, card.handle, card.text, card.why, card.clip, card.files, card.account, card.isOpened, card.isProfileChecked]),
+  ]);
+  syncChildren(replyCards, key, () => sheet.cards.map((card) => replyCard(card, sheet)));
   for (const card of sheet.cards) {
     const item = replyCards.querySelector(`[data-id="${card.id}"]`);
     const field = item?.querySelector('textarea');
@@ -1666,13 +1851,13 @@ function renderReplies(sheet: XDeckIpc.RepliesSheet | null): void {
   replyCards.hidden = sheet.cards.length === 0 && !isEmpty;
   replyCards.dataset.empty = sheet.isBroken
     ? ''
-    : 'Nothing waiting. Press New Draft to prepare a reply or a post.';
+    : 'Nothing waiting. Right-click any post in a column and choose Reply Later, or press New Draft.';
   renderOwnPosts(sheet);
   renderFinished(sheet);
   byId('replies-intro').textContent =
     sheet.connectedAs === null
-      ? 'Nothing is posted from this window. Each reply opens in 𝕏, and you post it there.'
-      : 'Replies open in 𝕏, and you post them there. Only the Publish button posts from here.';
+      ? 'Nothing goes out on its own. Continue shows 𝕏’s own reply here, and you press Reply.'
+      : 'Continue shows 𝕏’s own reply here, and you press Reply. Publish sends a post by the API.';
   byId('replies-aged').hidden = sheet.agedCount === 0;
   byId('replies-aged').textContent = `${sheet.agedCount} set aside for being older than ${sheet.maxAgeHours} hours.`;
   const message = byId('replies-message');
@@ -1680,12 +1865,8 @@ function renderReplies(sheet: XDeckIpc.RepliesSheet | null): void {
   message.className = sheet.message?.isError === true ? 'error' : 'hint';
   message.textContent = sheet.message?.text ?? '';
 
-  const accounts = sheet.accounts.map(({ key: accountKey, name }) => `${accountKey}:${name}`).join(' ');
-  if (replyAccount.dataset.accounts !== accounts) {
-    replyAccount.dataset.accounts = accounts;
-    replyAccount.replaceChildren(...sheet.accounts.map(({ key: accountKey, name }) => new Option(name, accountKey)));
-  }
-  replyAccount.value = sheet.account;
+  renderMainAccount(sheet);
+  renderComposer(sheet.composer);
 
   buttonById('replies-find').disabled = !sheet.canSearch;
   buttonById('replies-find').textContent = sheet.isSearching ? 'Searching…' : 'Find Threads';
@@ -1755,8 +1936,8 @@ addForm.addEventListener('submit', (event) => {
   addText.value = '';
   setFolded(addToggle, addForm, false);
 });
-replyAccount.addEventListener('change', () => {
-  window.xdeckHost.send({ type: 'replies-account', account: replyAccount.value });
+buttonById('composer-back').addEventListener('click', () => {
+  window.xdeckHost.send({ type: 'composer-back' });
 });
 byId('replies-key-form').addEventListener('submit', (event) => {
   event.preventDefault();

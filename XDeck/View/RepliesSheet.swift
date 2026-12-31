@@ -4,15 +4,8 @@ import SwiftUI
 /// then, folded, the two optional parts: writing with Claude and 𝕏's API. (The Windows and Linux edition: #replies-dialog in
 /// desktop/src/renderer/.)
 struct RepliesSheet: View {
-    /// An account of the deck and how the picker names it.
-    struct Account: Identifiable, Equatable {
-        let key: String
-        let name: String
-        var id: String { key }
-    }
-
     @ObservedObject var tray: ReplyTray
-    let accounts: [Account]
+    let accounts: [ReplyAccount]
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.deckTypography) private var typography
@@ -33,13 +26,37 @@ struct RepliesSheet: View {
     @State private var cap = ""
     @State private var criteria = ""
 
-    private var accountKey: String {
-        accounts.contains { $0.key == tray.store.account } ? tray.store.account : (accounts.first?.key ?? "")
-    }
+    private var mainAccount: ReplyAccount? { ReplyAccounts.main(tray.store.mainAccount, in: accounts) }
+    /// Connect Account is about the main one.
+    private var accountKey: String { mainAccount?.key ?? accounts.first?.key ?? "" }
+    private static var height: CGFloat { min(760, (NSScreen.main?.visibleFrame.height ?? 840) - 80) }
     private var connectedAs: String? { tray.secrets.accounts[accountKey]?.handle }
     private var caption: Font { typography.text(size: 11, fallback: .caption) }
 
     var body: some View {
+        ZStack {
+            if let composer = tray.composer {
+                ReplyComposerPane(
+                    composer: composer, onBack: { tray.closeComposer() }, onPosted: { tray.confirmPosted() })
+            } else {
+                list
+            }
+        }
+        .frame(width: 720, height: Self.height)
+        .interactiveDismissDisabled(tray.composer != nil)
+        .onAppear {
+            AccountPhotos.shared.want(accounts.compactMap(\.handle))
+            tray.loadSecrets()
+            loadFields()
+            isAddOpen = !tray.isBroken && tray.count == 0
+        }
+        .onDisappear {
+            applySettings()
+            tray.closeComposer()
+        }
+    }
+
+    private var list: some View {
         VStack(spacing: 0) {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 12) {
@@ -87,29 +104,31 @@ struct RepliesSheet: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
         }
-        .frame(width: 620, height: 700)
-        .onAppear {
-            tray.loadSecrets()
-            loadFields()
-            isAddOpen = !tray.isBroken && tray.count == 0
-        }
-        .onDisappear(perform: applySettings)
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                SkinHeading("Replies", size: 17, fallback: .title2.bold())
+                SkinHeading("Reply Later", size: 17, fallback: .title2.bold())
                 Spacer()
-                Picker("Reply as", selection: Binding(get: { accountKey }, set: { tray.setAccount($0) })) {
-                    ForEach(accounts) { Text($0.name).tag($0.key) }
+                if let mainAccount {
+                    MainAccountPicker(accounts: accounts, main: mainAccount) { tray.setMainAccount($0) }
                 }
-                .fixedSize()
+            }
+            if mainAccount == nil, !accounts.isEmpty, !tray.isBroken {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Which account do you usually reply from?")
+                        .font(typography.display(size: 15, fallback: .headline))
+                    AccountList(accounts: accounts, selected: nil, mainKey: nil) { tray.setMainAccount($0) }
+                    Text("It stays until you change it here. Any reply can still go out from another one.")
+                        .font(caption).foregroundColor(.secondary)
+                }
+                .modifier(ReplyCardFrame())
             }
             HStack(alignment: .center, spacing: 12) {
                 Text(connectedAs == nil
-                    ? "Nothing is posted from this window. Each reply opens in 𝕏, and you post it there."
-                    : "Replies open in 𝕏, and you post them there. Only the Publish button posts from here.")
+                    ? "Nothing goes out on its own. Continue shows 𝕏’s own reply here, and you press Reply."
+                    : "Continue shows 𝕏’s own reply here, and you press Reply. Publish sends a post by the API.")
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -161,14 +180,14 @@ struct RepliesSheet: View {
     private var threadCards: some View {
         let threads = tray.isBroken ? [] : tray.store.chosenThreads(now: Date())
         if threads.isEmpty, tray.store.waitingPosts.isEmpty, !tray.isBroken {
-            Text("Nothing waiting. Press New Draft to prepare a reply or a post.")
+            Text("Nothing waiting. Right-click any post in a column and choose Reply Later, or press New Draft.")
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 32)
         }
         ForEach(threads) { thread in
-            ReplyThreadCard(tray: tray, thread: thread, accountKey: accountKey, caption: caption)
+            ReplyThreadCard(tray: tray, thread: thread, accounts: accounts, caption: caption)
         }
     }
 
@@ -183,6 +202,7 @@ struct RepliesSheet: View {
         ForEach(posts) { post in
             let isPublishing = tray.publishingID == post.id
             let isUnknown = post.status == .unknown && !isPublishing
+            let account = ReplyAccounts.account(of: post.account, main: tray.store.mainAccount, in: accounts)
             VStack(alignment: .leading, spacing: 8) {
                 if !post.why.isEmpty { Text(post.why).fixedSize(horizontal: false, vertical: true) }
                 ReplyEditor(label: "Post", text: post.text) { tray.editPost(post.id, $0) }
@@ -197,22 +217,26 @@ struct RepliesSheet: View {
                         onRemove: { tray.removeFile($0, from: post.id) })
                         .disabled(isPublishing)
                 }
+                if !isUnknown {
+                    Divider()
+                    DraftAccountRow(
+                        accounts: accounts, account: account, mainKey: mainAccount?.key, verb: "Posting as"
+                    ) { tray.setAccount($0, of: post.id) }
+                        .disabled(isPublishing)
+                }
                 HStack(spacing: 8) {
-                    if !isUnknown {
-                        if let connectedAs, post.clip.isEmpty, post.files?.isEmpty != false {
+                    if !isUnknown, let account {
+                        if let connectedAs = tray.secrets.accounts[account.key]?.handle, post.clip.isEmpty, post.files?.isEmpty != false {
                             PublishButton(
                                 account: connectedAs, micros: post.costMicros, isPublishing: isPublishing
                             ) {
-                                tray.publishPost(post.id, accountKey: accountKey, shownMicros: $0)
+                                tray.publishPost(post.id, accountKey: account.key, shownMicros: $0)
                             }
                             .disabled(tray.publishingID != nil)
                         }
-                        Button(tray.openedIDs.contains(post.id) ? "Open Again" : "Open in 𝕏 to Post") {
-                            tray.openPost(post.id, accountKey: accountKey)
-                        }
-                            .help("𝕏’s window with this text and its files. You post it there, for free.")
+                        ContinueButton(account: account) { tray.openPost(post.id, as: account) }
+                            .help("𝕏’s own page, here, with this text and its files. You press Post, for free.")
                             .disabled(isPublishing)
-                            .skinButton(.secondary)
                     }
                     Spacer()
                     if isUnknown || tray.openedIDs.contains(post.id) {
@@ -238,20 +262,22 @@ struct RepliesSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(threads) { thread in
                         finishedRow(
-                            thread.id, title: thread.handle.isEmpty ? "Reply" : "@\(thread.handle)", text: thread.reply)
+                            thread.id, title: thread.handle.isEmpty ? "Reply" : "To @\(thread.handle)", text: thread.reply,
+                            postedAs: thread.postedAs)
                     }
-                    ForEach(posts) { finishedRow($0.id, title: "Post", text: $0.text) }
+                    ForEach(posts) { finishedRow($0.id, title: "Post", text: $0.text, postedAs: $0.postedAs) }
                 }
                 .padding(.top, 8)
             }
         }
     }
 
-    private func finishedRow(_ id: String, title: String, text: String) -> some View {
+    private func finishedRow(_ id: String, title: String, text: String, postedAs: String?) -> some View {
         HStack(spacing: 8) {
             Text(title).fontWeight(.semibold)
             Text(text).foregroundColor(.secondary).lineLimit(1)
             Spacer(minLength: 8)
+            if let postedAs { AccountTag(text: "Posted as \(postedAs)") }
             Button("Put Back") { tray.putBack(id) }
                 .accessibilityLabel("Put back \(title)")
                 .skinButton(.secondary)
@@ -298,7 +324,7 @@ struct RepliesSheet: View {
 
     private var apiPart: some View {
         VStack(alignment: .leading, spacing: 10) {
-            note("This needs a developer account of your own at console.x.com, and 𝕏 charges it for each search and each post published from here. Anything you open in 𝕏’s window and post there is free.")
+            note("This needs a developer account of your own at console.x.com, and 𝕏 charges it for each search and each post published from here. Anything you post yourself on 𝕏’s page is free.")
             HStack(spacing: 6) {
                 Text("Spend at most $")
                 TextField("", text: $cap).frame(width: 64).textFieldStyle(.roundedBorder)
@@ -425,8 +451,12 @@ struct RepliesSheet: View {
 private struct ReplyThreadCard: View {
     @ObservedObject var tray: ReplyTray
     let thread: ReplyThread
-    let accountKey: String
+    let accounts: [ReplyAccount]
     let caption: Font
+
+    private var account: ReplyAccount? {
+        ReplyAccounts.account(of: thread.account, main: tray.store.mainAccount, in: accounts)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -441,6 +471,10 @@ private struct ReplyThreadCard: View {
             }
             if thread.authorCheck != .checked { automatedHint }
             Divider()
+            DraftAccountRow(
+                accounts: accounts, account: account,
+                mainKey: ReplyAccounts.main(tray.store.mainAccount, in: accounts)?.key, verb: "Replying as"
+            ) { tray.setAccount($0, of: thread.id) }
             if tray.openedIDs.contains(thread.id) { postedQuestion } else { actions }
         }
         .modifier(ReplyCardFrame())
@@ -487,11 +521,12 @@ private struct ReplyThreadCard: View {
 
     private var actions: some View {
         HStack(spacing: 8) {
-            Button("Open in 𝕏 to Reply") { tray.openReply(thread.id, accountKey: accountKey) }
-                .help("𝕏’s window with this text and its files. You check it and press Reply there.")
-                .modifier(ReplyPrimaryButton())
-            Button("See the Post") { tray.openThread(thread.id, accountKey: accountKey) }
-                .skinButton(.secondary)
+            if let account {
+                ContinueButton(account: account) { tray.openReply(thread.id, as: account) }
+                    .help("𝕏’s own reply, here, with this text and its files. You check it and press Reply.")
+                Button("See the Post") { tray.openThread(thread.id, accountKey: account.key) }
+                    .skinButton(.secondary)
+            }
             Spacer()
             ReplyRemoveButton { tray.finishThread(thread.id, status: .skipped) }
         }
@@ -503,11 +538,30 @@ private struct ReplyThreadCard: View {
             Button("Yes, I Posted It") { tray.finishThread(thread.id, status: .posted) }
                 .help("Moves it to Finished")
                 .modifier(ReplyPrimaryButton())
-            Button("No, Open Again") { tray.openReply(thread.id, accountKey: accountKey) }
-                .skinButton(.secondary)
+            if let account {
+                Button("No, Open Again") { tray.openReply(thread.id, as: account) }
+                    .skinButton(.secondary)
+            }
             Spacer()
             ReplyRemoveButton { tray.finishThread(thread.id, status: .skipped) }
         }
+    }
+}
+
+/// Opens 𝕏's page in the sheet. It says and shows who the draft goes out as.
+private struct ContinueButton: View {
+    let account: ReplyAccount
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                AccountPhoto(account: account, side: 20)
+                Text("Continue as \(account.name)").fontWeight(.semibold)
+            }
+            .frame(minHeight: 26)
+        }
+        .modifier(ReplyPrimaryButton())
     }
 }
 

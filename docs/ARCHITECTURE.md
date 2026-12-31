@@ -86,7 +86,7 @@ The macOS edition still embeds its own copy of the scripts in `WebViewConfigurat
 
 ## Replies
 
-The Replies tray keeps drafts: threads to answer, each with its reply, and the user's own posts. It works alone; writing with Claude and X's API are optional, and each folds away. Both editions keep it in `replies.json`, next to `settings.json`, and behave the same (`desktop/test/replies.test.ts` and `xapi.test.ts` describe how):
+The Replies tray (**Reply Later** in the app) keeps drafts: threads to answer, each with its reply, and the user's own posts. It works alone; writing with Claude and X's API are optional, and each folds away. Both editions keep it in `replies.json`, next to `settings.json`, and behave the same (`desktop/test/replies.test.ts` and `xapi.test.ts` describe how):
 
 | | macOS (`XDeck/Replies/`) | Windows and Linux (`desktop/src/main/`) |
 |---|---|---|
@@ -95,9 +95,14 @@ The Replies tray keeps drafts: threads to answer, each with its reply, and the u
 | Publishing your own posts | `XPost.swift` | `xpost.ts` |
 | Key and tokens | `ReplySecrets.swift` (Keychain) | `secrets.ts` (`safeStorage`) |
 | Pictures and videos | `ReplyMedia.swift` | `reply-media.ts` |
+| X's page inside the sheet | `ReplyComposer.swift` | `reply-composer.ts` |
+| The accounts' photos | `AccountPhotos.swift`, `ReplyAccountViews.swift` | `account-photos.ts` |
 | The sheet and X's windows | `ReplyTray.swift`, `View/RepliesSheet.swift` | `reply-tray.ts`, `src/renderer/` |
 
-- **X's pages are never automated.** A reply opens in X's own reply window (`https://x.com/intent/tweet?in_reply_to=…&text=…`) and the user presses Reply there. The app does one thing in that page: it puts the reply's files in the composer's file field, as if they had been picked there (macOS from an isolated script world, Electron with `DOM.setFileInputFiles`). X's API turns away replies to people who didn't mention the account, and X asks for approval before AI-written replies go out by API, so the app doesn't send any.
+- **X's pages are never automated.** A reply opens in X's own reply page (`https://x.com/intent/tweet?in_reply_to=…&text=…`), inside the sheet, and the user presses Reply there. The app changes one thing in that page: it puts the reply's files in the composer's file field, as if they had been picked there (macOS from an isolated script world, Electron with `DOM.setFileInputFiles`). X's API turns away replies to people who didn't mention the account, and X asks for approval before AI-written replies go out by API, so the app doesn't send any.
+- **Reply Later.** The menu of a right click on a post adds it: `shared/scripts/findPost.js` gives the address and the text of the post under the pointer, only at that click.
+- **Accounts.** `mainAccount` is the account the user usually replies from. Only the user sets it, and until then the sheet asks; it never falls back to the last one used. A draft can have its own (`account`), and `postedAs` keeps the @name it went out with. Photos come from the address X's pages give (`shared/scripts/findAvatar.js`), only for the deck's own accounts and only from `pbs.twimg.com`, and are kept in `avatars`.
+- **Was it posted?** `shared/scripts/readComposer.js` reads the page twice a second, from an isolated world: whether the reply is still being written, as whom, and the posts it links to. It counts as posted only when, once the reply has closed, a new post by that account appears that wasn't there before. Without one, the sheet asks.
 - **Files.** Up to four pictures or videos per reply or post, copied to `replies-media` next to `replies.json`, which keeps only their names (`files`). A copy goes when its file is removed from the card, or at launch once nothing uses it.
 - **Finished.** Cards taken off the list stay for a while under Finished, and Put Back returns them. A post that went to the API comes back as `unknown`, so it can't be published twice.
 - **A batch** is JSON: `threads` (`url`, `reply`, and optionally `author`, `text`, `replies`, `reposts`, `likes`, `views`, `why`, `clip`, `automated`), `posts` (`text`, `why`, `clip`), `searches`, `minReplies`, `maxAgeHours` and `criteria`. It can't change the spending limit. The order of `threads` is the order in the tray.

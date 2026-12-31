@@ -98,6 +98,10 @@ export interface ReplyThread {
   isManual: boolean;
   /** The pictures and videos that go with the reply, by their names in replies-media. */
   files: string[];
+  /** The account key this one goes out with; null for the main account. */
+  account: string | null;
+  /** The @name it was posted with, once it was. */
+  postedAs: string | null;
   status: ThreadStatus;
 }
 
@@ -112,6 +116,8 @@ export interface OwnPost {
   addedAt: string;
   /** Like a thread's. */
   files: string[];
+  account: string | null;
+  postedAs: string | null;
   /** It went to the API and may be up: put back, it can't be published again from here. */
   wasSent: boolean;
   /** unknown: it was sent and 𝕏's answer never came, so it may be up. */
@@ -140,8 +146,11 @@ export interface ReplyStore {
   maxAgeHours: number;
   /** How to choose the threads, in the user's or Claude's words. Goes along with Copy for Claude. */
   criteria: string;
-  /** The account key replies open with. */
-  account: string;
+  /**
+   * The key of the account the user usually replies from. Only the user sets it; null until then, so the
+   * sheet asks. (Up to 1.17 `account` kept the last one used, which isn't the same.)
+   */
+  mainAccount: string | null;
   /** The Client ID of the user's app in 𝕏's developer console, to connect accounts. Not a secret. */
   clientId: string;
   threads: ReplyThread[];
@@ -162,7 +171,7 @@ export function emptyStore(): ReplyStore {
     minReplies: DEFAULT_MIN_REPLIES,
     maxAgeHours: DEFAULT_MAX_AGE_HOURS,
     criteria: '',
-    account: '',
+    mainAccount: null,
     clientId: '',
     threads: [],
     posts: [],
@@ -181,6 +190,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function text(value: unknown, limit: number): string {
   return typeof value === 'string' ? Array.from(value.trim()).slice(0, limit).join('') : '';
+}
+
+function stringOrNull(value: unknown): string | null {
+  return typeof value === 'string' ? value : null;
 }
 
 function count(value: unknown): number | null {
@@ -247,7 +260,7 @@ export function parseStore(json: string | null): ReplyStore {
   store.maxAgeHours = sanitizeMaxAge(data.maxAgeHours);
   store.criteria = sanitizeCriteria(data.criteria);
   store.capDollars = parseCap(data.capDollars) ?? DEFAULT_CAP_DOLLARS;
-  store.account = typeof data.account === 'string' ? data.account : '';
+  store.mainAccount = stringOrNull(data.mainAccount);
   store.threads = data.threads.flatMap((item: unknown) => {
     const thread = parseThread(item);
     return thread === null ? [] : [thread];
@@ -266,6 +279,8 @@ export function parseStore(json: string | null): ReplyStore {
           priority: parsePriority(item.priority),
           addedAt: isoDate(item.addedAt) || new Date(0).toISOString(),
           files: sanitizeFiles(item.files),
+          account: stringOrNull(item.account),
+          postedAs: stringOrNull(item.postedAs),
           wasSent: item.wasSent === true,
           status: status === 'unknown' || status === 'posted' || status === 'skipped' ? status : 'open',
         },
@@ -317,6 +332,8 @@ function parseThread(item: unknown): ReplyThread | null {
     isSent: item.isSent === true,
     isManual: item.isManual === true,
     files: sanitizeFiles(item.files),
+    account: stringOrNull(item.account),
+    postedAs: stringOrNull(item.postedAs),
     status: status === 'posted' || status === 'skipped' ? status : 'open',
   };
 }
@@ -396,10 +413,13 @@ export function putBack(store: ReplyStore, id: string): void {
     store.hiddenHandles = store.hiddenHandles.filter((item) => item !== handle);
     thread.isManual = true;
     thread.status = 'open';
+    thread.postedAs = null;
     return;
   }
   const post = store.posts.find((item) => item.id === id);
-  if (post !== undefined) post.status = post.wasSent ? 'unknown' : 'open';
+  if (post === undefined) return;
+  post.status = post.wasSent ? 'unknown' : 'open';
+  post.postedAs = null;
 }
 
 export function serializeStore(store: ReplyStore): string {
@@ -594,7 +614,7 @@ export function pruneStore(store: ReplyStore, now: number): void {
  * A thread the user picked, by its address alone (nothing is read from 𝕏), with or without the
  * reply. One already in the list goes to the top. False when it isn't a post's address.
  */
-export function addThread(store: ReplyStore, url: string, reply: string, now: number): boolean {
+export function addThread(store: ReplyStore, url: string, reply: string, now: number, said = ''): boolean {
   const post = parsePostUrl(url);
   if (post === null) return false;
   const typed = text(reply, MAX_REPLY);
@@ -606,6 +626,8 @@ export function addThread(store: ReplyStore, url: string, reply: string, now: nu
     existing.isSent = false;
     existing.authorCheck = 'checked';
     existing.handle ||= post.handle;
+    existing.text ||= text(said, MAX_TEXT);
+    existing.postedAs = null;
     existing.priority = MANUAL_PRIORITY;
     existing.status = 'open';
     return true;
@@ -615,7 +637,7 @@ export function addThread(store: ReplyStore, url: string, reply: string, now: nu
     handle: post.handle,
     name: '',
     authorId: '',
-    text: '',
+    text: text(said, MAX_TEXT),
     foundAt: new Date(now).toISOString(),
     replies: null,
     reposts: null,
@@ -630,6 +652,8 @@ export function addThread(store: ReplyStore, url: string, reply: string, now: nu
     isSent: false,
     isManual: true,
     files: [],
+    account: null,
+    postedAs: null,
     status: 'open',
   });
   return true;
@@ -647,6 +671,8 @@ export function addPost(store: ReplyStore, value: string, now: number): boolean 
     priority: MANUAL_PRIORITY,
     addedAt: new Date(now).toISOString(),
     files: [],
+    account: null,
+    postedAs: null,
     wasSent: false,
     status: 'open',
   });
@@ -798,6 +824,8 @@ export function importThreads(store: ReplyStore, source: string, now: number): I
         isSent: false,
         isManual: false,
         files: [],
+        account: null,
+        postedAs: null,
         status: 'open',
       });
       result.added += 1;
@@ -837,6 +865,8 @@ export function importThreads(store: ReplyStore, source: string, now: number): I
       priority,
       addedAt: new Date(now).toISOString(),
       files: [],
+      account: null,
+      postedAs: null,
       wasSent: false,
       status: 'open',
     });
@@ -923,4 +953,98 @@ function isLightCharacter(code: number): boolean {
   return (
     code <= 4351 || (code >= 8192 && code <= 8205) || (code >= 8208 && code <= 8223) || (code >= 8242 && code <= 8247)
   );
+}
+
+// MARK: Accounts and what was posted
+
+export interface ReplyAccount {
+  key: string;
+  /** "@name", or how the deck calls it until it signs in. */
+  name: string;
+}
+
+/** The account the user chose as the main one, or the only one there is. null: the user has to say. */
+export function mainAccount<T extends ReplyAccount>(key: string | null, accounts: T[]): T | null {
+  return accounts.find((account) => account.key === key) ?? (accounts.length === 1 ? (accounts[0] ?? null) : null);
+}
+
+/** The account a draft goes out with: its own, or the main one. Never a guess. */
+export function draftAccount<T extends ReplyAccount>(key: string | null, main: string | null, accounts: T[]): T | null {
+  return accounts.find((account) => account.key === key) ?? mainAccount(main, accounts);
+}
+
+/** A profile photo's address on 𝕏's image server, in a size that looks sharp; null for anything else. */
+export function photoUrl(source: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(source);
+  } catch {
+    return null;
+  }
+  if (url.origin !== 'https://pbs.twimg.com' || !url.pathname.startsWith('/profile_images/')) return null;
+  return url.href.replace('_normal.', '_200x200.');
+}
+
+/** What shared/scripts/readComposer.js answers. */
+export interface ComposerReading {
+  isWriting: boolean;
+  /** "@name" of the account 𝕏 shows on the reply, and its photo. */
+  account: string;
+  photo: string;
+  /** The posts linked on the page. */
+  posts: string[];
+}
+
+/** How long the new post can take to appear before the sheet asks. */
+const POSTED_PATIENCE_MS = 8000;
+
+/**
+ * Follows 𝕏's page from the reply being written to the post. It only counts as posted once the page
+ * links to a post by that account, newer than the page, that wasn't there while it was being written.
+ */
+export class ComposerWatch {
+  phase: 'writing' | 'posted' | 'unsure' = 'writing';
+  postedUrl: string | null = null;
+  /** The name 𝕏 shows on the reply, when it isn't the account's. */
+  otherName: string | null = null;
+  private wasWriting = false;
+  private leftAt: number | null = null;
+  private readonly olderPosts = new Set<string>();
+
+  constructor(
+    private readonly handle: string | null,
+    private readonly openedAt: number,
+  ) {}
+
+  /** 𝕏's page left the reply, so it may have been posted. */
+  get hasLeft(): boolean {
+    return this.leftAt !== null;
+  }
+
+  /** Whether something to show changed. */
+  read(reading: ComposerReading, now: number): boolean {
+    const before = `${this.phase} ${this.otherName ?? ''}`;
+    if (reading.isWriting) {
+      this.wasWriting = true;
+      this.leftAt = null;
+      this.phase = 'writing';
+      for (const link of reading.posts) this.olderPosts.add(link);
+      const name = normalizeHandle(reading.account);
+      if (name !== '') {
+        this.otherName = this.handle !== null && name.toLowerCase() !== this.handle.toLowerCase() ? `@${name}` : null;
+      }
+    } else if (this.wasWriting) {
+      this.leftAt ??= now;
+      for (const link of reading.posts) {
+        const post = this.olderPosts.has(link) ? null : parsePostUrl(link);
+        if (post === null || post.handle.toLowerCase() !== this.handle?.toLowerCase()) continue;
+        if (postTime(post.id) <= this.openedAt) continue;
+        this.phase = 'posted';
+        this.postedUrl = `https://x.com/${post.handle}/status/${post.id}`;
+        return true;
+      }
+      if (now - this.leftAt > POSTED_PATIENCE_MS) this.phase = 'unsure';
+    }
+    return before !== `${this.phase} ${this.otherName ?? ''}`;
+  }
 }

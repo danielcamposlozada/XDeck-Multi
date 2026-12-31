@@ -298,6 +298,26 @@ declare namespace XDeckIpc {
     id: string;
     title: string;
     text: string;
+    /** The @name it was posted with. */
+    postedAs: string | null;
+  }
+
+  /** An account of the deck on the Replies sheet. */
+  interface ReplyAccount {
+    key: string;
+    name: string;
+    /** A data: URL, or null until there's one. */
+    photo: string | null;
+  }
+
+  /** 𝕏's page for the draft being posted, over the list. */
+  interface ReplyComposer {
+    account: ReplyAccount;
+    isReply: boolean;
+    phase: 'writing' | 'posted' | 'unsure';
+    files: 'ready' | 'adding' | 'failed';
+    /** The name 𝕏 shows on the reply, when it isn't the account's. */
+    otherName: string | null;
   }
 
   /** A thread on the Replies sheet, with its reply. */
@@ -316,7 +336,9 @@ declare namespace XDeckIpc {
     /** The file the batch asked for by name; shown until there is one. */
     clip: string;
     files: ReplyFile[];
-    /** Opened in 𝕏's window since the app started: the card asks whether it was posted. */
+    /** The account it goes out with; null until the user says which. */
+    account: string | null;
+    /** Left 𝕏's page without a sign of the post: the card asks whether it was posted. */
     isOpened: boolean;
     /** Whoever chose it looked at the profile and it has no "Automated" label. */
     isProfileChecked: boolean;
@@ -331,7 +353,9 @@ declare namespace XDeckIpc {
     /** The file the batch asked for by name; shown until there is one. */
     clip: string;
     files: ReplyFile[];
-    /** Opened in 𝕏's window since the app started: the card asks whether it was posted. */
+    /** The account it goes out with; null until the user says which. */
+    account: string | null;
+    /** Left 𝕏's page without a sign of the post: the card asks whether it was posted. */
     isOpened: boolean;
     /** "$0.015", or null when it can't go out by the API (a file to attach, no connected account). */
     price: string | null;
@@ -363,9 +387,10 @@ declare namespace XDeckIpc {
     hasKey: boolean;
     canSearch: boolean;
     isSearching: boolean;
-    /** The deck's accounts by key, and the one replies open with. */
-    accounts: { key: string; name: string }[];
-    account: string;
+    accounts: ReplyAccount[];
+    /** The key of the one the user usually replies from; null until they say. */
+    mainAccount: string | null;
+    composer: ReplyComposer | null;
     clientId: string;
     /** The callback address to register in 𝕏's developer console. */
     callbackUrl: string;
@@ -440,7 +465,15 @@ declare namespace XDeckIpc {
     | { type: 'replies-remove-key' }
     | { type: 'replies-settings'; searches: string; minReplies: number; maxAgeHours: number; criteria: string }
     | { type: 'replies-cap'; dollars: number }
-    | { type: 'replies-account'; account: string }
+    /** The account the user usually replies from, or with an id, the one of that draft. */
+    | { type: 'replies-account'; account: string; id: string | null }
+    /** Where 𝕏's page goes on the sheet. */
+    | { type: 'composer-bounds'; x: number; y: number; width: number; height: number }
+    | { type: 'composer-back' }
+    | { type: 'composer-posted' }
+    | { type: 'composer-view' }
+    | { type: 'composer-retry' }
+    | { type: 'composer-show-files' }
     | { type: 'replies-client-id'; clientId: string }
     /** 𝕏's own page to allow publishing as the chosen account. */
     | { type: 'replies-connect' }

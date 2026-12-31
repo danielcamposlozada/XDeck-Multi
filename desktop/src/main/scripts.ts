@@ -9,6 +9,9 @@ export const SCRIPT_FILES = [
   'getElementsByXPath',
   'waitForElement',
   'findUserName',
+  'findAvatar',
+  'readComposer',
+  'findPost',
   'findThemeColor',
   'clickForYouTab',
   'clickFollowingTab',
@@ -39,6 +42,7 @@ export function loadScriptLibrary(directory: string): ScriptLibrary {
 export type OnLoadScript =
   | { name: 'global' }
   | { name: 'findUserName' }
+  | { name: 'findAvatar' }
   | { name: 'findThemeColor' }
   | { name: 'clickForYouTab' }
   | { name: 'clickFollowingTab' }
@@ -157,6 +161,7 @@ export function columnScripts(options: ColumnScriptOptions): OnLoadScript[] {
     // different column becomes the leftmost.
     scripts.push(
       { name: 'findThemeColor' },
+      { name: 'findAvatar' },
       { name: 'hideBottomBar' },
       { name: 'videoDownload' },
       { name: 'applyTheme', call: options.themeCall },
