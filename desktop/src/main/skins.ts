@@ -9,6 +9,7 @@ import {
   LIME,
   THEMES,
   accentTextOn,
+  contrastRatio,
   mixColors,
   normalizeAccent,
   pageColors,
@@ -727,13 +728,31 @@ function flatten(prefix: string, group: ChromeGroup, look: ColorLook, out: Recor
   }
 }
 
+const GRAIN_FILE = /^textures\/[\w-]+\.png$/;
+
 /** The textures' colors and images the host page needs (skins.css draws them). */
 function textureVars(data: SkinData, look: Look, out: Record<string, string>): void {
   const grain = data.textures.grain;
-  if (isChromeGroup(grain)) {
-    const side = grain[look.isDark ? 'onDark' : 'onLight'];
-    const image = isChromeGroup(side) ? side.image : undefined;
-    if (typeof image === 'string' && /^data:image\/svg\+xml,[^"\\]*$/.test(image)) out['--sk-tex-grain'] = `url("${image}")`;
+  if (isChromeGroup(grain) && Array.isArray(grain.layers)) {
+    // Layers of PNG tiles from shared/textures (copy-assets.mjs puts them next to host.html), each
+    // drawn at its own (prime) size so together they don't visibly repeat.
+    const images: string[] = [];
+    const sizes: string[] = [];
+    for (const layer of grain.layers) {
+      if (!isChromeGroup(layer)) continue;
+      const file = layer[look.isDark ? 'dark' : 'light'];
+      const size = layer.size;
+      if (typeof file !== 'string' || !GRAIN_FILE.test(file)) continue;
+      if (typeof size !== 'number' || !Number.isInteger(size) || size <= 0 || size > 2048) continue;
+      images.push(`url("${file}")`);
+      sizes.push(`${size}px ${size}px`);
+    }
+    if (images.length > 0) {
+      out['--sk-tex-grain'] = images.join(', ');
+      out['--sk-tex-grain-size'] = sizes.join(', ');
+      // One `fixed` per layer, for rules that put another image before them.
+      out['--sk-tex-grain-fixed'] = images.map(() => 'fixed').join(', ');
+    }
   }
   const halftone = data.textures.halftone;
   if (isChromeGroup(halftone)) out['--sk-tex-halftone'] = cssColor(halftone.dot, look);
@@ -744,6 +763,81 @@ function textureVars(data: SkinData, look: Look, out: Record<string, string>): v
   }
   const ruler = data.textures.ruler;
   if (isChromeGroup(ruler)) out['--sk-tex-ruler'] = cssColor(ruler.color, look);
+}
+
+/** A switch color: a color name or value, null (transparent) or a list of colors (a gradient). */
+function switchPaint(value: ChromeValue | undefined, look: ColorLook, angle: number): string {
+  if (Array.isArray(value)) {
+    const colors = value.filter((item): item is string => typeof item === 'string').map((item) => cssColor(item, look));
+    if (colors.length === 1) return colors[0] as string;
+    if (colors.length > 1) return `linear-gradient(${angle}deg, ${colors.join(', ')})`;
+    return 'transparent';
+  }
+  return cssColor(value ?? null, look);
+}
+
+function switchShadows(value: ChromeValue | undefined, look: ColorLook): string[] {
+  return Array.isArray(value) && isShadow(value) ? [cssShadow(value, look)] : [];
+}
+
+/** A switch color as one opaque '#rrggbb' over `under` (a gradient as the mix of its ends), or null. */
+function solidColor(value: ChromeValue | undefined, look: ColorLook, under: string): string | null {
+  if (Array.isArray(value)) {
+    const ends = [value[0], value[value.length - 1]].map((item) => solidColor(item, look, under));
+    return ends[0] && ends[1] ? mixColors(ends[0], ends[1], 0.5) : null;
+  }
+  if (value === null || value === undefined) return under;
+  if (typeof value !== 'string') return null;
+  const color = resolveColor(value, look);
+  if (color === 'transparent') return under;
+  if (color === null || !/^#[0-9a-f]{6}([0-9a-f]{2})?$/.test(color)) return null;
+  if (color.length === 7) return color;
+  return mixColors(under, color.slice(0, 7), parseInt(color.slice(7), 16) / 255);
+}
+
+function switchIcon(track: ChromeValue | undefined, knob: ChromeValue | undefined, look: Look): string {
+  const under = look.colors.bg;
+  const behind = solidColor(track, look, under) ?? under;
+  const knobColor = solidColor(knob, look, behind);
+  if (knobColor !== null && contrastRatio(knobColor, behind) >= 3) return knobColor;
+  return contrastRatio(look.colors.fg, behind) >= contrastRatio(look.colors.bg, behind) ? look.colors.fg : look.colors.bg;
+}
+
+/**
+ * The toolbar switches' paint from `chrome.switch` (merged like every token: defaults, skin,
+ * variant), as the --sk-sw-… variables skins.css draws with. Borders are inset shadows so the
+ * switch keeps its size and the knob its place; `-hc` is the Increase Contrast ring (no glow,
+ * gloss or shadow; the border in fg).
+ */
+function switchVars(look: Look, out: Record<string, string>): void {
+  const token = chromeAt(look.chrome, 'switch');
+  const sw: ChromeGroup = isChromeGroup(token) ? token : {};
+  const gloss = sw.gloss === true;
+  // A gradient track runs across (Neon Drift) or, glossy, top to bottom (Glasshouse).
+  const angle = gloss ? 180 : 90;
+  const radius = typeof sw.radius === 'number' && Number.isFinite(sw.radius) ? Math.max(0, sw.radius) : 999;
+  const borderWidth = typeof sw.borderWidth === 'number' && Number.isFinite(sw.borderWidth) ? Math.min(4, Math.max(0, sw.borderWidth)) : 0;
+  out['--sk-sw-radius'] = `${radius}px`;
+  out['--sk-sw-knob-radius'] = radius >= 15 ? '50%' : `${Math.min(radius, 8)}px`;
+  out['--sk-sw-track'] = switchPaint(sw.track, look, angle);
+  out['--sk-sw-track-on'] = switchPaint(sw.trackOn, look, angle);
+  out['--sk-sw-knob'] = switchPaint(sw.knob, look, 180);
+  out['--sk-sw-knob-on'] = switchPaint(sw.knobOn, look, 180);
+  // The sun and moon sit on the track beside the knob: the knob's color when it reads there, else
+  // fg or bg, whichever contrasts more with the track.
+  out['--sk-sw-icon'] = switchIcon(sw.track, sw.knob, look);
+  out['--sk-sw-icon-on'] = switchIcon(sw.trackOn, sw.knobOn, look);
+  const ring = (color: ChromeValue | undefined): string[] =>
+    borderWidth > 0 ? [`inset 0 0 0 ${borderWidth}px ${cssColor(color ?? null, look)}`] : [];
+  const shadow = switchShadows(sw.shadow, look);
+  const glow = typeof sw.glow === 'string' ? [`0 0 8px 1px ${cssColor(sw.glow, look)}`] : [];
+  const list = (items: string[]): string => (items.length === 0 ? 'none' : items.join(', '));
+  out['--sk-sw-ring'] = list([...ring(sw.borderColor), ...shadow]);
+  out['--sk-sw-ring-on'] = list([...ring(sw.borderColorOn ?? sw.borderColor), ...shadow, ...glow]);
+  out['--sk-sw-ring-hc'] = list(borderWidth > 0 ? [`inset 0 0 0 ${borderWidth}px ${look.colors.fg}`] : []);
+  out['--sk-sw-gloss'] = gloss ? 'linear-gradient(180deg, #ffffff66, #ffffff1a 48%, #ffffff00 52%)' : 'none';
+  out['--sk-sw-knob-gloss'] = gloss ? 'radial-gradient(circle at 38% 30%, #ffffffcc 0, #ffffff00 55%)' : 'none';
+  out['--sk-sw-knob-shadow'] = gloss ? '0 1px 2px #00000059' : 'none';
 }
 
 /** A chrome token's value, by path ("toolbar.fg"). */
@@ -769,6 +863,7 @@ export function chromeCssVars(data: SkinData, look: Look): Record<string, string
   flatten('--sk', look.chrome, look, out);
   if (look.glass !== null) flatten('--sk-glass', look.glass, look, out);
   textureVars(data, look, out);
+  switchVars(look, out);
   // What host.css's own variables are under this skin.
   const toolbarFg = chromeAt(look.chrome, 'toolbar.fg');
   out['--sk-toolbar-strong'] = toolbarFg === 'text' ? look.colors.fg : cssColor(toolbarFg, look);

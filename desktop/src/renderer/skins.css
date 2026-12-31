@@ -430,20 +430,59 @@
   box-shadow: none;
 }
 
-.skinned :is(.switch[aria-checked='true']):not(.appearance) {
-  background: var(--sk-c-brand);
+/* MARK: Switches */
+
+/* chrome.switch (skins.ts switchVars): track, knob, border (an inset ring, so sizes and hit areas
+   stay 1.13.0's), hard shadow, glow when on and Glasshouse's gloss. Hide Ads, the appearance
+   switch and the Effects switches share it. */
+.skinned .switch {
+  border-radius: var(--sk-sw-radius);
+  background: var(--sk-sw-gloss), var(--sk-sw-track);
+  box-shadow: var(--sk-sw-ring);
+  color: var(--sk-sw-icon);
 }
 
-.skinned .switch:not(.appearance):not(.small) .knob {
-  border-radius: var(--skr-pill);
+.skinned .switch[aria-checked='true'],
+.skinned .switch.appearance[aria-checked='true'] {
+  background: var(--sk-sw-gloss), var(--sk-sw-track-on);
+  box-shadow: var(--sk-sw-ring-on);
+  color: var(--sk-sw-icon-on);
+}
+
+.skinned .switch .knob {
+  border-radius: var(--sk-sw-knob-radius);
+  background: var(--sk-sw-knob-gloss), var(--sk-sw-knob);
+  box-shadow: var(--sk-sw-knob-shadow);
+}
+
+.skinned .switch[aria-checked='true'] .knob {
+  background: var(--sk-sw-knob-gloss), var(--sk-sw-knob-on);
 }
 
 /* MARK: Textures */
 
-/* Paper grain (Broadsheets), only while the grain extra is on. */
-.skinned[data-extras~='grain'] :is(.title-bar, #toolbar-frame, .sheet, .toast, .load-error) {
+/* Paper grain (Broadsheets), only while the grain extra is on: shared/textures' tiles in layers of
+   prime sizes (--sk-tex-grain-size, so they don't visibly repeat), laid in window coordinates
+   (fixed) so the bars, toolbar, gutters, sheets, toasts and cards are one sheet of paper with no
+   seams or per-column repeats. The pages draw the same layers (applySkin.js). */
+.skinned[data-extras~='grain'] :is(body, .title-bar, #toolbar-frame, .sheet, .toast, .load-error) {
   background-image: var(--sk-tex-grain);
-  background-size: 90px 90px;
+  background-size: var(--sk-tex-grain-size);
+  background-attachment: fixed;
+  background-repeat: repeat;
+}
+
+/* The gutters between columns: the separator rule over the same paper (a pseudo-element can't go
+   in the :is() above). */
+.skinned[data-extras~='grain'] .column-divider::before {
+  background-image:
+    linear-gradient(90deg, transparent calc(50% - var(--sep) / 2), var(--sk-titleBar-separatorColor) 0,
+      var(--sk-titleBar-separatorColor) calc(50% + var(--sep) / 2), transparent 0),
+    var(--sk-tex-grain);
+  background-size: 100% 100%, var(--sk-tex-grain-size);
+  background-attachment: scroll, var(--sk-tex-grain-fixed);
+  background-repeat: repeat;
+  background-color: var(--sk-c-bg);
 }
 
 /* Halftone dots (Acid). */
@@ -736,10 +775,48 @@
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .skinned .switch .knob {
+    transition: none;
+  }
+}
+
 @media (prefers-contrast: more) {
   /* Textures and glows off, Glasshouse opaque, rules in the text color. */
-  .skinned :is(.title-bar, #toolbar-frame, .sheet, .toast, .load-error) {
+  .skinned :is(body, .title-bar, #toolbar-frame, .sheet, .toast, .load-error) {
     background-image: none !important;
+  }
+
+  .skinned[data-extras~='grain'] .column-divider::before {
+    background:
+      linear-gradient(90deg, transparent calc(50% - var(--sep) / 2), var(--sk-titleBar-separatorColor) 0,
+        var(--sk-titleBar-separatorColor) calc(50% + var(--sep) / 2), transparent 0),
+      var(--sk-c-bg);
+  }
+
+  /* Switches: no glow, gloss or shadow; borders in fg. */
+  .skinned .switch,
+  .skinned .switch[aria-checked='true'],
+  .skinned .switch.appearance[aria-checked='true'] {
+    box-shadow: var(--sk-sw-ring-hc);
+  }
+
+  .skinned .switch {
+    background: var(--sk-sw-track);
+  }
+
+  .skinned .switch[aria-checked='true'],
+  .skinned .switch.appearance[aria-checked='true'] {
+    background: var(--sk-sw-track-on);
+  }
+
+  .skinned .switch .knob {
+    background: var(--sk-sw-knob);
+    box-shadow: none;
+  }
+
+  .skinned .switch[aria-checked='true'] .knob {
+    background: var(--sk-sw-knob-on);
   }
 
   .skinned .title-bar {

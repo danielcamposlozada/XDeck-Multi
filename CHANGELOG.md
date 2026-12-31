@@ -12,6 +12,10 @@ All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of
   - You choose the most the API can cost in any 31 days (US$5 to start with; 0 turns off anything paid), and the tray shows what was spent.
   - The key and the connected accounts are kept in the Keychain (macOS), or encrypted with the system's credential store (Windows, Linux).
 
+### Changed
+- **Broadsheet's paper grain** is one even sheet across title bars, toolbar and pages, over the posts too, without a visible pattern, and its specks are finer.
+- **Hide Ads and the appearance switch** follow the skin.
+
 ### Fixed
 - **Scroll sideways between columns from anywhere (macOS).** Swiping left or right with two fingers, or Shift + mouse wheel, over a column's page now moves the row of columns; before, it only worked over the title bars. Tabs and carousels inside 𝕏 that scroll sideways still do, and the columns move once they reach their end. (From the original XDeck.)
 

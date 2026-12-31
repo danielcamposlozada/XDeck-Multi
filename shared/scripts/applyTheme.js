@@ -220,9 +220,14 @@
             style.id = 'xdeck-theme';
             (document.head || document.documentElement).appendChild(style);
         }
+        // 𝕏 forces its other mode on some parts of a page (the full-screen video viewer is always dark):
+        // those keep 𝕏's own colors, so their text stays readable over the media. A theme's mode comes
+        // from its background; with only an accent, accentText means the page is light.
+        const pageMode = theme ? (textOn(theme.bg) === '#ffffff' ? 'dark' : 'light') : (accentText ? 'light' : null);
+        const scopes = pageMode ? 'html [data-theme="' + pageMode + '"]' : 'html [data-theme]';
         style.textContent = declarations === ''
             ? ''
-            : 'html:root, html:root[data-theme], html [data-theme] { ' + declarations + ' }'
+            : 'html:root, html:root[data-theme], ' + scopes + ' { ' + declarations + ' }'
                 + (theme ? ' html.xdeck-themed, html.xdeck-themed body { background-color: ' + theme.bg + ' !important; }' : '');
         const wasPinned = pinnedColor;
         pinnedColor = theme ? theme.bg : null;

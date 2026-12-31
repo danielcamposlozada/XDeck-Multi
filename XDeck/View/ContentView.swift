@@ -797,6 +797,10 @@ struct ContentView: View {
                 .accessibilityHidden(true)
         } else {
             backgroundColor
+                .overlay {
+                    // The gutters between columns show the paper too.
+                    if look.showsGrain { PaperGrain() }
+                }
         }
     }
 
@@ -2109,6 +2113,8 @@ struct ContentView: View {
                         if !showing && pendingLoginAccountKey == nil { isLaunchSplashDone = true }
                     }
                     .background(deckBackground)
+                    // The paper grain's origin: every bar, toast and gutter lays its tile from here.
+                    .coordinateSpace(name: PaperGrain.space)
                     .sheet(isPresented: $isShowingColumnsSheet) {
                         ColumnsSheet(columns: appConfig.columns) { columns in
                             // Saving there settles the columns; the last removal can't be undone anymore.

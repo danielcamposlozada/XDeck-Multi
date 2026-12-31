@@ -284,33 +284,32 @@ struct AuroraView: View {
 
 /// The tiles of the textures, made once.
 enum SkinTextureImages {
-    /// One 180 px noise tile drawn at 90 pt: specks with alpha slope × n + offset (n uniform 0…1,
-    /// fixed seed), dark on light palettes, light on dark ones.
-    static let grainOnLight = grain(speck: 0, slope: 0.25, offset: -0.09)
-    static let grainOnDark = grain(speck: 1, slope: 0.1875, offset: -0.07)
+    /// One layer of the paper grain: its tile (an image of twice as many pixels) and its side in points.
+    struct GrainLayer {
+        let image: NSImage
+        let size: CGFloat
+    }
 
-    static func grain(for look: DeckLook) -> NSImage {
+    /// `textures.grain.layers`: tiles of prime sizes (241 and 389 pt), stacked, so the grain never
+    /// shows a pattern. Dark specks for light palettes, light ones for dark palettes.
+    static let grainOnLight = grainLayers("light")
+    static let grainOnDark = grainLayers("dark")
+
+    static func grain(for look: DeckLook) -> [GrainLayer] {
         look.isDark ? grainOnDark : grainOnLight
     }
 
-    private static func grain(speck: CGFloat, slope: Double, offset: Double) -> NSImage {
-        let side = 180
-        var seed: UInt64 = 7
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        for index in 0..<(side * side) {
-            // xorshift: the same tile every launch.
-            seed ^= seed << 13
-            seed ^= seed >> 7
-            seed ^= seed << 17
-            let noise = Double(seed % 10_000) / 10_000
-            let alpha = min(max(slope * noise + offset, 0), 1)
-            let value = UInt8((Double(speck) * alpha * 255).rounded())
-            pixels[index * 4] = value
-            pixels[index * 4 + 1] = value
-            pixels[index * 4 + 2] = value
-            pixels[index * 4 + 3] = UInt8((alpha * 255).rounded())
+    private static func grainLayers(_ key: String) -> [GrainLayer] {
+        (SkinCatalog.shared.textures["grain"]["layers"].array ?? []).compactMap { layer in
+            guard let file = layer[key].string, let size = layer["size"].number, size > 0 else { return nil }
+            guard let url = Bundle.main.resourceURL?.appendingPathComponent(file),
+                  let image = NSImage(contentsOf: url) else {
+                NSLog("XDeck: the paper grain %@ is missing.", file)
+                return nil
+            }
+            image.size = NSSize(width: size, height: size)
+            return GrainLayer(image: image, size: CGFloat(size))
         }
-        return image(pixels: &pixels, side: side, points: 90)
     }
 
     /// Acid's dot screen: one 0.8 pt dot every 6 pt.
@@ -322,16 +321,46 @@ enum SkinTextureImages {
         image.unlockFocus()
         return image
     }()
+}
 
-    private static func image(pixels: inout [UInt8], side: Int, points: CGFloat) -> NSImage {
-        let space = CGColorSpaceCreateDeviceRGB()
-        let made: CGImage? = pixels.withUnsafeMutableBytes { buffer in
-            CGContext(
-                data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+/// One sheet of paper for the whole window: the grain tiles are laid from the deck's origin
+/// (`PaperGrain.space`), so title bars, toolbar, gutters, toasts and cards continue each other's
+/// grain. A view outside the deck (a sheet is a window of its own) falls back to its window's origin.
+struct PaperGrain: View {
+    /// The coordinate space the deck names at its root.
+    static let space = "skinPaper"
+
+    @Environment(\.deckSkin) private var look
+
+    var body: some View {
+        let layers = SkinTextureImages.grain(for: look)
+        if !layers.isEmpty {
+            GeometryReader { geometry in
+                let frame = geometry.frame(in: .named(Self.space))
+                ZStack(alignment: .topLeading) {
+                    ForEach(layers.indices, id: \.self) { index in
+                        Self.tiled(layers[index], frame: frame)
+                    }
+                }
+            }
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
-        guard let cgImage = made else { return NSImage(size: NSSize(width: points, height: points)) }
-        return NSImage(cgImage: cgImage, size: NSSize(width: points, height: points))
+    }
+
+    /// One layer, its tiles starting at multiples of its size from the deck's origin.
+    private static func tiled(_ layer: SkinTextureImages.GrainLayer, frame: CGRect) -> some View {
+        Image(nsImage: layer.image)
+            .resizable(resizingMode: .tile)
+            .frame(width: frame.width + layer.size, height: frame.height + layer.size)
+            .offset(x: -phase(frame.minX, layer.size), y: -phase(frame.minY, layer.size))
+    }
+
+    /// How far into a tile `position` falls (0 ..< tile, also for negative positions).
+    static func phase(_ position: CGFloat, _ tile: CGFloat) -> CGFloat {
+        let remainder = position.truncatingRemainder(dividingBy: tile)
+        return remainder < 0 ? remainder + tile : remainder
     }
 }
 
@@ -349,7 +378,7 @@ struct SkinTexture: View {
                 switch name {
                 case "grain"?:
                     if look.showsGrain {
-                        Image(nsImage: SkinTextureImages.grain(for: look)).resizable(resizingMode: .tile)
+                        PaperGrain()
                     }
                 case "halftone"?:
                     Image(nsImage: SkinTextureImages.halftone).resizable(resizingMode: .tile)

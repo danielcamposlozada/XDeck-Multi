@@ -40,6 +40,7 @@ struct AppearanceToggle<Content: View>: View {
     @Binding var isOn: Bool
     var label: Content
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.deckSkin) private var look
 
     init(isOn: Binding<Bool>, @ViewBuilder label: () -> Content) {
         self._isOn = isOn
@@ -52,30 +53,14 @@ struct AppearanceToggle<Content: View>: View {
         } label: {
             HStack {
                 label
-                RoundedRectangle(cornerRadius: 25.0)
-                    .frame(width: 60, height: 30, alignment: .center)
-                    .overlay(
-                        HStack(spacing: 0) {
-                            if isOn {
-                                MoonIcon()
-                                    .foregroundColor(.white)
-                                    .frame(width: 27, height: 27)
-                            }
-                            Circle()
-                                .frame(width: 20, height: 20)
-                                .foregroundColor(.white)
-                                .padding(3)
-                                .offset(x: isOn ? 2 : -5, y: 0)
-                                .animation(.linear(duration: 0.15), value: isOn)
-                            if !isOn {
-                                SunIcon()
-                                    .foregroundColor(.white)
-                                    .frame(width: 20, height: 20)
-                            }
-                        }
-                    )
-                    .foregroundColor(isOn ? Color(hex: "#606D7C") : Color.switchOffTrack)
-                    .opacity(isEnabled ? 1 : 0.5)
+                Group {
+                    if look.isNone {
+                        defaultSwitch
+                    } else {
+                        SkinSwitch(isOn: isOn, showsSunAndMoon: true)
+                    }
+                }
+                .opacity(isEnabled ? 1 : 0.5)
             }
             .contentShape(Rectangle())
         }
@@ -85,6 +70,33 @@ struct AppearanceToggle<Content: View>: View {
             (inside && isEnabled ? NSCursor.pointingHand : NSCursor.arrow).set()
         }
         .accessibilityValue(isOn ? "On" : "Off")
+    }
+
+    /// 𝕏 Default's switch, as before skins.
+    private var defaultSwitch: some View {
+        RoundedRectangle(cornerRadius: 25.0)
+            .frame(width: 60, height: 30, alignment: .center)
+            .overlay(
+                HStack(spacing: 0) {
+                    if isOn {
+                        MoonIcon()
+                            .foregroundColor(.white)
+                            .frame(width: 27, height: 27)
+                    }
+                    Circle()
+                        .frame(width: 20, height: 20)
+                        .foregroundColor(.white)
+                        .padding(3)
+                        .offset(x: isOn ? 2 : -5, y: 0)
+                        .animation(.linear(duration: 0.15), value: isOn)
+                    if !isOn {
+                        SunIcon()
+                            .foregroundColor(.white)
+                            .frame(width: 20, height: 20)
+                    }
+                }
+            )
+            .foregroundColor(isOn ? Color(hex: "#606D7C") : Color.switchOffTrack)
     }
 }
 

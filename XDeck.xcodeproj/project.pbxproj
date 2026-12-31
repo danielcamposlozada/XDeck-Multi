@@ -11,6 +11,7 @@
 		5B1CC26B2A95026F00DF7D83 /* GitHubIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B1CC26A2A95026F00DF7D83 /* GitHubIcon.swift */; };
 		C8F07A022F9A000100A1B2C3 /* DeckTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8F07A012F9A000100A1B2C3 /* DeckTypography.swift */; };
 		C8F07A042F9A000100A1B2C3 /* fonts in Resources */ = {isa = PBXBuildFile; fileRef = C8F07A032F9A000100A1B2C3 /* fonts */; };
+		C8F07A082F9A000100A1B2C3 /* textures in Resources */ = {isa = PBXBuildFile; fileRef = C8F07A072F9A000100A1B2C3 /* textures */; };
 		5B1CC26F2A95944A00DF7D83 /* AppearanceToggle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B1CC26E2A95944A00DF7D83 /* AppearanceToggle.swift */; };
 		5B1CC2712A95968E00DF7D83 /* SunIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B1CC2702A95968E00DF7D83 /* SunIcon.swift */; };
 		5B1CC2732A95969600DF7D83 /* MoonIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B1CC2722A95969600DF7D83 /* MoonIcon.swift */; };
@@ -49,6 +50,7 @@
 		5B1CC26A2A95026F00DF7D83 /* GitHubIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubIcon.swift; sourceTree = "<group>"; };
 		C8F07A012F9A000100A1B2C3 /* DeckTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeckTypography.swift; sourceTree = "<group>"; };
 		C8F07A032F9A000100A1B2C3 /* fonts */ = {isa = PBXFileReference; lastKnownFileType = folder; name = fonts; path = ../shared/fonts; sourceTree = "<group>"; };
+		C8F07A072F9A000100A1B2C3 /* textures */ = {isa = PBXFileReference; lastKnownFileType = folder; name = textures; path = ../shared/textures; sourceTree = "<group>"; };
 		5B1CC26E2A95944A00DF7D83 /* AppearanceToggle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearanceToggle.swift; sourceTree = "<group>"; };
 		5B1CC2702A95968E00DF7D83 /* SunIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SunIcon.swift; sourceTree = "<group>"; };
 		5B1CC2722A95969600DF7D83 /* MoonIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoonIcon.swift; sourceTree = "<group>"; };
@@ -180,6 +182,7 @@
 				5B90B8C62A8E6D7400185EAA /* Assets.xcassets */,
 				C8296B1B2F8A811D00AF6E99 /* XDeck.icon */,
 				C8F07A032F9A000100A1B2C3 /* fonts */,
+				C8F07A072F9A000100A1B2C3 /* textures */,
 				C8F5C1A72F9B000100A1B2C3 /* skins.json */,
 				5B90B8CB2A8E6D7400185EAA /* XDeck.entitlements */,
 				5B90B8C82A8E6D7400185EAA /* Preview Content */,
@@ -263,6 +266,7 @@
 				5B5F422A2AAAB0870031658B /* schema.json in Resources */,
 				C8296B1C2F8A811D00AF6E99 /* XDeck.icon in Resources */,
 				C8F07A042F9A000100A1B2C3 /* fonts in Resources */,
+				C8F07A082F9A000100A1B2C3 /* textures in Resources */,
 				C8F5C1A82F9B000100A1B2C3 /* skins.json in Resources */,
 				5B5F42282AAAB0700031658B /* settings.json in Resources */,
 				5B90B8CA2A8E6D7400185EAA /* Preview Assets.xcassets in Resources */,

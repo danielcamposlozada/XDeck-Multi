@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Script, createContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
@@ -224,11 +224,19 @@ describe('page calls', () => {
       for (const variant of skin.variants) {
         const look = resolveLook(data, skin.id, { [skin.id]: { variant: variant.id } }, variant.isDark === true);
         const style = { id: '', textContent: '' };
+        // The paper grain is drawn on a canvas.
+        const canvas = {
+          getContext: () => ({
+            createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }),
+            putImageData: () => undefined,
+          }),
+          toDataURL: () => 'data:image/png;base64,grain',
+        };
         const document = {
           documentElement: { classList: { contains: () => false, toggle: () => undefined }, appendChild: () => undefined },
           head: { appendChild: () => undefined },
           getElementById: (key: string) => (style.id === key ? style : null),
-          createElement: () => style,
+          createElement: (tag: string) => (tag === 'canvas' ? canvas : style),
           addEventListener: () => undefined,
         };
         const context = createContext({
@@ -239,6 +247,7 @@ describe('page calls', () => {
         new Script(`${applySkin}\n${lookSkinCallScript(data, look)}`).runInContext(context);
         if (skin.id === 'none') expect(style.textContent).toBe('');
         else expect(style.textContent, `${skin.id}/${variant.id}`).toContain('html.xdeck-skin');
+        expect(style.textContent.includes('data:image/png;base64,grain')).toBe(look.page.flags.includes('grain'));
       }
     }
   });
@@ -275,6 +284,75 @@ describe('chrome', () => {
       expect(name).toMatch(/^--[\w-]+$/);
       expect(value).not.toMatch(/[;{}]/);
     }
+  });
+
+  it('draws the grain with the PNG tiles of shared/textures: two layers of prime sizes, light or dark', () => {
+    const vars = (skin: string, isDark: boolean): Record<string, string> => chromeCssVars(data, resolveLook(data, skin, {}, isDark));
+    const light = 'url("textures/paper-light-a.png"), url("textures/paper-light-b.png")';
+    const dark = 'url("textures/paper-dark-a.png"), url("textures/paper-dark-b.png")';
+    expect(vars('broadsheetInk', false)['--sk-tex-grain']).toBe(light);
+    expect(vars('broadsheetInk', true)['--sk-tex-grain']).toBe(dark);
+    expect(vars('broadsheetColor', false)['--sk-tex-grain']).toBe(light);
+    expect(vars('broadsheetColor', true)['--sk-tex-grain']).toBe(dark);
+    expect(vars('broadsheetInk', false)['--sk-tex-grain-size']).toBe('241px 241px, 389px 389px');
+    expect(vars('broadsheetInk', false)['--sk-tex-grain-fixed']).toBe('fixed, fixed');
+    for (const name of ['paper-light-a.png', 'paper-light-b.png', 'paper-dark-a.png', 'paper-dark-b.png']) {
+      expect(existsSync(join(root, 'shared', 'textures', name))).toBe(true);
+    }
+    // copy-assets.mjs puts the tiles next to host.html, where the relative url() points.
+    expect(readFileSync(join(__dirname, '..', 'scripts', 'copy-assets.mjs'), 'utf8')).toContain("'textures'");
+    // skins.css tiles them in window coordinates, at the layers' sizes, with no extra opacity.
+    const css = readFileSync(join(__dirname, '..', 'src', 'renderer', 'skins.css'), 'utf8');
+    const rule = /\[data-extras~='grain'\] :is\(body,[^{]*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toContain('background-image: var(--sk-tex-grain)');
+    expect(rule).toContain('background-size: var(--sk-tex-grain-size)');
+    expect(rule).toContain('background-attachment: fixed');
+    expect(rule).not.toContain('opacity');
+  });
+
+  it('merges chrome.switch like the other tokens: defaults, skin, variant', () => {
+    const vars = (skin: string, custom: SkinCustom = {}, isDark = false): Record<string, string> =>
+      chromeCssVars(data, resolveLook(data, skin, custom, isDark));
+    // Broadsheet Ink: skin override, square-ish knob, transparent track, 1 px border.
+    const ink = vars('broadsheetInk');
+    expect(ink['--sk-sw-radius']).toBe('2px');
+    expect(ink['--sk-sw-knob-radius']).toBe('2px');
+    expect(ink['--sk-sw-track']).toBe('transparent');
+    expect(ink['--sk-sw-track-on']).toBe(ink['--sk-c-fg']);
+    expect(ink['--sk-sw-knob-on']).toBe(ink['--sk-c-bg']);
+    expect(ink['--sk-sw-ring']).toBe(`inset 0 0 0 1px ${ink['--sk-c-fg']}`);
+    expect(ink['--sk-sw-gloss']).toBe('none');
+    // Broadsheet Color: radius from the defaults (pill), the rest from the skin.
+    const color = vars('broadsheetColor');
+    expect(color['--sk-sw-radius']).toBe('999px');
+    expect(color['--sk-sw-knob-radius']).toBe('50%');
+    expect(color['--sk-sw-ring-on']).toBe(`inset 0 0 0 1px ${color['--sk-c-brand']}`);
+    // Neon Drift: variant overrides on a skin without one; a horizontal gradient and a glow.
+    const sunset = vars('neonDrift', { neonDrift: { variant: 'sunsetStrip' } });
+    expect(sunset['--sk-sw-track-on']).toBe('linear-gradient(90deg, #ff7d66, #ffc24a)');
+    expect(sunset['--sk-sw-ring']).toBe('none');
+    expect(sunset['--sk-sw-ring-on']).toMatch(/^0 0 8px 1px #ff7d66[0-9a-f]{2}$/);
+    expect(sunset['--sk-sw-knob-on']).toBe('#ffffff');
+    const acid = vars('neonDrift', { neonDrift: { variant: 'acid' } });
+    expect(acid['--sk-sw-radius']).toBe('0px');
+    expect(acid['--sk-sw-ring-on']).toBe('none');
+    // Monolith Slab: hard offset shadow after the border; Increase Contrast keeps only the border.
+    const slab = vars('monolith', { monolith: { variant: 'slab' } });
+    expect(slab['--sk-sw-ring']).toBe(`inset 0 0 0 2px ${slab['--sk-c-fg']}, 2px 2px 0px 0px ${slab['--sk-c-fg']}`);
+    expect(slab['--sk-sw-ring-hc']).toBe(`inset 0 0 0 2px ${slab['--sk-c-fg']}`);
+    // Glasshouse: gloss turns the gradient vertical and adds the highlights.
+    const glass = vars('glasshouse');
+    expect(glass['--sk-sw-track-on']).toBe('linear-gradient(180deg, #56b6ff, #0b63c4)');
+    expect(glass['--sk-sw-gloss']).toContain('linear-gradient(');
+    expect(glass['--sk-sw-knob-gloss']).toContain('radial-gradient(');
+    // The sun and moon read on their track: the knob's color, or fg/bg when the knob's doesn't.
+    expect(ink['--sk-sw-icon']).toBe(ink['--sk-c-fg']);
+    expect(ink['--sk-sw-icon-on']).toBe(ink['--sk-c-bg']);
+    const glassDay = vars('glasshouse', {}, false);
+    expect(glassDay['--sk-sw-icon']).toBe(glassDay['--sk-c-fg']);
+    expect(glassDay['--sk-sw-icon-on']).toBe('#ffffff');
+    // 𝕏 Default keeps 1.13.0's switches: no variables at all.
+    expect(vars('none')).toEqual({});
   });
 
   it('resolves color names, alpha and glass paths', () => {

@@ -1,5 +1,6 @@
-// Copies the host page's static files next to the compiled JavaScript, and shared/fonts next to
-// them (host.css loads them; Post Font reads them from there too).
+// Copies the host page's static files next to the compiled JavaScript, shared/fonts next to them
+// (host.css loads them; Post Font reads them from there too) and shared/textures' PNG tiles (the
+// paper grain skins.css draws).
 import { cpSync, mkdirSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,4 +17,10 @@ const fontsTo = join(to, 'fonts');
 mkdirSync(fontsTo, { recursive: true });
 for (const file of readdirSync(fontsFrom).filter((name) => name.endsWith('.woff2'))) {
   cpSync(join(fontsFrom, file), join(fontsTo, file));
+}
+const texturesFrom = join(root, '..', 'shared', 'textures');
+const texturesTo = join(to, 'textures');
+mkdirSync(texturesTo, { recursive: true });
+for (const file of readdirSync(texturesFrom).filter((name) => name.endsWith('.png'))) {
+  cpSync(join(texturesFrom, file), join(texturesTo, file));
 }

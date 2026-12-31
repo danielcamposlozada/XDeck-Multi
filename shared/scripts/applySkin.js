@@ -29,12 +29,50 @@
     const shadowNames = ['sm', 'md', 'lg', 'popup', 'toast'];
     const rounded = ':is(.rounded-xs, .rounded-sm, .rounded, .rounded-md, .rounded-lg, .rounded-xl)';
 
-    // Paper grain: one small SVG noise tile, dark specks on a light page and light ones on a dark one.
-    const grain = (color, slope, offset) => 'url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27'
-        + ' width=%27180%27 height=%27180%27%3E%3Cfilter id=%27n%27 x=%270%27 y=%270%27 width=%27100%25%27 height=%27100%25%27%3E'
-        + '%3CfeTurbulence type=%27fractalNoise%27 baseFrequency=%27.85%27 numOctaves=%272%27 seed=%277%27 stitchTiles=%27stitch%27/%3E'
-        + '%3CfeColorMatrix values=%270 0 0 0 ' + color + ' 0 0 0 0 ' + color + ' 0 0 0 0 ' + color + ' ' + slope + ' 0 0 0 ' + offset + '%27/%3E'
-        + '%3C/filter%3E%3Crect width=%27100%25%27 height=%27100%25%27 filter=%27url(%23n)%27/%3E%3C/svg%3E")';
+    // Paper grain: two layers with prime tile sizes (167 and 271 px) so the pattern never shows. Dark
+    // specks on a light page, light ones on a dark one. Drawn here, two pixels per CSS pixel, since
+    // WebKit draws an SVG filter at one, which made every speck twice as big on a Retina display.
+    const grainSpread = 0.17; // How much of each speck its neighbors get: 0 is the finest grain.
+    const grainTile = (size, seed, night) => {
+        const side = size * 2;
+        const noise = new Float32Array(side * side);
+        let state = seed;
+        for (let index = 0; index < noise.length; index += 1) {
+            // xorshift: the same paper in every column.
+            state ^= state << 13;
+            state ^= state >>> 17;
+            state ^= state << 5;
+            noise[index] = (state >>> 0) / 4294967296 - 0.5;
+        }
+        // Spread across, then down, wrapping around so the tile has no seams.
+        const spread = (from, stepX, stepY) => from.map((value, index) => {
+            const x = index % side;
+            const y = (index - x) / side;
+            const before = ((y + side - stepY) % side) * side + ((x + side - stepX) % side);
+            const after = ((y + stepY) % side) * side + ((x + stepX) % side);
+            return value + grainSpread * (from[before] + from[after]);
+        });
+        const soft = spread(spread(noise, 1, 0), 0, 1);
+        const canvas = document.createElement('canvas');
+        canvas.width = side;
+        canvas.height = side;
+        const context = canvas.getContext('2d');
+        if (!context) return 'none';
+        const image = context.createImageData(side, side);
+        const [mean, depth] = night ? [6.5, 10.2] : [9, 13.4];
+        soft.forEach((value, index) => {
+            image.data.fill(night ? 255 : 0, index * 4, index * 4 + 3);
+            image.data[index * 4 + 3] = Math.round(mean + depth * value);
+        });
+        context.putImageData(image, 0, 0);
+        return 'url("' + canvas.toDataURL('image/png') + '")';
+    };
+    const grains = {};
+    const grain = (night) => {
+        const key = night ? 'night' : 'day';
+        grains[key] = grains[key] || grainTile(167, 11, night) + ', ' + grainTile(271, 29, night);
+        return grains[key];
+    };
     // Glasshouse's aurora, softened by a veil of the page's own color so text keeps its contrast.
     const aurora = (night) => (night
         ? 'linear-gradient(rgb(5 16 30 / 80%), rgb(5 16 30 / 80%)), radial-gradient(60% 60% at 18% 100%, #12a86a 0, transparent 70%),'
@@ -72,9 +110,11 @@
                 + ' [data-testid="User-Name"] a[tabindex="-1"] span, [data-testid="User-Name"] time) { color: var(--x-fg-tertiary) !important; }';
         }
         if (flags.includes('grain')) {
-            css += ' ' + on + ' body { background-image: ' + (night ? grain(1, '.1875', '-.07') : grain(0, '.25', '-.09')) + ' !important;'
-                + ' background-size: 90px 90px !important; }'
-                + ' @media (prefers-contrast: more) { ' + on + ' body { background-image: none !important; } }';
+            // A fixed layer over everything, so the grain covers 𝕏's opaque columns and posts too, the
+            // same everywhere. Only alpha, no blending, so scrolling stays cheap; clicks go through.
+            css += ' ' + on + '::after { content: ""; position: fixed; inset: 0; z-index: 2147483646; pointer-events: none;'
+                + ' background-image: ' + grain(night) + '; background-size: 167px 167px, 271px 271px; }'
+                + ' @media (prefers-contrast: more) { ' + on + '::after { display: none; } }';
         }
         if (flags.includes('monoMedia')) {
             // 𝕏 builds its own filters (a blur over sensitive media) from these variables, so media it
