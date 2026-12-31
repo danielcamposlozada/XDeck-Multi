@@ -90,7 +90,7 @@ struct MainAccountPicker: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text("Usually reply as").foregroundColor(.secondary)
+            Text("Usually post as").foregroundColor(.secondary)
             Button { isOpen.toggle() } label: {
                 HStack(spacing: 8) {
                     AccountPhoto(account: main, side: 28)
@@ -104,7 +104,7 @@ struct MainAccountPicker: View {
             }
             .buttonStyle(.plain)
             .disabled(accounts.count < 2)
-            .accessibilityLabel("Usually reply as \(main.name)")
+            .accessibilityLabel("Usually post as \(main.name)")
             .popover(isPresented: $isOpen, arrowEdge: .bottom) {
                 AccountList(accounts: accounts, selected: main.key, mainKey: main.key) {
                     isOpen = false

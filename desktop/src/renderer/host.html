@@ -58,8 +58,8 @@
           <button id="open-columns" type="button" class="pill" title="Add, remove or reorder columns">
             <span data-icon="columns" aria-hidden="true"></span>Columns
           </button>
-          <button id="open-replies" type="button" class="pill" title="The posts you’re going to answer, and your own drafts" aria-haspopup="dialog">
-            <span data-icon="replies" aria-hidden="true"></span>Reply Later<span id="reply-count" class="pill-count" hidden></span>
+          <button id="open-replies" type="button" class="pill" title="Your posts and replies, ready to go out" aria-haspopup="dialog">
+            <span data-icon="replies" aria-hidden="true"></span>Drafts<span id="reply-count" class="pill-count" hidden></span>
           </button>
 
           <span class="divider" aria-hidden="true"></span>
@@ -295,7 +295,7 @@
       <div class="sheet replies">
         <div class="sheet-body">
           <div class="replies-head">
-            <h1 id="replies-title">Reply Later</h1>
+            <h1 id="replies-title">Drafts</h1>
             <div id="reply-account" class="replies-account"></div>
           </div>
           <div class="replies-head">
@@ -304,9 +304,9 @@
           </div>
           <!-- Until the user says which account is the main one. -->
           <div id="replies-ask-account" class="reply-card" hidden>
-            <h2>Which account do you usually reply from?</h2>
+            <h2>Which account do you usually post from?</h2>
             <div id="replies-ask-list" class="account-list"></div>
-            <p class="hint">It stays until you change it here. Any reply can still go out from another one.</p>
+            <p class="hint">It stays until you change it here. Any draft can still go out from another one.</p>
           </div>
           <form id="replies-add" class="reply-card" hidden>
             <label for="add-url">Link to the post you’re answering. Leave it empty for a new post.</label>
@@ -319,10 +319,11 @@
               <button type="submit" class="bordered">Add to the List</button>
             </div>
           </form>
-          <!-- The threads to answer, the most important first, each with its reply. -->
-          <ol id="reply-cards" class="reply-cards"></ol>
-          <h2 id="own-posts-title" hidden>Your own posts</h2>
+          <h2 id="own-posts-title" hidden>Your Posts</h2>
           <ol id="own-posts" class="reply-cards"></ol>
+          <!-- The threads to answer, the most important first, each with its reply. -->
+          <h2 id="reply-cards-title" hidden>Your Replies</h2>
+          <ol id="reply-cards" class="reply-cards"></ol>
           <button id="replies-finished-toggle" type="button" class="disclosure" aria-expanded="false" aria-controls="replies-finished">
             <span class="disclosure-arrow" aria-hidden="true"></span><span id="replies-finished-title">Finished</span>
           </button>

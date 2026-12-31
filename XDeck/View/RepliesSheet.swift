@@ -62,8 +62,9 @@ struct RepliesSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     header
                     if isAddOpen { addForm.modifier(ReplyCardFrame()) }
-                    threadCards
+                    emptyNote
                     postCards
+                    threadCards
                     finishedPart
                     let aged = tray.store.agedCount(now: Date())
                     if aged > 0 {
@@ -109,7 +110,7 @@ struct RepliesSheet: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                SkinHeading("Reply Later", size: 17, fallback: .title2.bold())
+                SkinHeading("Drafts", size: 17, fallback: .title2.bold())
                 Spacer()
                 if let mainAccount {
                     MainAccountPicker(accounts: accounts, main: mainAccount) { tray.setMainAccount($0) }
@@ -117,18 +118,18 @@ struct RepliesSheet: View {
             }
             if mainAccount == nil, !accounts.isEmpty, !tray.isBroken {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Which account do you usually reply from?")
+                    Text("Which account do you usually post from?")
                         .font(typography.display(size: 15, fallback: .headline))
                     AccountList(accounts: accounts, selected: nil, mainKey: nil) { tray.setMainAccount($0) }
-                    Text("It stays until you change it here. Any reply can still go out from another one.")
+                    Text("It stays until you change it here. Any draft can still go out from another one.")
                         .font(caption).foregroundColor(.secondary)
                 }
                 .modifier(ReplyCardFrame())
             }
             HStack(alignment: .center, spacing: 12) {
                 Text(connectedAs == nil
-                    ? "Nothing goes out on its own. Continue shows 𝕏’s own reply here, and you press Reply."
-                    : "Continue shows 𝕏’s own reply here, and you press Reply. Publish sends a post by the API.")
+                    ? "Nothing goes out on its own. Continue shows 𝕏’s own page here, and you press Post or Reply."
+                    : "Continue shows 𝕏’s own page here, and you press Post or Reply. Publish sends a post by the API.")
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -177,14 +178,21 @@ struct RepliesSheet: View {
     // MARK: Threads
 
     @ViewBuilder
-    private var threadCards: some View {
-        let threads = tray.isBroken ? [] : tray.store.chosenThreads(now: Date())
-        if threads.isEmpty, tray.store.waitingPosts.isEmpty, !tray.isBroken {
+    private var emptyNote: some View {
+        if tray.store.chosenThreads(now: Date()).isEmpty, tray.store.waitingPosts.isEmpty, !tray.isBroken {
             Text("Nothing waiting. Right-click any post in a column and choose Reply Later, or press New Draft.")
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 32)
+        }
+    }
+
+    @ViewBuilder
+    private var threadCards: some View {
+        let threads = tray.isBroken ? [] : tray.store.chosenThreads(now: Date())
+        if !threads.isEmpty {
+            Text("Your Replies").font(typography.display(size: 13, fallback: .headline))
         }
         ForEach(threads) { thread in
             ReplyThreadCard(tray: tray, thread: thread, accounts: accounts, caption: caption)
@@ -197,7 +205,7 @@ struct RepliesSheet: View {
     private var postCards: some View {
         let posts = tray.isBroken ? [] : tray.store.waitingPosts
         if !posts.isEmpty {
-            Text("Your own posts").font(typography.display(size: 13, fallback: .headline))
+            Text("Your Posts").font(typography.display(size: 13, fallback: .headline))
         }
         ForEach(posts) { post in
             let isPublishing = tray.publishingID == post.id

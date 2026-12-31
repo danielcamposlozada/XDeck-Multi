@@ -568,7 +568,7 @@ struct ContentView: View {
                     isShowingReplies = true
                 } label: {
                     HStack(spacing: 6) {
-                        Label("Reply Later", systemImage: "text.bubble")
+                        Label("Drafts", systemImage: "text.bubble")
                         if replyTray.count > 0 {
                             Text("\(replyTray.count)")
                                 .font(typography.numeric(size: 11))
@@ -580,7 +580,7 @@ struct ContentView: View {
                     .background(toolbarCapsule)
                 }
                 .buttonStyle(.plain)
-                .help("The posts you’re going to answer, and your own drafts")
+                .help("Your posts and replies, ready to go out")
 
                 toolbarDivider
 

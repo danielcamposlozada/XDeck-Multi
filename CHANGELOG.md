@@ -2,6 +2,11 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.19.2
+
+### Changed
+- **The Reply Later button and window are now called Drafts**: they hold your own posts too, which now come first. **Reply Later** stays in a post's menu, and puts it in Drafts.
+
 ## 1.19.1
 
 ### Fixed

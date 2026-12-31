@@ -86,7 +86,7 @@ The macOS edition still embeds its own copy of the scripts in `WebViewConfigurat
 
 ## Replies
 
-The Replies tray (**Reply Later** in the app) keeps drafts: threads to answer, each with its reply, and the user's own posts. It works alone; writing with Claude and X's API are optional, and each folds away. Both editions keep it in `replies.json`, next to `settings.json`, and behave the same (`desktop/test/replies.test.ts` and `xapi.test.ts` describe how):
+The Replies tray (**Drafts** in the app) keeps drafts: threads to answer, each with its reply, and the user's own posts. It works alone; writing with Claude and X's API are optional, and each folds away. Both editions keep it in `replies.json`, next to `settings.json`, and behave the same (`desktop/test/replies.test.ts` and `xapi.test.ts` describe how):
 
 | | macOS (`XDeck/Replies/`) | Windows and Linux (`desktop/src/main/`) |
 |---|---|---|

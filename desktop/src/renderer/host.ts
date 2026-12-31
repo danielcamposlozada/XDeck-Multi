@@ -1748,12 +1748,12 @@ function renderMainAccount(sheet: XDeckIpc.RepliesSheet): void {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'bordered main-account';
-    button.setAttribute('aria-label', `Usually reply as ${main.name}`);
+    button.setAttribute('aria-label', `Usually post as ${main.name}`);
     button.disabled = sheet.accounts.length < 2;
     button.append(accountPhoto(main, 'large'), textSpan('account-name', main.name));
     if (sheet.accounts.length > 1) button.append(textSpan('', '▾'));
     opensAccounts(button, sheet, main.key, null);
-    return [textSpan('hint', 'Usually reply as'), button];
+    return [textSpan('hint', 'Usually post as'), button];
   });
 }
 
@@ -1849,6 +1849,7 @@ function renderReplies(sheet: XDeckIpc.RepliesSheet | null): void {
   }
   const isEmpty = sheet.cards.length === 0 && sheet.posts.length === 0;
   replyCards.hidden = sheet.cards.length === 0 && !isEmpty;
+  byId('reply-cards-title').hidden = sheet.cards.length === 0;
   replyCards.dataset.empty = sheet.isBroken
     ? ''
     : 'Nothing waiting. Right-click any post in a column and choose Reply Later, or press New Draft.';
@@ -1856,8 +1857,8 @@ function renderReplies(sheet: XDeckIpc.RepliesSheet | null): void {
   renderFinished(sheet);
   byId('replies-intro').textContent =
     sheet.connectedAs === null
-      ? 'Nothing goes out on its own. Continue shows 𝕏’s own reply here, and you press Reply.'
-      : 'Continue shows 𝕏’s own reply here, and you press Reply. Publish sends a post by the API.';
+      ? 'Nothing goes out on its own. Continue shows 𝕏’s own page here, and you press Post or Reply.'
+      : 'Continue shows 𝕏’s own page here, and you press Post or Reply. Publish sends a post by the API.';
   byId('replies-aged').hidden = sheet.agedCount === 0;
   byId('replies-aged').textContent = `${sheet.agedCount} set aside for being older than ${sheet.maxAgeHours} hours.`;
   const message = byId('replies-message');
