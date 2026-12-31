@@ -112,6 +112,8 @@ struct ReplyThread: Codable, Identifiable, Equatable {
     /// The user added it by hand: it stays until it's done, whatever its age, numbers or account.
     /// Optional because replies.json can lack it.
     var isManual: Bool?
+    /// The pictures and videos that go with the reply, by their names in replies-media.
+    var files: [String]? = nil
     var status: Status
 
     /// When a post was written: 𝕏's ids start with it.
@@ -154,6 +156,10 @@ struct OwnPost: Codable, Identifiable, Equatable {
     var clip: String
     var priority: Int
     var addedAt: String
+    /// Like a thread's.
+    var files: [String]? = nil
+    /// It went to the API and may be up: put back, it can't be published again from here.
+    var wasSent: Bool? = nil
     var status: Status
 
     var costMicros: Int {
@@ -256,6 +262,27 @@ struct ReplyStore: Codable, Equatable {
             .sorted { ($0.priority, $0.addedAt) < ($1.priority, $1.addedAt) }
     }
 
+    /// The answered or removed ones, the newest first, so they can be put back.
+    var finishedThreads: [ReplyThread] {
+        threads.filter { $0.status != .open && ($0.isManual == true || !$0.reply.isEmpty) }
+            .sorted { $0.foundAt > $1.foundAt }
+    }
+    var finishedPosts: [OwnPost] {
+        posts.filter { $0.status == .posted || $0.status == .skipped }.sorted { $0.addedAt > $1.addedAt }
+    }
+
+    /// Back to the list, where it stays whatever its age: the user asked for it.
+    mutating func putBack(_ id: String) {
+        if let index = threads.firstIndex(where: { $0.id == id }) {
+            let handle = threads[index].handle.lowercased()
+            hiddenHandles.removeAll { $0 == handle }
+            threads[index].isManual = true
+            threads[index].status = .open
+        } else if let index = posts.firstIndex(where: { $0.id == id }) {
+            posts[index].status = posts[index].wasSent == true ? .unknown : .open
+        }
+    }
+
     /// How many chosen threads left the list because they got old. Raising the limit brings them back.
     func agedCount(now: Date) -> Int {
         threads.filter { $0.isManual != true && isShown($0) && !$0.reply.isEmpty && !isRecent($0, now: now) }.count
@@ -326,6 +353,13 @@ extension ReplyStore {
         store.threads = (object["threads"] as? [Any] ?? []).compactMap { decode(ReplyThread.self, $0) }
             .filter { ReplyText.isPostID($0.id) }
         store.posts = (object["posts"] as? [Any] ?? []).compactMap { decode(OwnPost.self, $0) }
+        // Names only: a path here must not reach other files.
+        for index in store.threads.indices {
+            store.threads[index].files = store.threads[index].files.map(ReplyFiles.valid)
+        }
+        for index in store.posts.indices {
+            store.posts[index].files = store.posts[index].files.map(ReplyFiles.valid)
+        }
         store.authors = (object["authors"] as? [String: Any] ?? [:]).compactMapValues {
             decode(CachedAuthor.self, $0)
         }
@@ -602,6 +636,36 @@ extension ReplyStore {
 }
 
 // MARK: - Text
+
+/// The names of the files that go with replies: "1a2b3c4d-boss.mp4".
+enum ReplyFiles {
+    /// What 𝕏 takes in one post.
+    static let maxPerPost = 4
+    static let maxBytes = 200_000_000
+    private static let mimeTypes = [
+        "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "image/webp",
+        "mp4": "video/mp4", "mov": "video/quicktime",
+    ]
+
+    static func mimeType(_ name: String) -> String? { mimeTypes[(name as NSString).pathExtension.lowercased()] }
+    static func isVideo(_ name: String) -> Bool { mimeType(name)?.hasPrefix("video/") == true }
+
+    static func storedName(_ original: String) -> String {
+        let prefix = UUID().uuidString.prefix(8).lowercased()
+        let base = (original as NSString).deletingPathExtension
+        let safe = String(base.map { $0.isLetter || $0.isNumber || " _-.".contains($0) ? $0 : "-" }.prefix(60))
+        return "\(prefix)-\(safe).\((original as NSString).pathExtension.lowercased())"
+    }
+
+    static func isStoredName(_ name: String) -> Bool {
+        ReplyText.matches(name, "^[0-9a-f]{8}-[^/\\\\:\\x00-\\x1f]{1,100}$") && mimeType(name) != nil
+    }
+
+    /// The original's name, more or less.
+    static func displayName(_ name: String) -> String { String(name.dropFirst(9)) }
+
+    static func valid(_ names: [String]) -> [String] { Array(names.filter(isStoredName).prefix(maxPerPost)) }
+}
 
 enum ReplyText {
     static func matches(_ string: String, _ pattern: String, caseInsensitive: Bool = false) -> Bool {

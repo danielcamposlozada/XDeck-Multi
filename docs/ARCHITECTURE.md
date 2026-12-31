@@ -94,9 +94,12 @@ The Replies tray keeps drafts: threads to answer, each with its reply, and the u
 | Searching with the API | `XApi.swift` | `xapi.ts` |
 | Publishing your own posts | `XPost.swift` | `xpost.ts` |
 | Key and tokens | `ReplySecrets.swift` (Keychain) | `secrets.ts` (`safeStorage`) |
+| Pictures and videos | `ReplyMedia.swift` | `reply-media.ts` |
 | The sheet and X's windows | `ReplyTray.swift`, `View/RepliesSheet.swift` | `reply-tray.ts`, `src/renderer/` |
 
-- **X's pages are never automated.** A reply opens in X's own reply window (`https://x.com/intent/tweet?in_reply_to=…&text=…`) with none of the app's scripts in it, and the user presses Reply there. X's API turns away replies to people who didn't mention the account, and X asks for approval before AI-written replies go out by API, so the app doesn't send any.
+- **X's pages are never automated.** A reply opens in X's own reply window (`https://x.com/intent/tweet?in_reply_to=…&text=…`) and the user presses Reply there. The app does one thing in that page: it puts the reply's files in the composer's file field, as if they had been picked there (macOS from an isolated script world, Electron with `DOM.setFileInputFiles`). X's API turns away replies to people who didn't mention the account, and X asks for approval before AI-written replies go out by API, so the app doesn't send any.
+- **Files.** Up to four pictures or videos per reply or post, copied to `replies-media` next to `replies.json`, which keeps only their names (`files`). A copy goes when its file is removed from the card, or at launch once nothing uses it.
+- **Finished.** Cards taken off the list stay for a while under Finished, and Put Back returns them. A post that went to the API comes back as `unknown`, so it can't be published twice.
 - **A batch** is JSON: `threads` (`url`, `reply`, and optionally `author`, `text`, `replies`, `reposts`, `likes`, `views`, `why`, `clip`, `automated`), `posts` (`text`, `why`, `clip`), `searches`, `minReplies`, `maxAgeHours` and `criteria`. It can't change the spending limit. The order of `threads` is the order in the tray.
 - **Spending.** Each request books its worst case in `replies.json` before it goes out and settles it when X answers; without an answer, the worst case stays. Nothing is sent if it would go over the user's limit (`capDollars`, 5 until changed) in 31 days, or if the file can't be saved. The prices are constants at the top of `ReplyStore.swift` and `replies.ts`.
 - **Publishing** marks the post before sending it. If X doesn't answer, the post can't be sent again from the app, so it never goes out twice.

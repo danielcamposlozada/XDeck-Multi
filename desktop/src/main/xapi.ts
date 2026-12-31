@@ -181,6 +181,7 @@ function addPost(store: ReplyStore, post: Record<string, unknown>, now: number):
     priority: 0,
     isSent: false,
     isManual: false,
+    files: [],
     status: 'open',
   });
 }

@@ -12,8 +12,10 @@ import {
   emptyStore,
   exportThreads,
   foundThreads,
+  finishedThreads,
   hasLink,
   hideAutomated,
+  isStoredFile,
   importSummary,
   importThreads,
   looksAutomated,
@@ -26,6 +28,7 @@ import {
   postTime,
   price,
   pruneStore,
+  putBack,
   remainingMicros,
   replyIntentUrl,
   reserve,
@@ -37,6 +40,7 @@ import {
   threadDetail,
   waitingPosts,
   type ReplyStore,
+  storedFileName,
 } from '../src/main/replies';
 
 const NOW = Date.parse('2026-12-28T23:00:00Z');
@@ -373,5 +377,49 @@ describe('𝕏 addresses', () => {
 
   it('keeps one search per line', () => {
     expect(sanitizeSearches('a\n\n b  c \na')).toEqual(['a', 'b c']);
+  });
+});
+
+describe('files and Finished', () => {
+  it('names the copies safely', () => {
+    expect(storedFileName('Jefe: épico/2.MP4', '1a2b3c4d')).toBe('1a2b3c4d-Jefe- épico-2.mp4');
+    expect(isStoredFile('1a2b3c4d-Jefe- épico-2.mp4')).toBe(true);
+    for (const bad of ['boss.mp4', '1a2b3c4d-../boss.mp4', '1a2b3c4d-a\\b.png', '1a2b3c4d-notes.txt', '../1a2b3c4d-a.png']) {
+      expect(isStoredFile(bad)).toBe(false);
+    }
+  });
+
+  it('keeps up to four files, and no paths', () => {
+    const store = filled({ url: `https://x.com/ana/status/${idAt(1)}`, reply: 'a' });
+    const thread = store.threads[0];
+    if (thread === undefined) throw new Error('No thread.');
+    expect(thread.files).toEqual([]);
+    const good = [1, 2, 3, 4, 5].map((digit) => `0000000${digit}-a.png`);
+    thread.files = ['/etc/passwd', '../a.png', ...good];
+    expect(parseStore(serializeStore(store)).threads[0]?.files).toEqual(good.slice(0, 4));
+  });
+
+  it('puts back what was taken off the list, whatever its age', () => {
+    const store = filled({ url: `https://x.com/Ana/status/${idAt(1)}`, reply: 'a' });
+    const thread = store.threads[0];
+    if (thread === undefined) throw new Error('No thread.');
+    thread.status = 'posted';
+    hideAutomated(store, 'Ana');
+    expect(finishedThreads(store)).toEqual([thread]);
+    putBack(store, thread.id);
+    expect(store.hiddenHandles).toEqual([]);
+    expect(finishedThreads(store)).toEqual([]);
+    expect(chosenThreads(store, NOW + 100 * HOUR)).toEqual([thread]);
+  });
+
+  it('never lets a published post go out again', () => {
+    const store = emptyStore();
+    addPost(store, 'One', NOW);
+    const post = store.posts[0];
+    if (post === undefined) throw new Error('No post.');
+    post.status = 'posted';
+    post.wasSent = true;
+    putBack(store, post.id);
+    expect(post.status).toBe('unknown');
   });
 });

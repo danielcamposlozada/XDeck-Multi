@@ -77,6 +77,26 @@ struct ReplyChecks {
         let read = try ReplyStore.parse(Data(theirs.utf8))
         check(read.chosenThreads(now: now).map(\.reply) == ["Hi"] && read.spentMicros(now: now) == 5000
             && read.capDollars == 3, "reads the other edition's file")
+
+        store = ReplyStore()
+        _ = store.addThread(url: "https://x.com/Ana/status/\(id(hoursAgo: 1))", reply: "Hi", now: now)
+        let good = (1...5).map { "0000000\($0)-a.png" }
+        store.threads[0].files = ["/etc/passwd", "../a.png"] + good
+        check(try ReplyStore.parse(store.serialized()).threads[0].files == Array(good.prefix(4)),
+              "keeps up to four files, and no paths")
+        let name = ReplyFiles.storedName("Jefe: épico/2.MP4")
+        check(name.hasSuffix("-Jefe- épico-2.mp4") && ReplyFiles.isStoredName(name), "names the copies safely")
+        store.threads[0].status = .posted
+        store.hideAutomated("Ana")
+        check(store.finishedThreads.count == 1 && store.chosenThreads(now: now).isEmpty, "lists what's finished")
+        store.putBack(store.threads[0].id)
+        check(store.finishedThreads.isEmpty && store.hiddenHandles.isEmpty
+            && store.chosenThreads(now: now.addingTimeInterval(100 * ReplyLimits.hour)).count == 1, "puts it back")
+        _ = store.addPost("Sent", now: now)
+        store.posts[0].status = .posted
+        store.posts[0].wasSent = true
+        store.putBack(store.posts[0].id)
+        check(store.posts[0].status == .unknown, "never lets a published post go out again")
     }
 
     static func pasting() {

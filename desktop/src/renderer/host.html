@@ -298,22 +298,31 @@
             <h1 id="replies-title">Replies</h1>
             <label class="replies-account" for="reply-account">Reply as <select id="reply-account"></select></label>
           </div>
-          <button id="replies-add-toggle" type="button" class="disclosure" aria-expanded="false" aria-controls="replies-add">
-            <span class="disclosure-arrow" aria-hidden="true"></span><span>Add your own</span>
-          </button>
-          <form id="replies-add" class="customize" hidden>
-            <label for="add-url">Link to the thread, or nothing for a new post</label>
+          <div class="replies-head">
+            <p id="replies-intro" class="hint"></p>
+            <button id="replies-add-toggle" type="button" class="bordered" aria-expanded="false" aria-controls="replies-add">New Draft</button>
+          </div>
+          <form id="replies-add" class="reply-card" hidden>
+            <label for="add-url">Link to the post you’re answering. Leave it empty for a new post.</label>
             <input id="add-url" type="text" autocomplete="off" spellcheck="false" placeholder="https://x.com/name/status/123…" aria-describedby="add-error" />
             <label for="add-text">Your reply or post</label>
             <textarea id="add-text" rows="3"></textarea>
             <p id="add-error" class="error" role="alert" hidden></p>
-            <div class="actions"><button type="submit" class="bordered">Add</button></div>
+            <div class="actions">
+              <button id="add-cancel" type="button" class="bordered">Cancel</button>
+              <button type="submit" class="bordered">Add to the List</button>
+            </div>
           </form>
           <!-- The threads to answer, the most important first, each with its reply. -->
           <ol id="reply-cards" class="reply-cards"></ol>
           <h2 id="own-posts-title" hidden>Your own posts</h2>
           <ol id="own-posts" class="reply-cards"></ol>
+          <button id="replies-finished-toggle" type="button" class="disclosure" aria-expanded="false" aria-controls="replies-finished">
+            <span class="disclosure-arrow" aria-hidden="true"></span><span id="replies-finished-title">Finished</span>
+          </button>
+          <ul id="replies-finished" class="finished" hidden></ul>
           <p id="replies-aged" class="hint" hidden></p>
+          <hr />
 
           <!-- Both of these are optional: the drafts above work without them. -->
           <button id="replies-claude-toggle" type="button" class="disclosure" aria-expanded="false" aria-controls="replies-claude">
@@ -386,7 +395,8 @@
         </div>
         <div class="actions sheet-footer">
           <p id="replies-message" role="status" hidden></p>
-          <button id="replies-done" type="button" class="primary">Done</button>
+          <button id="replies-undo" type="button" class="bordered" hidden>Undo</button>
+          <button id="replies-done" type="button" class="bordered">Close</button>
         </div>
       </div>
     </section>

@@ -2,9 +2,12 @@
 // the user's own posts and 𝕏's windows. deck.ts opens the sheet and hands over its actions.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BrowserWindow, clipboard, net, shell, type BaseWindow, type Session } from 'electron';
+import { BrowserWindow, clipboard, dialog, nativeImage, net, shell, type BaseWindow, type Session } from 'electron';
 import { isWebUrl, isXLink } from './navigation';
+import { MediaError, ReplyMedia, attachFiles } from './reply-media';
 import {
+  FILE_EXTENSIONS,
+  MAX_FILES,
   MAX_RUN_MICROS,
   POSTS_PER_SEARCH,
   POST_READ_MICROS,
@@ -17,10 +20,14 @@ import {
   dollars,
   emptyStore,
   exportThreads,
+  fileTitle,
+  finishedPosts,
+  finishedThreads,
   foundThreads,
   hideAutomated,
   importSummary,
   importThreads,
+  isVideo,
   parseCap,
   parseStore,
   postCostMicros,
@@ -28,6 +35,7 @@ import {
   postLength,
   postUrl,
   price,
+  putBack,
   remainingMicros,
   replyIntentUrl,
   sanitizeClientId,
@@ -42,6 +50,7 @@ import {
   waitingPosts,
   type OwnPost,
   type ReplyStore,
+  type ReplyThread,
 } from './replies';
 import { SecretStore } from './secrets';
 import { findThreads } from './xapi';
@@ -72,13 +81,21 @@ export class ReplyTray {
   private publishingId: string | null = null;
   private message: Message = null;
   private window: BrowserWindow | null = null;
+  private readonly media: ReplyMedia;
+  private readonly thumbnails = new Map<string, string | null>();
+  /** Opened in 𝕏's window since the app started: their cards ask whether they were posted. */
+  private readonly openedIds = new Set<string>();
+  /** The last card taken off the list, for Undo. */
+  private undoId: string | null = null;
 
   constructor(private readonly options: ReplyTrayOptions) {
     this.path = join(options.configDirectory, 'replies.json');
+    this.media = new ReplyMedia(join(options.configDirectory, 'replies-media'));
     this.secrets = new SecretStore(options.secretsPath);
     void this.secrets.load().then(options.onChange);
     try {
       this.store = parseStore(this.read());
+      this.media.clean(new Set([...this.store.threads, ...this.store.posts].flatMap(({ files }) => files)));
     } catch (error) {
       this.isBroken = true;
       this.message = {
@@ -140,6 +157,8 @@ export class ReplyTray {
             reply: thread.reply,
             length: postLength(thread.reply),
             clip: thread.clip,
+            files: this.fileCards(thread.files),
+            isOpened: this.openedIds.has(thread.id),
             isProfileChecked: thread.authorCheck === 'checked',
           })),
       posts: this.isBroken
@@ -150,10 +169,24 @@ export class ReplyTray {
             length: postLength(post.text),
             why: post.why,
             clip: post.clip,
-            price: connection !== undefined && post.clip === '' ? price(postCostMicros(post.text)) : null,
+            files: this.fileCards(post.files),
+            isOpened: this.openedIds.has(post.id),
+            price: connection !== undefined && post.clip === '' && post.files.length === 0 ? price(postCostMicros(post.text)) : null,
             isUnknown: post.status === 'unknown' && this.publishingId !== post.id,
             isPublishing: this.publishingId === post.id,
           })),
+      finished: this.isBroken
+        ? []
+        : [
+            ...finishedThreads(store).map(({ id, handle, reply }) => ({
+              id,
+              title: handle === '' ? 'Reply' : `@${handle}`,
+              text: reply,
+            })),
+            ...finishedPosts(store).map(({ id, text }) => ({ id, title: 'Post', text })),
+          ],
+      maxFiles: MAX_FILES,
+      undoId: this.undoId,
       foundCount: foundThreads(store, now).length,
       canCopy: !this.isBroken && unansweredThreads(store).length + foundThreads(store, now).length > 0,
       agedCount: agedCount(store, now),
@@ -193,6 +226,7 @@ export class ReplyTray {
 
   async handle(action: XDeckIpc.HostAction): Promise<void> {
     if (this.isBroken) return;
+    this.undoId = null;
     switch (action.type) {
       case 'replies-find':
         await this.find();
@@ -271,14 +305,14 @@ export class ReplyTray {
         return;
       case 'post-open': {
         const post = this.openPost(action.id);
-        if (post !== undefined) this.openWindow(postIntentUrl(post));
+        if (post !== undefined) this.openComposer(post, postIntentUrl(post));
         return;
       }
       case 'post-done': {
         const post = this.store.posts.find(({ id }) => id === action.id);
         if (post === undefined || this.publishingId === post.id) return;
         post.status = action.result === 'posted' ? 'posted' : 'skipped';
-        this.message = null;
+        this.reportFinished(post.id);
         break;
       }
       case 'reply-edit': {
@@ -294,7 +328,8 @@ export class ReplyTray {
       case 'reply-open': {
         const thread = this.store.threads.find(({ id }) => id === action.id);
         if (thread === undefined) return;
-        this.openWindow(action.page === 'reply' ? replyIntentUrl(thread) : postUrl(thread));
+        if (action.page === 'reply') this.openComposer(thread, replyIntentUrl(thread));
+        else this.openWindow(postUrl(thread));
         return;
       }
       case 'reply-done': {
@@ -302,7 +337,38 @@ export class ReplyTray {
         if (thread === undefined) return;
         thread.status = action.result === 'posted' ? 'posted' : 'skipped';
         if (action.result === 'automated') hideAutomated(this.store, thread.handle);
+        this.reportFinished(thread.id);
+        break;
+      }
+      case 'reply-put-back':
+        if (typeof action.id !== 'string') return;
+        putBack(this.store, action.id);
         this.message = null;
+        break;
+      case 'reply-add-files': {
+        if (this.draft(action.id) === undefined) return;
+        const options: Electron.OpenDialogOptions = {
+          properties: ['openFile', 'multiSelections'],
+          filters: [{ name: 'Images and videos', extensions: FILE_EXTENSIONS }],
+        };
+        const { filePaths } = await dialog.showOpenDialog(this.options.parent, options);
+        if (filePaths.length === 0) return;
+        this.addFiles(action.id, filePaths);
+        break;
+      }
+      case 'reply-drop-files':
+        if (!Array.isArray(action.paths)) return;
+        this.addFiles(
+          action.id,
+          action.paths.filter((path) => typeof path === 'string' && path !== ''),
+        );
+        break;
+      case 'reply-remove-file': {
+        const draft = this.draft(action.id);
+        if (draft === undefined || !draft.files.includes(action.name)) return;
+        draft.files = draft.files.filter((name) => name !== action.name);
+        this.media.remove(action.name);
+        this.thumbnails.delete(action.name);
         break;
       }
       default:
@@ -310,6 +376,80 @@ export class ReplyTray {
     }
     this.saveQuietly();
     this.options.onChange();
+  }
+
+  private reportFinished(id: string): void {
+    this.openedIds.delete(id);
+    this.undoId = id;
+    this.message = { text: 'Moved to Finished. Nothing changed on 𝕏.', isError: false };
+  }
+
+  // MARK: Files
+
+  private draft(id: string): ReplyThread | OwnPost | undefined {
+    return this.store.threads.find((thread) => thread.id === id) ?? this.openPost(id);
+  }
+
+  private addFiles(id: string, paths: string[]): void {
+    const draft = this.draft(id);
+    if (draft === undefined) return;
+    this.message = null;
+    for (const path of paths) {
+      if (draft.files.length >= MAX_FILES) {
+        this.message = { text: `𝕏 takes up to ${MAX_FILES} files in a post.`, isError: true };
+        return;
+      }
+      try {
+        draft.files.push(this.media.add(path));
+      } catch (error) {
+        this.message = { text: error instanceof MediaError ? error.message : 'The file couldn’t be added.', isError: true };
+      }
+    }
+  }
+
+  private fileCards(names: string[]): XDeckIpc.ReplyFile[] {
+    return names.map((name) => {
+      if (!this.thumbnails.has(name)) {
+        this.thumbnails.set(name, null);
+        void this.makeThumbnail(name);
+      }
+      return { name, title: fileTitle(name), isVideo: isVideo(name), thumbnail: this.thumbnails.get(name) ?? null };
+    });
+  }
+
+  private async makeThumbnail(name: string): Promise<void> {
+    if (!this.media.exists(name)) return;
+    const path = this.media.path(name);
+    let image = nativeImage.createEmpty();
+    try {
+      // Not on Linux, where only pictures get one.
+      image = await nativeImage.createThumbnailFromPath(path, { width: 160, height: 160 });
+    } catch {
+      if (!isVideo(name)) image = nativeImage.createFromPath(path);
+    }
+    if (image.isEmpty()) return;
+    const { width, height } = image.getSize();
+    if (Math.max(width, height) > 160) image = image.resize(width > height ? { width: 160 } : { height: 160 });
+    this.thumbnails.set(name, image.toDataURL());
+    this.options.onChange();
+  }
+
+  /** 𝕏's window with the text in it, and then the files. The user posts it there. */
+  private openComposer(draft: ReplyThread | OwnPost, url: string): void {
+    this.openedIds.add(draft.id);
+    const { webContents } = this.openWindow(url);
+    const paths = draft.files.filter((name) => this.media.exists(name)).map((name) => this.media.path(name));
+    this.message = paths.length === 0 ? null : { text: 'Adding the files in 𝕏’s window…', isError: false };
+    this.options.onChange();
+    if (paths.length === 0) return;
+    const { message } = this;
+    void attachFiles(webContents, paths).then((isAttached) => {
+      if (this.message !== message) return;
+      this.message = isAttached
+        ? null
+        : { text: '𝕏’s window didn’t take the files. Add them there with its picture button.', isError: true };
+      this.options.onChange();
+    });
   }
 
   private async find(): Promise<void> {
@@ -426,10 +566,10 @@ export class ReplyTray {
   }
 
   /**
-   * 𝕏's own page in a window of its own, signed in as the chosen account. Nothing of the app runs in
-   * it: no preload, no scripts. With onCallback, the window closes when 𝕏 sends it to CALLBACK_URL.
+   * 𝕏's own page in a window of its own, signed in as the chosen account. No preload and no scripts: the
+   * app only puts the reply's files in the post being written (attachFiles). With onCallback, the window closes when 𝕏 sends it to CALLBACK_URL.
    */
-  private openWindow(url: string, onCallback?: (url: string) => void): void {
+  private openWindow(url: string, onCallback?: (url: string) => void): BrowserWindow {
     this.window?.close();
     const window = new BrowserWindow({
       parent: this.options.parent,
@@ -475,5 +615,6 @@ export class ReplyTray {
       if (isWebUrl(event.url)) void shell.openExternal(event.url);
     });
     void window.loadURL(url).catch(() => undefined);
+    return window;
   }
 }

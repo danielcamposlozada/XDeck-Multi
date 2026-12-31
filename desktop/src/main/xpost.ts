@@ -155,7 +155,7 @@ export interface PublishOptions {
  */
 export async function publish(options: PublishOptions): Promise<void> {
   const { store, post, fetch, save } = options;
-  if (post.status !== 'open' || post.clip !== '' || post.text.trim() === '') return;
+  if (post.status !== 'open' || post.clip !== '' || post.files.length > 0 || post.text.trim() === '') return;
   let { tokens } = options;
   if (tokens.expiresAt < options.now() + 60_000) {
     const renewed = await requestTokens(
@@ -169,6 +169,7 @@ export async function publish(options: PublishOptions): Promise<void> {
   const charge = reserve(store, postCostMicros(post.text), options.now());
   if (charge === null) throw new PublishError('This post would go over the spending limit. Post it from 𝕏’s window, which is free.');
   post.status = 'unknown';
+  post.wasSent = true;
   save();
   let response: Awaited<ReturnType<PostFetch>>;
   try {
@@ -185,6 +186,7 @@ export async function publish(options: PublishOptions): Promise<void> {
   if (response.status >= 400 && response.status < 500) {
     // Turned away: nothing was posted.
     post.status = 'open';
+    post.wasSent = false;
     settle(store, charge, 0);
     save();
     const detail = isRecord(body) && typeof body.detail === 'string' ? ` ${body.detail.slice(0, 200)}` : '';

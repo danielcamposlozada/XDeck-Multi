@@ -1395,7 +1395,67 @@ function setLength(item: Element | null, length: number): void {
   label.classList.toggle('error', length > 280);
 }
 
-function replyCard(card: XDeckIpc.ReplyCard): HTMLLIElement {
+/** The pictures and videos of a card, with the button that adds them. */
+function filesRow(card: XDeckIpc.ReplyCard | XDeckIpc.PostCard, maxFiles: number): HTMLElement {
+  const { id, files } = card;
+  const row = document.createElement('div');
+  row.className = 'replies-row reply-files';
+  if (files.length === 0 && card.clip !== '') {
+    const suggestion = document.createElement('p');
+    suggestion.className = 'hint';
+    suggestion.textContent = `Suggested file: ${card.clip}`;
+    row.append(suggestion);
+  }
+  for (const file of files) {
+    const tile = document.createElement('div');
+    tile.className = file.isVideo ? 'reply-file video' : 'reply-file';
+    tile.title = file.title;
+    if (file.thumbnail === null) {
+      tile.append(textSpan('reply-file-name', file.title));
+    } else {
+      const image = document.createElement('img');
+      image.src = file.thumbnail;
+      image.alt = file.title;
+      tile.append(image);
+    }
+    const remove = replyButton('reply-file-remove', '×', `Remove ${file.title}`, { type: 'reply-remove-file', id, name: file.name });
+    remove.setAttribute('aria-label', `Remove ${file.title}`);
+    tile.append(remove);
+    row.append(tile);
+  }
+  if (files.length < maxFiles) {
+    row.append(
+      replyButton('bordered', files.length === 0 ? 'Add Image or Video…' : 'Add…', `Or drop them on this card. Up to ${maxFiles}.`, {
+        type: 'reply-add-files',
+        id,
+      }),
+    );
+  }
+  return row;
+}
+
+/** Pictures and videos dropped anywhere on the card, its text field included, go with it. */
+function takeDrops(item: HTMLElement, id: string): void {
+  const isFiles = (event: DragEvent): boolean => event.dataTransfer?.types.includes('Files') === true;
+  item.addEventListener('dragover', (event) => {
+    if (!isFiles(event)) return;
+    event.preventDefault();
+    item.classList.add('dropping');
+  });
+  item.addEventListener('dragleave', (event) => {
+    if (!(event.relatedTarget instanceof Node && item.contains(event.relatedTarget))) item.classList.remove('dropping');
+  });
+  item.addEventListener('drop', (event) => {
+    if (!isFiles(event)) return;
+    event.preventDefault();
+    item.classList.remove('dropping');
+    window.xdeckHost.dropFiles(id, [...(event.dataTransfer?.files ?? [])]);
+  });
+}
+
+const REMOVE_TITLE = 'Moves it to Finished. Nothing changes on 𝕏.';
+
+function replyCard(card: XDeckIpc.ReplyCard, maxFiles: number): HTMLLIElement {
   const { id } = card;
   const item = document.createElement('li');
   item.className = 'reply-card';
@@ -1407,56 +1467,56 @@ function replyCard(card: XDeckIpc.ReplyCard): HTMLLIElement {
   if (card.name !== '' && card.handle !== null) head.append(textSpan('reply-handle', card.handle));
   head.append(textSpan('reply-detail', card.detail));
   const why = document.createElement('p');
-  why.className = 'reply-why';
-  why.textContent = card.why;
+  why.className = 'hint';
+  why.textContent = `Why this one: ${card.why}`;
   why.hidden = card.why === '';
   const quote = document.createElement('blockquote');
   quote.textContent = card.text;
   quote.hidden = card.text === '';
   const field = document.createElement('textarea');
-  field.rows = 3;
-  field.setAttribute('aria-label', `Reply to ${author.textContent}`);
+  field.rows = 6;
+  const label = textSpan('reply-label', 'Your reply');
+  field.setAttribute('aria-label', `Your reply to ${author.textContent}`);
   field.addEventListener('change', () => {
     window.xdeckHost.send({ type: 'reply-edit', id, text: field.value });
   });
-  const clip = document.createElement('p');
-  clip.className = 'hint';
-  clip.textContent = `Attach: ${card.clip}`;
-  clip.hidden = card.clip === '';
-  const profile = document.createElement('p');
-  profile.className = 'hint';
-  profile.textContent = 'Not checked for 𝕏’s “Automated” label. Open the thread to see the profile.';
-  profile.hidden = card.isProfileChecked;
-  const buttons = document.createElement('div');
-  buttons.className = 'replies-row';
-  buttons.append(
-    replyButton('primary', 'Open Reply', '𝕏’s reply window with this text. You post it there.', {
-      type: 'reply-open',
-      id,
-      page: 'reply',
-    }),
-    replyButton('bordered', 'Open Thread', 'The thread on 𝕏', { type: 'reply-open', id, page: 'thread' }),
-    textSpan('spacer', ''),
-    replyButton('link accent', 'Posted', 'You posted it: take it off the list', {
-      type: 'reply-done',
-      id,
-      result: 'posted',
-    }),
-    replyButton('link', 'Skip', 'Take it off the list', { type: 'reply-done', id, result: 'skipped' }),
-    replyButton('link', 'Automated', 'It’s an automated account: hide it for good', {
+  const profile = document.createElement('div');
+  profile.className = 'replies-row';
+  profile.append(
+    textSpan('hint', 'Not checked for 𝕏’s “Automated” label: see the profile first.'),
+    replyButton('bordered', 'Hide This Account', 'It’s an automated account: hide it for good', {
       type: 'reply-done',
       id,
       result: 'automated',
     }),
   );
-  item.append(head, why, quote, field, textSpan('reply-length', ''), clip, profile, buttons);
+  profile.hidden = card.isProfileChecked;
+  const buttons = document.createElement('div');
+  buttons.className = 'replies-row reply-actions';
+  const open: XDeckIpc.HostAction = { type: 'reply-open', id, page: 'reply' };
+  // "Did you post it?" only comes up once it has been opened in 𝕏.
+  if (card.isOpened) {
+    buttons.append(
+      textSpan('reply-label', 'Did you post it on 𝕏?'),
+      replyButton('primary', 'Yes, I Posted It', 'Moves it to Finished', { type: 'reply-done', id, result: 'posted' }),
+      replyButton('bordered', 'No, Open Again', '𝕏’s window with this text and its files', open),
+    );
+  } else {
+    buttons.append(
+      replyButton('primary', 'Open in 𝕏 to Reply', '𝕏’s window with this text and its files. You check it and press Reply there.', open),
+      replyButton('bordered', 'See the Post', 'The thread on 𝕏', { type: 'reply-open', id, page: 'thread' }),
+    );
+  }
+  buttons.append(textSpan('spacer', ''), replyButton('bordered', 'Remove', REMOVE_TITLE, { type: 'reply-done', id, result: 'skipped' }));
+  item.append(head, quote, why, label, field, textSpan('reply-length', ''), filesRow(card, maxFiles), profile, buttons);
+  takeDrops(item, id);
   return item;
 }
 
 /** How long Publish waits for its second press. */
 const CONFIRM_MS = 6000;
 
-function ownPostCard(card: XDeckIpc.PostCard, account: string | null): HTMLLIElement {
+function ownPostCard(card: XDeckIpc.PostCard, account: string | null, maxFiles: number): HTMLLIElement {
   const { id } = card;
   const item = document.createElement('li');
   item.className = 'reply-card';
@@ -1466,19 +1526,15 @@ function ownPostCard(card: XDeckIpc.PostCard, account: string | null): HTMLLIEle
   why.textContent = card.why;
   why.hidden = card.why === '';
   const field = document.createElement('textarea');
-  field.rows = 3;
+  field.rows = 6;
   field.setAttribute('aria-label', 'Post');
   field.disabled = card.isUnknown || card.isPublishing;
   field.addEventListener('change', () => {
     window.xdeckHost.send({ type: 'post-edit', id, text: field.value });
   });
   const note = document.createElement('p');
-  note.className = card.isUnknown ? 'error' : 'hint';
-  note.textContent = card.isUnknown
-    ? 'It may be up already. Look at your profile, then press Posted or Skip.'
-    : card.clip === ''
-      ? ''
-      : `Attach: ${card.clip}. Posts with a file go out from 𝕏’s window.`;
+  note.className = 'error';
+  note.textContent = card.isUnknown ? 'It may be up already. Look at your profile, then choose Yes, I Posted It or Remove.' : '';
   note.hidden = note.textContent === '';
   const buttons = document.createElement('div');
   buttons.className = 'replies-row';
@@ -1507,21 +1563,52 @@ function ownPostCard(card: XDeckIpc.PostCard, account: string | null): HTMLLIEle
       });
       buttons.append(publish);
     }
-    const open = replyButton(price === null ? 'primary' : 'bordered', 'Open in 𝕏', '𝕏’s window with this text. Posting there is free.', {
-      type: 'post-open',
-      id,
-    });
+    const open = replyButton(
+      price === null && !card.isOpened ? 'primary' : 'bordered',
+      card.isOpened ? 'Open Again' : 'Open in 𝕏 to Post',
+      '𝕏’s window with this text and its files. You post it there, for free.',
+      { type: 'post-open', id },
+    );
     open.disabled = card.isPublishing;
     buttons.append(open);
   }
-  buttons.append(
-    textSpan('spacer', ''),
-    replyButton('link accent', 'Posted', 'You posted it: take it off the list', { type: 'post-done', id, result: 'posted' }),
-    replyButton('link', 'Skip', 'Take it off the list', { type: 'post-done', id, result: 'skipped' }),
-  );
-  item.append(why, field, textSpan('reply-length', ''), note, buttons);
+  buttons.append(textSpan('spacer', ''));
+  if (card.isUnknown || card.isOpened) {
+    buttons.append(replyButton('bordered', 'Yes, I Posted It', 'Moves it to Finished', { type: 'post-done', id, result: 'posted' }));
+  }
+  buttons.append(replyButton('bordered', 'Remove', REMOVE_TITLE, { type: 'post-done', id, result: 'skipped' }));
+  item.append(why, field, textSpan('reply-length', ''));
+  if (!card.isUnknown) {
+    item.append(filesRow(card, maxFiles));
+    if (!card.isPublishing) takeDrops(item, id);
+  }
+  item.append(note, buttons);
   return item;
 }
+
+function finishedRow(card: XDeckIpc.FinishedCard): HTMLLIElement {
+  const item = document.createElement('li');
+  const back = replyButton('bordered', 'Put Back', 'Back to the list', { type: 'reply-put-back', id: card.id });
+  back.setAttribute('aria-label', `Put back ${card.title}`);
+  item.append(textSpan('reply-author', card.title), textSpan('finished-text', card.text), back);
+  return item;
+}
+
+function renderFinished(sheet: XDeckIpc.RepliesSheet): void {
+  const toggle = buttonById('replies-finished-toggle');
+  const list = byId('replies-finished');
+  toggle.hidden = sheet.finished.length === 0;
+  if (toggle.hidden) setFolded(toggle, list, false);
+  byId('replies-finished-title').textContent = `Finished (${sheet.finished.length})`;
+  syncChildren(list, JSON.stringify(sheet.finished), () => sheet.finished.map(finishedRow));
+  const undo = buttonById('replies-undo');
+  undo.hidden = sheet.undoId === null;
+  undo.dataset.id = sheet.undoId ?? '';
+}
+buttonById('replies-undo').addEventListener('click', (event) => {
+  const { id } = (event.currentTarget as HTMLButtonElement).dataset;
+  if (id !== undefined && id !== '') window.xdeckHost.send({ type: 'reply-put-back', id });
+});
 
 function renderOwnPosts(sheet: XDeckIpc.RepliesSheet): void {
   // The text isn't in the key: it changes while it's edited, and the price says when that matters.
@@ -1529,9 +1616,9 @@ function renderOwnPosts(sheet: XDeckIpc.RepliesSheet): void {
     sheet.connectedAs,
     // A message means Publish answered, so its button starts over.
     sheet.message?.text,
-    ...sheet.posts.map((card) => [card.id, card.why, card.clip, card.price, card.isUnknown, card.isPublishing]),
+    ...sheet.posts.map((card) => [card.id, card.why, card.clip, card.files, card.isOpened, card.price, card.isUnknown, card.isPublishing]),
   ]);
-  syncChildren(ownPosts, key, () => sheet.posts.map((card) => ownPostCard(card, sheet.connectedAs)));
+  syncChildren(ownPosts, key, () => sheet.posts.map((card) => ownPostCard(card, sheet.connectedAs, sheet.maxFiles)));
   for (const card of sheet.posts) {
     const item = ownPosts.querySelector(`[data-id="${card.id}"]`);
     setLength(item, card.length);
@@ -1565,8 +1652,8 @@ function renderReplies(sheet: XDeckIpc.RepliesSheet | null): void {
   const isOpening = !repliesWereOpen;
   repliesWereOpen = true;
   // The cards are built again only when the list or something fixed in it changes.
-  const key = JSON.stringify(sheet.cards.map((card) => [card.id, card.name, card.handle, card.text, card.why, card.clip, card.isProfileChecked]));
-  syncChildren(replyCards, key, () => sheet.cards.map(replyCard));
+  const key = JSON.stringify(sheet.cards.map((card) => [card.id, card.name, card.handle, card.text, card.why, card.clip, card.files, card.isOpened, card.isProfileChecked]));
+  syncChildren(replyCards, key, () => sheet.cards.map((card) => replyCard(card, sheet.maxFiles)));
   for (const card of sheet.cards) {
     const item = replyCards.querySelector(`[data-id="${card.id}"]`);
     const field = item?.querySelector('textarea');
@@ -1579,8 +1666,13 @@ function renderReplies(sheet: XDeckIpc.RepliesSheet | null): void {
   replyCards.hidden = sheet.cards.length === 0 && !isEmpty;
   replyCards.dataset.empty = sheet.isBroken
     ? ''
-    : 'Nothing waiting. Add a thread you want to answer or a post you’re working on, and finish it when you like.';
+    : 'Nothing waiting. Press New Draft to prepare a reply or a post.';
   renderOwnPosts(sheet);
+  renderFinished(sheet);
+  byId('replies-intro').textContent =
+    sheet.connectedAs === null
+      ? 'Nothing is posted from this window. Each reply opens in 𝕏, and you post it there.'
+      : 'Replies open in 𝕏, and you post them there. Only the Publish button posts from here.';
   byId('replies-aged').hidden = sheet.agedCount === 0;
   byId('replies-aged').textContent = `${sheet.agedCount} set aside for being older than ${sheet.maxAgeHours} hours.`;
   const message = byId('replies-message');
@@ -1621,7 +1713,7 @@ function setFolded(toggle: HTMLButtonElement, body: HTMLElement, isOpen: boolean
   toggle.setAttribute('aria-expanded', String(isOpen));
   body.hidden = !isOpen;
 }
-for (const name of ['replies-claude', 'replies-api']) {
+for (const name of ['replies-finished', 'replies-claude', 'replies-api']) {
   const toggle = buttonById(`${name}-toggle`);
   const body = byId(name);
   toggle.addEventListener('click', () => {
@@ -1637,6 +1729,11 @@ const addError = byId('add-error');
 addToggle.addEventListener('click', () => {
   setFolded(addToggle, addForm, addForm.hidden !== false);
   if (!addForm.hidden) addUrl.focus();
+});
+buttonById('add-cancel').addEventListener('click', () => {
+  addError.hidden = true;
+  setFolded(addToggle, addForm, false);
+  addToggle.focus();
 });
 addForm.addEventListener('submit', (event) => {
   event.preventDefault();

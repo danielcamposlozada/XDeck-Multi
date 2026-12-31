@@ -1613,6 +1613,10 @@ export class Deck {
       case 'reply-edit':
       case 'reply-open':
       case 'reply-done':
+      case 'reply-add-files':
+      case 'reply-drop-files':
+      case 'reply-remove-file':
+      case 'reply-put-back':
         if (this.isRepliesOpen) void this.replyTray.handle(action);
         break;
       case 'set-skin':

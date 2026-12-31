@@ -11,6 +11,7 @@ final class ReplyTray: ObservableObject {
     struct Message: Equatable {
         let text: String
         var isError = false
+        var canUndo = false
     }
 
     @Published var store = ReplyStore()
@@ -19,11 +20,16 @@ final class ReplyTray: ObservableObject {
     @Published private(set) var isSearching = false
     /// The post being sent; one at a time.
     @Published private(set) var publishingID: String?
+    /// Opened in 𝕏's window since the app started: their cards ask whether they were posted.
+    @Published private(set) var openedIDs: Set<String> = []
     /// replies.json couldn't be read: nothing works until it's fixed.
     @Published private(set) var isBroken = false
 
     private static let fileURL = AppConfig.configDirectoryUrl.appending(path: "replies.json")
     private let window = XWindow()
+    /// The last card taken off the list, for Undo.
+    private var lastFinished: String?
+    private var attaching: Task<Void, Never>?
     private var hasLoadedSecrets = false
 
     init() {
@@ -31,6 +37,8 @@ final class ReplyTray: ObservableObject {
             let path = Self.fileURL.path(percentEncoded: false)
             let data = FileManager.default.fileExists(atPath: path) ? try Data(contentsOf: Self.fileURL) : nil
             store = try ReplyStore.parse(data)
+            ReplyMedia.clean(keeping: Set(
+                store.threads.flatMap { $0.files ?? [] } + store.posts.flatMap { $0.files ?? [] }))
         } catch {
             isBroken = true
             let reason = (error as? ReplyStoreError)?.errorDescription ?? "replies.json couldn’t be read."
@@ -216,7 +224,81 @@ final class ReplyTray: ObservableObject {
 
     func openReply(_ id: String, accountKey: String) {
         guard let thread = store.threads.first(where: { $0.id == id }) else { return }
-        window.open(thread.replyIntentURL, accountKey: accountKey, title: "Reply")
+        openedIDs.insert(id)
+        openComposer(thread.replyIntentURL, files: thread.files ?? [], accountKey: accountKey, title: "Reply")
+    }
+
+    /// 𝕏's window with the text in it, and then the files. The user posts it there.
+    private func openComposer(_ url: URL, files: [String], accountKey: String, title: String) {
+        attaching?.cancel()
+        let webView = window.open(url, accountKey: accountKey, title: title)
+        message = nil
+        guard !files.isEmpty else { return }
+        message = Message(text: "Adding the files in 𝕏’s window…")
+        attaching = Task { [weak self] in
+            let isAttached = await ReplyAttacher.attach(files, to: webView)
+            guard !Task.isCancelled else { return }
+            self?.message = isAttached ? nil : Message(
+                text: "𝕏’s window didn’t take the files. Add them there with its picture button.", isError: true)
+        }
+    }
+
+    // MARK: Files
+
+    /// Adds pictures or videos to a thread's reply or to a post of the user's own.
+    func addFiles(_ urls: [URL], to id: String) {
+        guard !isBroken, publishingID != id else { return }
+        var problem: String?
+        for url in urls {
+            guard files(of: id).count < ReplyFiles.maxPerPost else {
+                problem = "𝕏 takes up to \(ReplyFiles.maxPerPost) files in a post."
+                break
+            }
+            switch ReplyMedia.add(url) {
+            case .success(let name): setFiles(files(of: id) + [name], of: id)
+            case .failure(let error): problem = error.errorDescription
+            }
+        }
+        message = problem.map { Message(text: $0, isError: true) }
+        saveQuietly()
+    }
+
+    func removeFile(_ name: String, from id: String) {
+        guard publishingID != id else { return }
+        setFiles(files(of: id).filter { $0 != name }, of: id)
+        ReplyMedia.remove(name)
+        saveQuietly()
+    }
+
+    private func files(of id: String) -> [String] {
+        store.threads.first { $0.id == id }?.files ?? store.posts.first { $0.id == id }?.files ?? []
+    }
+
+    private func setFiles(_ files: [String], of id: String) {
+        if let index = store.threads.firstIndex(where: { $0.id == id }) {
+            store.threads[index].files = files
+        } else if let index = store.posts.firstIndex(where: { $0.id == id }) {
+            store.posts[index].files = files
+        }
+    }
+
+    // MARK: Finished
+
+    private func reportFinished(_ id: String) {
+        openedIDs.remove(id)
+        lastFinished = id
+        message = Message(text: "Moved to Finished. Nothing changed on 𝕏.", canUndo: true)
+    }
+
+    func undoFinish() {
+        if let lastFinished { putBack(lastFinished) }
+    }
+
+    func putBack(_ id: String) {
+        lastFinished = nil
+        store.putBack(id)
+        message = nil
+        saveQuietly()
     }
 
     func openThread(_ id: String, accountKey: String) {
@@ -226,9 +308,9 @@ final class ReplyTray: ObservableObject {
 
     func finishThread(_ id: String, status: ReplyThread.Status, isAutomated: Bool = false) {
         guard let index = store.threads.firstIndex(where: { $0.id == id }) else { return }
+        reportFinished(id)
         store.threads[index].status = status
         if isAutomated { store.hideAutomated(store.threads[index].handle) }
-        message = nil
         saveQuietly()
     }
 
@@ -243,13 +325,14 @@ final class ReplyTray: ObservableObject {
 
     func openPost(_ id: String, accountKey: String) {
         guard let post = store.posts.first(where: { $0.id == id }) else { return }
-        window.open(post.intentURL, accountKey: accountKey, title: "Post")
+        openedIDs.insert(id)
+        openComposer(post.intentURL, files: post.files ?? [], accountKey: accountKey, title: "Post")
     }
 
     func finishPost(_ id: String, status: OwnPost.Status) {
         guard publishingID != id, let index = store.posts.firstIndex(where: { $0.id == id }) else { return }
+        reportFinished(id)
         store.posts[index].status = status
-        message = nil
         saveQuietly()
     }
 
@@ -278,15 +361,18 @@ final class ReplyTray: ObservableObject {
     }
 }
 
-/// 𝕏's own page in a window of its own, signed in as an account of the deck. Nothing of the app runs in
-/// it: no scripts and no message handlers.
+/// 𝕏's own page in a window of its own, signed in as an account of the deck. The app does one thing in
+/// it: puts the files of the reply in the post being written (`ReplyAttacher`).
 @MainActor
 final class XWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
     private var window: NSWindow?
     private var onCallback: (@MainActor (URL) -> Void)?
 
     /// With `onCallback`, the window closes when 𝕏 sends it to the callback address.
-    func open(_ url: URL, accountKey: String, title: String, onCallback: (@MainActor (URL) -> Void)? = nil) {
+    @discardableResult
+    func open(
+        _ url: URL, accountKey: String, title: String, onCallback: (@MainActor (URL) -> Void)? = nil
+    ) -> WKWebView {
         window?.close()
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = AccountSessions.dataStore(for: accountKey)
@@ -306,6 +392,7 @@ final class XWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDeleg
         self.onCallback = onCallback
         webView.load(URLRequest(url: url))
         window.makeKeyAndOrderFront(nil)
+        return webView
     }
 
     func windowWillClose(_ notification: Notification) {

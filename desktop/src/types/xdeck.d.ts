@@ -283,6 +283,23 @@ declare namespace XDeckIpc {
     error: string | null;
   }
 
+  /** A picture or video of a reply. */
+  interface ReplyFile {
+    /** Its name in replies-media. */
+    name: string;
+    title: string;
+    isVideo: boolean;
+    /** A data: URL, or null when there's no thumbnail. */
+    thumbnail: string | null;
+  }
+
+  /** A thread or post out of the list. */
+  interface FinishedCard {
+    id: string;
+    title: string;
+    text: string;
+  }
+
   /** A thread on the Replies sheet, with its reply. */
   interface ReplyCard {
     id: string;
@@ -296,7 +313,11 @@ declare namespace XDeckIpc {
     reply: string;
     /** As 𝕏 counts it. */
     length: number;
+    /** The file the batch asked for by name; shown until there is one. */
     clip: string;
+    files: ReplyFile[];
+    /** Opened in 𝕏's window since the app started: the card asks whether it was posted. */
+    isOpened: boolean;
     /** Whoever chose it looked at the profile and it has no "Automated" label. */
     isProfileChecked: boolean;
   }
@@ -307,7 +328,11 @@ declare namespace XDeckIpc {
     text: string;
     length: number;
     why: string;
+    /** The file the batch asked for by name; shown until there is one. */
     clip: string;
+    files: ReplyFile[];
+    /** Opened in 𝕏's window since the app started: the card asks whether it was posted. */
+    isOpened: boolean;
     /** "$0.015", or null when it can't go out by the API (a file to attach, no connected account). */
     price: string | null;
     /** It was sent and 𝕏's answer never came: it may be up. */
@@ -318,6 +343,10 @@ declare namespace XDeckIpc {
   interface RepliesSheet {
     cards: ReplyCard[];
     posts: PostCard[];
+    finished: FinishedCard[];
+    maxFiles: number;
+    /** The last card taken off the list, for Undo. */
+    undoId: string | null;
     /** Threads found that nobody has chosen from yet. */
     foundCount: number;
     /** Copy for Claude has something to hand over. */
@@ -424,6 +453,13 @@ declare namespace XDeckIpc {
     | { type: 'reply-edit'; id: string; text: string }
     /** 𝕏's own reply window with the text in it, or the thread. The user posts there. */
     | { type: 'reply-open'; id: string; page: 'reply' | 'thread' }
+    /** Chooses pictures or videos for a reply or a post. */
+    | { type: 'reply-add-files'; id: string }
+    /** Files dropped on the card, by their paths. */
+    | { type: 'reply-drop-files'; id: string; paths: string[] }
+    | { type: 'reply-remove-file'; id: string; name: string }
+    /** From Finished, or Undo. */
+    | { type: 'reply-put-back'; id: string }
     /** Takes the thread off the list; automated hides the account for good. */
     | { type: 'reply-done'; id: string; result: 'posted' | 'skipped' | 'automated' }
     | { type: 'set-skin'; skin: string }
@@ -490,6 +526,8 @@ interface XDeckHostApi {
    */
   onFocusColumn(callback: (id: number, flash: boolean) => void): void;
   send(action: XDeckIpc.HostAction): void;
+  /** Files dropped on a reply's or a post's card. */
+  dropFiles(id: string, files: File[]): void;
   reportLayout(layout: XDeckIpc.HostLayout): void;
   /** null when the drag is over. */
   reportDragFrame(frame: XDeckIpc.DragFrame | null): void;

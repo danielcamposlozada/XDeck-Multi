@@ -96,6 +96,8 @@ export interface ReplyThread {
   isSent: boolean;
   /** The user added it by hand: it stays until it's done, whatever its age, numbers or account. */
   isManual: boolean;
+  /** The pictures and videos that go with the reply, by their names in replies-media. */
+  files: string[];
   status: ThreadStatus;
 }
 
@@ -108,6 +110,10 @@ export interface OwnPost {
   clip: string;
   priority: number;
   addedAt: string;
+  /** Like a thread's. */
+  files: string[];
+  /** It went to the API and may be up: put back, it can't be published again from here. */
+  wasSent: boolean;
   /** unknown: it was sent and 𝕏's answer never came, so it may be up. */
   status: 'open' | 'unknown' | 'posted' | 'skipped';
 }
@@ -259,6 +265,8 @@ export function parseStore(json: string | null): ReplyStore {
           clip: text(item.clip, MAX_NOTE),
           priority: parsePriority(item.priority),
           addedAt: isoDate(item.addedAt) || new Date(0).toISOString(),
+          files: sanitizeFiles(item.files),
+          wasSent: item.wasSent === true,
           status: status === 'unknown' || status === 'posted' || status === 'skipped' ? status : 'open',
         },
       ];
@@ -308,8 +316,90 @@ function parseThread(item: unknown): ReplyThread | null {
     priority: parsePriority(item.priority),
     isSent: item.isSent === true,
     isManual: item.isManual === true,
+    files: sanitizeFiles(item.files),
     status: status === 'posted' || status === 'skipped' ? status : 'open',
   };
+}
+
+// MARK: Files
+
+/** What 𝕏 takes in one post. */
+export const MAX_FILES = 4;
+export const MAX_FILE_BYTES = 200_000_000;
+const MIME_TYPES: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+};
+export const FILE_EXTENSIONS = Object.keys(MIME_TYPES);
+
+function extension(name: string): string {
+  return /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? '';
+}
+
+export function mimeType(name: string): string | null {
+  const type = extension(name);
+  return Object.hasOwn(MIME_TYPES, type) ? (MIME_TYPES[type] ?? null) : null;
+}
+
+export function isVideo(name: string): boolean {
+  return mimeType(name)?.startsWith('video/') === true;
+}
+
+/** "1a2b3c4d-boss.mp4", from the original's name and eight random hexadecimal digits. */
+export function storedFileName(original: string, prefix: string): string {
+  const base = original.replace(/\.[^.]+$/, '').normalize('NFC');
+  const safe = Array.from(base.replace(/[^\p{L}\p{N} _.-]/gu, '-')).slice(0, 60).join('');
+  return `${prefix}-${safe}.${extension(original)}`;
+}
+
+/** Names only: a path in replies.json must not reach other files. */
+export function isStoredFile(name: string): boolean {
+  // eslint-disable-next-line no-control-regex -- Control characters are what it leaves out.
+  return /^[0-9a-f]{8}-[^/\\:\x00-\x1f]{1,100}$/.test(name) && mimeType(name) !== null;
+}
+
+/** The original's name, more or less. */
+export function fileTitle(name: string): string {
+  return name.slice(9);
+}
+
+function sanitizeFiles(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((name): name is string => typeof name === 'string' && isStoredFile(name)).slice(0, MAX_FILES);
+}
+
+// MARK: Finished
+
+/** The answered or removed ones, the newest first, so they can be put back. */
+export function finishedThreads(store: ReplyStore): ReplyThread[] {
+  return store.threads
+    .filter(({ status, isManual, reply }) => status !== 'open' && (isManual || reply !== ''))
+    .sort((a, b) => Date.parse(b.foundAt) - Date.parse(a.foundAt));
+}
+
+export function finishedPosts(store: ReplyStore): OwnPost[] {
+  return store.posts
+    .filter(({ status }) => status === 'posted' || status === 'skipped')
+    .sort((a, b) => Date.parse(b.addedAt) - Date.parse(a.addedAt));
+}
+
+/** Back to the list, where it stays whatever its age: the user asked for it. */
+export function putBack(store: ReplyStore, id: string): void {
+  const thread = store.threads.find((item) => item.id === id);
+  if (thread !== undefined) {
+    const handle = thread.handle.toLowerCase();
+    store.hiddenHandles = store.hiddenHandles.filter((item) => item !== handle);
+    thread.isManual = true;
+    thread.status = 'open';
+    return;
+  }
+  const post = store.posts.find((item) => item.id === id);
+  if (post !== undefined) post.status = post.wasSent ? 'unknown' : 'open';
 }
 
 export function serializeStore(store: ReplyStore): string {
@@ -539,6 +629,7 @@ export function addThread(store: ReplyStore, url: string, reply: string, now: nu
     priority: MANUAL_PRIORITY,
     isSent: false,
     isManual: true,
+    files: [],
     status: 'open',
   });
   return true;
@@ -555,6 +646,8 @@ export function addPost(store: ReplyStore, value: string, now: number): boolean 
     clip: '',
     priority: MANUAL_PRIORITY,
     addedAt: new Date(now).toISOString(),
+    files: [],
+    wasSent: false,
     status: 'open',
   });
   return true;
@@ -704,6 +797,7 @@ export function importThreads(store: ReplyStore, source: string, now: number): I
         priority,
         isSent: false,
         isManual: false,
+        files: [],
         status: 'open',
       });
       result.added += 1;
@@ -742,6 +836,8 @@ export function importThreads(store: ReplyStore, source: string, now: number): I
       clip: text(item.clip, MAX_NOTE),
       priority,
       addedAt: new Date(now).toISOString(),
+      files: [],
+      wasSent: false,
       status: 'open',
     });
     result.added += 1;

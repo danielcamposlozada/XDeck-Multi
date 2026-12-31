@@ -96,6 +96,7 @@ extension ReplyTray {
     /// is posted twice.
     func publish(postID: String, accountKey: String) async throws {
         guard let post = store.posts.first(where: { $0.id == postID }), post.status == .open, post.clip.isEmpty,
+              post.files?.isEmpty != false,
               !post.text.isEmpty, var tokens = secrets.accounts[accountKey] else { return }
         if tokens.expiresAt < Date().addingTimeInterval(60) {
             tokens = try await requestTokens([
@@ -147,5 +148,6 @@ extension ReplyTray {
     private func setStatus(_ status: OwnPost.Status, ofPost id: String) {
         guard let index = store.posts.firstIndex(where: { $0.id == id }) else { return }
         store.posts[index].status = status
+        store.posts[index].wasSent = status == .open ? nil : true
     }
 }

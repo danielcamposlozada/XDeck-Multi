@@ -2,6 +2,15 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.17.0
+
+### Added
+- **Images and videos in Replies.** Each reply or post takes up to four pictures or videos: press **Add Image or Video…** or drop them on its card. They show as thumbnails, and they're already attached when 𝕏's window opens. It's free: it doesn't use 𝕏's API.
+- **Finished.** What you take off the list is kept there for a while, with **Put Back**, and **Undo** right after.
+
+### Changed
+- **Replies is clearer.** Each card has one main button, **Open in 𝕏 to Reply**, and only then asks **Did you post it on 𝕏?** The old Posted, Skip and Automated links, which looked like text and didn't say what they did, are now **Yes, I Posted It**, **Remove** and **Hide This Account**. A line at the top says that nothing is posted from that window.
+
 ## 1.16.0
 
 ### Added
