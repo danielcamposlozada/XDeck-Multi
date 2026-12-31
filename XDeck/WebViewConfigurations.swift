@@ -107,6 +107,8 @@ struct WebViewConfigurations {
     static let handlerName = "handler";
     /// Receives the link under a right click (`contextLink`), or "" when there's none.
     static let contextLinkHandlerName = "contextLink"
+    /// Receives whether anything under the pointer can still scroll sideways (`reportHorizontalScroll`).
+    static let horizontalScrollHandlerName = "horizontalScroll"
 
     /// Mac only: Electron gets the link from its own context-menu event. Capturing, so it runs before
     /// 𝕏's own handlers, and before WebKit builds its menu.
@@ -130,8 +132,55 @@ struct WebViewConfigurations {
             source: script,
             injectionTime: .atDocumentStart, forMainFrameOnly: true)
         userContentController.addUserScript(userScript)
+        userContentController.addUserScript(WKUserScript(
+            source: reportHorizontalScroll, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         return configuration
     }
+
+    /// Mac only (Electron: preload/column.ts). Tells DeckWebView whether anything under the pointer can
+    /// scroll further left or right. It's checked when the pointer moves or something scrolls, and
+    /// reported only when the answer changes.
+    private static let reportHorizontalScroll: String = """
+        (() => {
+          let path = [];
+          let scheduled = false;
+          let last = '';
+          const report = () => {
+            scheduled = false;
+            let left = false;
+            let right = false;
+            for (const element of path) {
+              if (!(element instanceof Element)) continue;
+              const range = element.scrollWidth - element.clientWidth;
+              if (range <= 1) continue;
+              const style = getComputedStyle(element);
+              const isRoot = element === document.documentElement;
+              const scrolls = isRoot ? !['hidden', 'clip'].includes(style.overflowX) : ['auto', 'scroll'].includes(style.overflowX);
+              if (!scrolls) continue;
+              const start = style.direction === 'rtl' ? -range : 0;
+              left = left || element.scrollLeft > start + 1;
+              right = right || element.scrollLeft < start + range - 1;
+            }
+            const state = JSON.stringify({ left, right });
+            if (state !== last) {
+              last = state;
+              webkit.messageHandlers.\(horizontalScrollHandlerName).postMessage({ left, right });
+            }
+          };
+          const schedule = () => {
+            if (!scheduled) {
+              scheduled = true;
+              requestAnimationFrame(report);
+            }
+          };
+          document.addEventListener('mousemove', (event) => {
+            path = event.composedPath();
+            schedule();
+          }, { capture: true, passive: true });
+          document.addEventListener('scroll', schedule, { capture: true, passive: true });
+          report();
+        })();
+        """
 
     private static let global: String = """
         window.onerror = function(msg, url, line, column, error) {
