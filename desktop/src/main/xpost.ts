@@ -6,7 +6,7 @@
 // mention the account, and its rules ask for approval before AI-written replies go out by API. Those
 // open in 𝕏's own window instead (replyIntentUrl).
 import { createHash, randomBytes } from 'node:crypto';
-import { USER_READ_MICROS, normalizeHandle, postCostMicros, reserve, settle, type OwnPost, type ReplyStore } from './replies';
+import { USER_READ_MICROS, canPublish, normalizeHandle, postCostMicros, reserve, settle, type OwnPost, type ReplyStore } from './replies';
 
 const AUTHORIZE_URL = 'https://x.com/i/oauth2/authorize';
 const API = 'https://api.x.com/2';
@@ -155,7 +155,7 @@ export interface PublishOptions {
  */
 export async function publish(options: PublishOptions): Promise<void> {
   const { store, post, fetch, save } = options;
-  if (post.status !== 'open' || post.clip !== '' || post.files.length > 0 || post.text.trim() === '') return;
+  if (post.status !== 'open' || !canPublish(post) || post.text.trim() === '') return;
   let { tokens } = options;
   if (tokens.expiresAt < options.now() + 60_000) {
     const renewed = await requestTokens(

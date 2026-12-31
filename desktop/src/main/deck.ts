@@ -413,6 +413,7 @@ export class Deck {
       icon: options.icon,
       parent: this.window,
       readComposerScript: options.library.readComposer,
+      addThreadPostScript: options.library.addThreadPost,
       accounts: () => this.replyAccounts(),
       sessionFor: (key) => this.prepareSession(partitionFor(key)),
       onChange: () => {
@@ -1644,6 +1645,9 @@ export class Deck {
       case 'replies-connect':
       case 'replies-disconnect':
       case 'post-edit':
+      case 'post-add-part':
+      case 'post-edit-part':
+      case 'post-remove-part':
       case 'post-publish':
       case 'post-open':
       case 'post-done':

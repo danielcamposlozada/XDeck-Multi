@@ -162,7 +162,8 @@ struct ReplyComposerPane: View {
     let onBack: () -> Void
     let onPosted: () -> Void
 
-    private var button: String { composer.isReply ? "Reply" : "Post" }
+    private var isThread: Bool { !composer.parts.isEmpty }
+    private var button: String { composer.isReply ? "Reply" : isThread ? "Post All" : "Post" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -208,17 +209,24 @@ struct ReplyComposerPane: View {
         }
         switch composer.filesState {
         case .adding:
-            return strip("Adding your files. Press \(button) once you see them here.", icon: "paperclip", color: .secondary) {
+            return strip(
+                isThread
+                    ? "Adding the \(composer.parts.count + 1) posts of your thread. Wait until they’re all here."
+                    : "Adding your files. Press \(button) once you see them here.", icon: "paperclip", color: .secondary) {
                 ProgressView().controlSize(.small)
             }
         case .failed:
-            return strip("Your files weren’t added. Try again, or use 𝕏’s picture button.",
+            return strip(
+                isThread
+                    ? "The thread isn’t complete. Don’t post it yet: try again."
+                    : "Your files weren’t added. Try again, or use 𝕏’s picture button.",
                          icon: "exclamationmark.triangle.fill", color: .red) {
                 Button("Show Files") {
-                    NSWorkspace.shared.activateFileViewerSelecting(composer.files.map(ReplyMedia.url))
+                    NSWorkspace.shared.activateFileViewerSelecting(
+                        (composer.files + composer.parts.flatMap { $0.files ?? [] }).map(ReplyMedia.url))
                 }
                 .skinButton(.secondary)
-                Button("Try Again") { composer.attach() }.skinButton(.secondary)
+                Button("Try Again") { composer.retry() }.skinButton(.secondary)
             }
         case .ready:
             return nil

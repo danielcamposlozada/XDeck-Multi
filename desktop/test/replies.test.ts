@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addPart,
   addPost,
+  allFiles,
+  canPublish,
   addThread,
   MAX_RUN_MICROS,
   DEFAULT_CAP_DOLLARS,
@@ -42,6 +45,7 @@ import {
   shortCount,
   spentMicros,
   threadDetail,
+  takeBack,
   waitingPosts,
   type ReplyStore,
   storedFileName,
@@ -470,7 +474,7 @@ describe('accounts', () => {
 
 describe('ComposerWatch', () => {
   const link = (handle: string, hoursAgo: number): string => `https://x.com/${handle}/status/${idAt(hoursAgo)}`;
-  const reading = (isWriting: boolean, ...posts: string[]) => ({ isWriting, account: '@noamxdan', photo: '', posts });
+  const reading = (isWriting: boolean, ...posts: string[]) => ({ isWriting, account: '@noamxdan', photo: '', texts: [], posts });
 
   it('says it was posted only with a new post by that account', () => {
     const watch = new ComposerWatch('NoamXDan', NOW - HOUR);
@@ -504,6 +508,66 @@ describe('ComposerWatch', () => {
     const watch = new ComposerWatch('AsteroidPong', NOW);
     watch.read(reading(true), NOW);
     expect(watch.otherName).toBe('@noamxdan');
+  });
+});
+
+describe('a thread of the user’s own', () => {
+  const first = <T>(items: T[]): T => {
+    const [item] = items;
+    if (item === undefined) throw new Error('It’s empty.');
+    return item;
+  };
+  const thread = () => {
+    const store = emptyStore();
+    addPost(store, 'One', NOW);
+    const post = first(store.posts);
+    addPart(post, 'Two');
+    addPart(post, 'Three');
+    return { store, post, ids: [post.id, ...post.more.map(({ id }) => id)] };
+  };
+
+  it('is saved with its files, and keeps no paths', () => {
+    const { store, post } = thread();
+    post.files = ['0a1b2c3d-a.png'];
+    first(post.more).files = ['/etc/passwd', '1a1b2c3d-b.png'];
+    const saved = first(parseStore(serializeStore(store)).posts);
+    expect(saved.more.map(({ text }) => text)).toEqual(['Two', 'Three']);
+    expect(allFiles(saved)).toEqual(['0a1b2c3d-a.png', '1a1b2c3d-b.png']);
+  });
+
+  it('reads the posts saved before there were threads', () => {
+    const { store } = thread();
+    const data = JSON.parse(serializeStore(store)) as { posts: { more?: unknown }[] };
+    delete first(data.posts).more;
+    expect(first(parseStore(JSON.stringify(data)).posts).more).toEqual([]);
+  });
+
+  it('only goes out from 𝕏’s page', () => {
+    const { post } = thread();
+    expect(canPublish(post)).toBe(false);
+    post.more = [];
+    expect(canPublish(post)).toBe(true);
+  });
+
+  it('takes back what was written on 𝕏’s page', () => {
+    const { store, post, ids } = thread();
+    takeBack(store, ['One ', 'Two, better', 'Three', 'Four'], ids);
+    expect([post.text, ...post.more.map(({ text }) => text)]).toEqual(['One', 'Two, better', 'Three', 'Four']);
+  });
+
+  it('stays as it was when a post is missing there, or the page wasn’t read', () => {
+    const { store, post, ids } = thread();
+    takeBack(store, ['One', 'Three'], ids);
+    takeBack(store, [], ids);
+    takeBack(store, ['', '', ''], ids);
+    expect([post.text, ...post.more.map(({ text }) => text)]).toEqual(['One', 'Two', 'Three']);
+  });
+
+  it('takes a reply back too', () => {
+    const store = emptyStore();
+    addThread(store, `https://x.com/Ana/status/${idAt(1)}`, 'Hi', NOW);
+    takeBack(store, ['Hi there'], [first(store.threads).id]);
+    expect(store.threads[0]).toMatchObject({ reply: 'Hi there', isEdited: true });
   });
 });
 

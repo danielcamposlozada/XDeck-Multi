@@ -95,8 +95,7 @@ extension ReplyTray {
     /// out. If the answer never comes it stays `unknown` and can't be sent again from here, so nothing
     /// is posted twice.
     func publish(postID: String, accountKey: String) async throws {
-        guard let post = store.posts.first(where: { $0.id == postID }), post.status == .open, post.clip.isEmpty,
-              post.files?.isEmpty != false,
+        guard let post = store.posts.first(where: { $0.id == postID }), post.status == .open, post.canPublish,
               !post.text.isEmpty, var tokens = secrets.accounts[accountKey] else { return }
         if tokens.expiresAt < Date().addingTimeInterval(60) {
             tokens = try await requestTokens([

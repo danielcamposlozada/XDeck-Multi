@@ -2,7 +2,7 @@ import AppKit
 import WebKit
 
 /// 𝕏's own reply (or post) page, open inside the Replies sheet, signed in as one account. The app puts
-/// the draft's files in it (`ReplyAttacher`) and reads whether it was posted; the user presses Reply.
+/// the draft's files and the other posts of a thread in it (`ReplyAttacher`) and reads whether it was posted; the user presses Reply.
 /// (The Windows and Linux edition: desktop/src/main/reply-composer.ts.)
 @MainActor
 final class ReplyComposer: ObservableObject {
@@ -13,6 +13,10 @@ final class ReplyComposer: ObservableObject {
     let isReply: Bool
     let account: ReplyAccount
     let files: [String]
+    /// The posts after the first one.
+    let parts: [ThreadPart]
+    /// What the page's posts say, as last read. Empty until everything is in place.
+    private(set) var texts: [String] = []
     let webView: WKWebView
     @Published private(set) var phase: Phase = .writing
     @Published private(set) var filesState: FilesState = .ready
@@ -21,6 +25,7 @@ final class ReplyComposer: ObservableObject {
     /// 𝕏's page left the reply, so it may have been posted.
     private(set) var hasLeft = false
 
+    private let url: URL
     private let page = XPage()
     private let openedAt = Date()
     private var attaching: Task<Void, Never>?
@@ -33,15 +38,18 @@ final class ReplyComposer: ObservableObject {
         let isWriting: Bool
         let account: String
         let photo: String
+        let texts: [String]
         let posts: [String]
     }
 
-    init(draftID: String, isReply: Bool, url: URL, files: [String], account: ReplyAccount,
+    init(draftID: String, isReply: Bool, url: URL, files: [String], parts: [ThreadPart], account: ReplyAccount,
          onPosted: @escaping @MainActor (URL) -> Void) {
         self.draftID = draftID
         self.isReply = isReply
         self.account = account
         self.files = files
+        self.parts = parts
+        self.url = url
         webView = page.makeWebView(accountKey: account.key)
         webView.load(URLRequest(url: url))
         attach()
@@ -58,14 +66,33 @@ final class ReplyComposer: ObservableObject {
     }
 
     func attach() {
-        guard !files.isEmpty else { return }
+        guard !files.isEmpty || !parts.isEmpty else { return }
         attaching?.cancel()
         filesState = .adding
-        attaching = Task { [weak self, files, webView] in
-            let isAttached = await ReplyAttacher.attach(files, to: webView)
+        attaching = Task { [weak self, files, parts, webView] in
+            let isDone = await Self.fill(webView, files: files, parts: parts)
             guard !Task.isCancelled else { return }
-            self?.filesState = isAttached ? .ready : .failed
+            self?.filesState = isDone ? .ready : .failed
         }
+    }
+
+    /// Try Again. Part of a thread may be there already, so the page starts over.
+    func retry() {
+        if !parts.isEmpty { webView.load(URLRequest(url: url)) }
+        attach()
+    }
+
+    private static func fill(_ webView: WKWebView, files: [String], parts: [ThreadPart]) async -> Bool {
+        guard await ReplyAttacher.waitForComposer(webView), await ReplyAttacher.attach(files, to: webView) else {
+            return false
+        }
+        var hasFiles = !files.isEmpty
+        for part in parts {
+            guard !Task.isCancelled, await ReplyAttacher.addPost(part.text, afterFiles: hasFiles, to: webView),
+                  await ReplyAttacher.attach(part.files ?? [], to: webView) else { return false }
+            hasFiles = part.files?.isEmpty == false
+        }
+        return true
     }
 
     func close() {
@@ -89,6 +116,7 @@ final class ReplyComposer: ObservableObject {
             hasLeft = false
             leftAt = nil
             if phase != .writing { phase = .writing }
+            if filesState == .ready { texts = reading.texts }
             olderPosts.formUnion(reading.posts)
             let name = ReplyText.normalizeHandle(reading.account)
             guard !name.isEmpty else { return nil }

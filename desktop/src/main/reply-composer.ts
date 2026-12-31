@@ -1,5 +1,5 @@
 // 𝕏's own reply (or post) page, open inside the Replies sheet, signed in as one account. The app puts
-// the draft's files in it (attachFiles) and reads whether it was posted; the user presses Reply.
+// the draft's files and the other posts of a thread in it (attachFiles) and reads whether it was posted; the user presses Reply.
 // (The macOS edition: XDeck/Replies/ReplyComposer.swift.)
 import { WebContentsView, shell, type BaseWindow, type Session } from 'electron';
 import { isWebUrl, isXLink } from './navigation';
@@ -11,6 +11,8 @@ export interface ReplyComposerOptions {
   isReply: boolean;
   url: string;
   paths: string[];
+  /** The posts after the first one, with the paths of their files. */
+  parts: { id: string; text: string; paths: string[] }[];
   /** "@name", or the account's name in the deck until it signs in. */
   accountName: string;
   handle: string | null;
@@ -18,6 +20,8 @@ export interface ReplyComposerOptions {
   parent: BaseWindow;
   /** shared/scripts/readComposer.js */
   script: string;
+  /** shared/scripts/addThreadPost.js */
+  addPostScript: string;
   onPhoto: (name: string, source: string) => void;
   onPosted: () => void;
   onChange: () => void;
@@ -31,6 +35,8 @@ export class ReplyComposer {
   readonly view: WebContentsView;
   filesState: 'ready' | 'adding' | 'failed' = 'ready';
   readonly watch: ComposerWatch;
+  /** What the page's posts say, as last read. Empty until everything is in place. */
+  texts: string[] = [];
   private isClosed = false;
 
   constructor(readonly options: ReplyComposerOptions) {
@@ -47,6 +53,10 @@ export class ReplyComposer {
       if (isXLink(event.url)) return;
       event.preventDefault();
       if (isWebUrl(event.url)) void shell.openExternal(event.url);
+    });
+    // Going back or trying again: the draft keeps what was written.
+    webContents.on('will-prevent-unload', (event) => {
+      event.preventDefault();
     });
     // Placed once the sheet says where it goes.
     this.view.setVisible(false);
@@ -69,13 +79,42 @@ export class ReplyComposer {
   }
 
   attach(): void {
-    if (this.options.paths.length === 0 || this.filesState === 'adding') return;
+    const { paths, parts } = this.options;
+    if ((paths.length === 0 && parts.length === 0) || this.filesState === 'adding') return;
     this.filesState = 'adding';
-    void attachFiles(this.view.webContents, this.options.paths).then((isAttached) => {
+    void this.fill().then((isDone) => {
       if (this.isClosed) return;
-      this.filesState = isAttached ? 'ready' : 'failed';
+      this.filesState = isDone ? 'ready' : 'failed';
       this.options.onChange();
     });
+  }
+
+  /** Try Again. Part of a thread may be there already, so the page starts over. */
+  retry(): void {
+    if (this.filesState === 'adding') return;
+    if (this.options.parts.length > 0) this.show(this.options.url);
+    this.attach();
+  }
+
+  private async fill(): Promise<boolean> {
+    const { webContents } = this.view;
+    const { paths, parts, addPostScript } = this.options;
+    if (!(await attachFiles(webContents, paths))) return false;
+    let hasFiles = paths.length > 0;
+    for (const part of parts) {
+      if (this.isClosed) return false;
+      try {
+        const isAdded: unknown = await webContents.executeJavaScriptInIsolatedWorld(WORLD, [
+          { code: `(${addPostScript.trim()})(${JSON.stringify(part.text)}, ${hasFiles})` },
+        ]);
+        if (isAdded !== true) return false;
+      } catch {
+        return false; // The page moved on meanwhile.
+      }
+      if (part.paths.length > 0 && !(await attachFiles(webContents, part.paths))) return false;
+      hasFiles = part.paths.length > 0;
+    }
+    return true;
   }
 
   close(): void {
@@ -101,7 +140,10 @@ export class ReplyComposer {
       }
       // Closed while it was reading: there's nobody to tell.
       if (webContents.isDestroyed()) return;
-      if (reading.isWriting) this.options.onPhoto(reading.account, reading.photo);
+      if (reading.isWriting) {
+        this.options.onPhoto(reading.account, reading.photo);
+        if (this.filesState === 'ready') this.texts = reading.texts;
+      }
       if (!this.watch.read(reading, Date.now())) continue;
       if (this.watch.phase === 'posted') this.options.onPosted();
       this.options.onChange();

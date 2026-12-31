@@ -148,6 +148,17 @@ struct ReplyThread: Codable, Identifiable, Equatable {
     }
 }
 
+/// A post that follows the first one, in a thread of the user's own.
+struct ThreadPart: Codable, Identifiable, Equatable {
+    static let maxPerPost = 24
+
+    var id: String
+    var text: String
+    var files: [String]? = nil
+
+    var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files?.isEmpty != false }
+}
+
 /// A post of the user's own, not a reply.
 struct OwnPost: Codable, Identifiable, Equatable {
     /// unknown: it was sent and 𝕏's answer never came, so it may be up.
@@ -166,7 +177,14 @@ struct OwnPost: Codable, Identifiable, Equatable {
     var postedAs: String? = nil
     /// It went to the API and may be up: put back, it can't be published again from here.
     var wasSent: Bool? = nil
+    /// The posts after this one, when it's a thread. Those only go out from 𝕏's page.
+    var more: [ThreadPart]? = nil
     var status: Status
+
+    var parts: [ThreadPart] { more ?? [] }
+    var allFiles: [String] { (files ?? []) + parts.flatMap { $0.files ?? [] } }
+    /// The API here takes one post with text only.
+    var canPublish: Bool { clip.isEmpty && allFiles.isEmpty && parts.isEmpty }
 
     var costMicros: Int {
         ReplyText.hasLink(text) ? ReplyLimits.postCreateLinkMicros : ReplyLimits.postCreateMicros
@@ -368,6 +386,11 @@ extension ReplyStore {
         }
         for index in store.posts.indices {
             store.posts[index].files = store.posts[index].files.map(ReplyFiles.valid)
+            store.posts[index].more = store.posts[index].more.map { parts in
+                parts.prefix(ThreadPart.maxPerPost).map {
+                    ThreadPart(id: $0.id, text: $0.text, files: $0.files.map(ReplyFiles.valid))
+                }
+            }
         }
         store.authors = (object["authors"] as? [String: Any] ?? [:]).compactMapValues {
             decode(CachedAuthor.self, $0)
@@ -423,6 +446,45 @@ extension ReplyStore {
             isEdited: !reply.isEmpty, clip: "", why: "", priority: ReplyLimits.manualPriority, isSent: false,
             isManual: true, status: .open))
         return true
+    }
+
+    /// Another post at the end of a thread of the user's own.
+    mutating func addPart(to postID: String, text: String = "") {
+        guard let index = posts.firstIndex(where: { $0.id == postID }),
+              posts[index].parts.count < ThreadPart.maxPerPost else { return }
+        posts[index].more = posts[index].parts + [
+            ThreadPart(id: "part-\(UUID().uuidString.lowercased())", text: text),
+        ]
+    }
+
+    /// Changes one part, wherever it is.
+    mutating func updatePart(_ id: String, _ change: (inout ThreadPart) -> Void) {
+        for index in posts.indices {
+            guard let place = posts[index].parts.firstIndex(where: { $0.id == id }) else { continue }
+            change(&posts[index].more![place])
+            return
+        }
+    }
+
+    /// What the user wrote on 𝕏's page goes back to the draft. `ids` are the draft and the parts that
+    /// were put there, in order; posts added there go to the end. With fewer posts than were put there,
+    /// it isn't clear which is which, so the draft stays as it was.
+    mutating func takeBack(_ texts: [String], ids: [String]) {
+        guard texts.count >= ids.count else { return }
+        let texts = texts.map { ReplyText.clean($0, ReplyLimits.maxReply) }
+        for (id, text) in zip(ids, texts) where !text.isEmpty {
+            if let index = threads.firstIndex(where: { $0.id == id }) {
+                guard ReplyText.clean(threads[index].reply, ReplyLimits.maxReply) != text else { continue }
+                threads[index].reply = text
+                threads[index].isEdited = true
+            } else if let index = posts.firstIndex(where: { $0.id == id }) {
+                posts[index].text = text
+            } else {
+                updatePart(id) { $0.text = text }
+            }
+        }
+        guard let first = ids.first else { return }
+        for text in texts.dropFirst(ids.count) where !text.isEmpty { addPart(to: first, text: text) }
     }
 
     /// A post the user wrote here. False when it's empty or already waiting.

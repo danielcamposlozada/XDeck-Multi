@@ -316,6 +316,8 @@ declare namespace XDeckIpc {
     isReply: boolean;
     phase: 'writing' | 'posted' | 'unsure';
     files: 'ready' | 'adding' | 'failed';
+    /** The posts being written: several in a thread. */
+    postCount: number;
     /** The name 𝕏 shows on the reply, when it isn't the account's. */
     otherName: string | null;
   }
@@ -345,6 +347,14 @@ declare namespace XDeckIpc {
   }
 
   /** A post of the user's own, waiting. */
+  /** Another post of a thread, after the first one. */
+  interface PartCard {
+    id: string;
+    text: string;
+    length: number;
+    files: ReplyFile[];
+  }
+
   interface PostCard {
     id: string;
     text: string;
@@ -353,6 +363,8 @@ declare namespace XDeckIpc {
     /** The file the batch asked for by name; shown until there is one. */
     clip: string;
     files: ReplyFile[];
+    parts: PartCard[];
+    canAddPart: boolean;
     /** The account it goes out with; null until the user says which. */
     account: string | null;
     /** Left 𝕏's page without a sign of the post: the card asks whether it was posted. */
@@ -480,6 +492,9 @@ declare namespace XDeckIpc {
     | { type: 'replies-disconnect' }
     | { type: 'post-edit'; id: string; text: string }
     /** Publishes it by the API; the price is the one the button showed. */
+    | { type: 'post-add-part'; id: string }
+    | { type: 'post-edit-part'; id: string; text: string }
+    | { type: 'post-remove-part'; id: string }
     | { type: 'post-publish'; id: string; text: string; price: string }
     | { type: 'post-open'; id: string }
     | { type: 'post-done'; id: string; result: 'posted' | 'skipped' }

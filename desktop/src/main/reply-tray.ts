@@ -10,13 +10,17 @@ import { MediaError, ReplyMedia } from './reply-media';
 import {
   FILE_EXTENSIONS,
   MAX_FILES,
+  MAX_PARTS,
   MAX_RUN_MICROS,
   POSTS_PER_SEARCH,
   POST_READ_MICROS,
   SPEND_WINDOW_DAYS,
+  addPart,
   addPost,
   addThread,
   agedCount,
+  allFiles,
+  canPublish,
   capMicros,
   chosenThreads,
   dollars,
@@ -28,6 +32,7 @@ import {
   finishedThreads,
   foundThreads,
   hideAutomated,
+  isEmptyPart,
   importSummary,
   importThreads,
   isVideo,
@@ -49,6 +54,7 @@ import {
   sanitizeSearches,
   serializeStore,
   spentMicros,
+  takeBack,
   threadDetail,
   unansweredThreads,
   waitingPosts,
@@ -56,6 +62,7 @@ import {
   type ReplyAccount,
   type ReplyStore,
   type ReplyThread,
+  type ThreadPart,
 } from './replies';
 import { SecretStore } from './secrets';
 import { findThreads } from './xapi';
@@ -70,6 +77,7 @@ export interface ReplyTrayOptions {
   parent: BaseWindow;
   accounts: () => ReplyAccount[];
   readComposerScript: string;
+  addThreadPostScript: string;
   /** The account's signed-in session. */
   sessionFor: (accountKey: string) => Session;
   onChange: () => void;
@@ -117,7 +125,7 @@ export class ReplyTray {
     void this.secrets.load().then(options.onChange);
     try {
       this.store = parseStore(this.read());
-      this.media.clean(new Set([...this.store.threads, ...this.store.posts].flatMap(({ files }) => files)));
+      this.media.clean(new Set([...this.store.threads.flatMap(({ files }) => files), ...this.store.posts.flatMap(allFiles)]));
     } catch (error) {
       this.isBroken = true;
       this.message = {
@@ -209,9 +217,16 @@ export class ReplyTray {
             why: post.why,
             clip: post.clip,
             files: this.fileCards(post.files),
+            parts: post.more.map((part) => ({
+              id: part.id,
+              text: part.text,
+              length: postLength(part.text),
+              files: this.fileCards(part.files),
+            })),
+            canAddPart: post.more.length < MAX_PARTS,
             account: this.accountOf(post)?.key ?? null,
             isOpened: this.openedIds.has(post.id),
-            price: this.connectionOf(post) !== undefined && post.clip === '' && post.files.length === 0 ? price(postCostMicros(post.text)) : null,
+            price: this.connectionOf(post) !== undefined && canPublish(post) ? price(postCostMicros(post.text)) : null,
             isUnknown: post.status === 'unknown' && this.publishingId !== post.id,
             isPublishing: this.publishingId === post.id,
           })),
@@ -224,7 +239,12 @@ export class ReplyTray {
               text: reply,
               postedAs,
             })),
-            ...finishedPosts(store).map(({ id, text, postedAs }) => ({ id, title: 'Post', text, postedAs })),
+            ...finishedPosts(store).map(({ id, text, postedAs, more }) => ({
+              id,
+              title: more.length === 0 ? 'Post' : 'Thread',
+              text,
+              postedAs,
+            })),
           ],
       maxFiles: MAX_FILES,
       undoId: this.undoId,
@@ -325,7 +345,7 @@ export class ReplyTray {
           // The account the user usually replies from. Nothing else changes it.
           this.store.mainAccount = action.account;
         } else {
-          const draft = this.draft(action.id);
+          const draft = this.store.threads.find(({ id }) => id === action.id) ?? this.openPost(action.id);
           if (draft === undefined) return;
           draft.account = action.account === this.store.mainAccount ? null : action.account;
         }
@@ -357,11 +377,11 @@ export class ReplyTray {
         if (this.composer?.watch.postedUrl != null) this.composer.show(this.composer.watch.postedUrl);
         return;
       case 'composer-retry':
-        this.composer?.attach();
+        this.composer?.retry();
         this.options.onChange();
         return;
       case 'composer-show-files': {
-        const path = this.composer?.options.paths[0];
+        const path = this.composer?.options.paths[0] ?? this.composer?.options.parts.flatMap(({ paths }) => paths)[0];
         if (path !== undefined) shell.showItemInFolder(path);
         return;
       }
@@ -383,6 +403,26 @@ export class ReplyTray {
         const post = this.openPost(action.id);
         if (post === undefined || typeof action.text !== 'string' || action.text.trim() === '') return;
         post.text = action.text.slice(0, 2000);
+        break;
+      }
+      case 'post-add-part': {
+        const post = this.openPost(action.id);
+        if (post === undefined) return;
+        addPart(post);
+        break;
+      }
+      case 'post-edit-part': {
+        const part = this.part(action.id);
+        if (part === undefined || typeof action.text !== 'string') return;
+        part.text = action.text.slice(0, 2000);
+        break;
+      }
+      case 'post-remove-part': {
+        const post = this.store.posts.find(({ more }) => more.some(({ id }) => id === action.id));
+        const part = this.part(action.id);
+        if (post === undefined || part === undefined) return;
+        for (const name of part.files) this.media.remove(name);
+        post.more = post.more.filter((item) => item !== part);
         break;
       }
       case 'post-publish':
@@ -473,8 +513,13 @@ export class ReplyTray {
 
   // MARK: Files
 
-  private draft(id: string): ReplyThread | OwnPost | undefined {
-    return this.store.threads.find((thread) => thread.id === id) ?? this.openPost(id);
+  private draft(id: string): ReplyThread | OwnPost | ThreadPart | undefined {
+    return this.store.threads.find((thread) => thread.id === id) ?? this.openPost(id) ?? this.part(id);
+  }
+
+  /** A post after the first one, in a thread of the user's own. */
+  private part(id: string): ThreadPart | undefined {
+    return this.store.posts.flatMap(({ more }) => more).find((part) => part.id === id);
   }
 
   private addFiles(id: string, paths: string[]): void {
@@ -521,6 +566,10 @@ export class ReplyTray {
     this.options.onChange();
   }
 
+  private paths(names: string[]): string[] {
+    return names.filter((name) => this.media.exists(name)).map((name) => this.media.path(name));
+  }
+
   /** 𝕏's page with the text in it, and then the files. The user posts it there. */
   private openComposer(draft: ReplyThread | OwnPost, url: string): void {
     const account = this.accountOf(draft);
@@ -532,12 +581,19 @@ export class ReplyTray {
       draftId: draft.id,
       isReply: 'reply' in draft,
       url,
-      paths: draft.files.filter((name) => this.media.exists(name)).map((name) => this.media.path(name)),
+      paths: this.paths(draft.files),
+      parts:
+        'more' in draft
+          ? draft.more
+              .filter((part) => !isEmptyPart(part))
+              .map(({ id, text, files }) => ({ id, text, paths: this.paths(files) }))
+          : [],
       accountName: account.name,
       handle: handleOf(account.name),
       session: this.options.sessionFor(account.key),
       parent: this.options.parent,
       script: this.options.readComposerScript,
+      addPostScript: this.options.addThreadPostScript,
       onPhoto: (name, source) => {
         this.photos.receive(name, source);
       },
@@ -561,15 +617,21 @@ export class ReplyTray {
       isReply: options.isReply,
       phase: watch.phase,
       files: filesState,
+      postCount: options.parts.length + 1,
       otherName: watch.otherName,
     };
   }
 
-  /** Back to the drafts. Without a sign of the post, its card asks. */
+  /** Back to the drafts, with what was written on 𝕏's page. Without a sign of the post, its card asks. */
   closeComposer(): void {
     const { composer } = this;
     if (composer === null) return;
-    if (composer.watch.phase !== 'posted' && composer.watch.hasLeft) this.openedIds.add(composer.options.draftId);
+    if (composer.watch.phase !== 'posted') {
+      const { draftId, parts } = composer.options;
+      if (composer.watch.hasLeft) this.openedIds.add(draftId);
+      takeBack(this.store, composer.texts, [draftId, ...parts.map(({ id }) => id)]);
+      this.saveQuietly();
+    }
     composer.close();
     this.composer = null;
   }

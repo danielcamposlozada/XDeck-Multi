@@ -41,7 +41,7 @@ final class ReplyTray: ObservableObject {
             let data = FileManager.default.fileExists(atPath: path) ? try Data(contentsOf: Self.fileURL) : nil
             store = try ReplyStore.parse(data)
             ReplyMedia.clean(keeping: Set(
-                store.threads.flatMap { $0.files ?? [] } + store.posts.flatMap { $0.files ?? [] }))
+                store.threads.flatMap { $0.files ?? [] } + store.posts.flatMap(\.allFiles)))
         } catch {
             isBroken = true
             let reason = (error as? ReplyStoreError)?.errorDescription ?? "replies.json couldn’t be read."
@@ -246,16 +246,18 @@ final class ReplyTray: ObservableObject {
 
     func openReply(_ id: String, as account: ReplyAccount) {
         guard let thread = store.threads.first(where: { $0.id == id }) else { return }
-        openComposer(id, isReply: true, url: thread.replyIntentURL, files: thread.files ?? [], account: account)
+        openComposer(id, isReply: true, url: thread.replyIntentURL, files: thread.files ?? [], parts: [], account: account)
     }
 
     /// 𝕏's page with the text in it, and then the files. The user posts it there.
-    private func openComposer(_ id: String, isReply: Bool, url: URL, files: [String], account: ReplyAccount) {
+    private func openComposer(
+        _ id: String, isReply: Bool, url: URL, files: [String], parts: [ThreadPart], account: ReplyAccount
+    ) {
         composer?.close()
         message = nil
         openedAs[id] = account.name
         composer = ReplyComposer(
-            draftID: id, isReply: isReply, url: url, files: files, account: account
+            draftID: id, isReply: isReply, url: url, files: files, parts: parts, account: account
         ) { [weak self] _ in self?.markPosted(id, isReply: isReply) }
     }
 
@@ -265,11 +267,15 @@ final class ReplyTray: ObservableObject {
         message = Message(text: "Posted as \(openedAs[id] ?? "").")
     }
 
-    /// Back to the drafts. Without a sign of the post, its card asks.
+    /// Back to the drafts, with what was written on 𝕏's page. Without a sign of the post, its card asks.
     func closeComposer() {
         guard let composer else { return }
         composer.close()
-        if case .posted = composer.phase {} else if composer.hasLeft { openedIDs.insert(composer.draftID) }
+        if case .posted = composer.phase {} else {
+            if composer.hasLeft { openedIDs.insert(composer.draftID) }
+            store.takeBack(composer.texts, ids: [composer.draftID] + composer.parts.map(\.id))
+            saveQuietly()
+        }
         self.composer = nil
     }
 
@@ -313,7 +319,8 @@ final class ReplyTray: ObservableObject {
     }
 
     private func files(of id: String) -> [String] {
-        store.threads.first { $0.id == id }?.files ?? store.posts.first { $0.id == id }?.files ?? []
+        store.threads.first { $0.id == id }?.files ?? store.posts.first { $0.id == id }?.files
+            ?? store.posts.lazy.flatMap(\.parts).first { $0.id == id }?.files ?? []
     }
 
     private func setFiles(_ files: [String], of id: String) {
@@ -321,6 +328,8 @@ final class ReplyTray: ObservableObject {
             store.threads[index].files = files
         } else if let index = store.posts.firstIndex(where: { $0.id == id }) {
             store.posts[index].files = files
+        } else {
+            store.updatePart(id) { $0.files = files }
         }
     }
 
@@ -366,9 +375,30 @@ final class ReplyTray: ObservableObject {
         saveQuietly()
     }
 
+    // MARK: The other posts of a thread
+
+    func addPart(to id: String) {
+        guard !isBroken, publishingID != id else { return }
+        store.addPart(to: id)
+        saveQuietly()
+    }
+
+    func editPart(_ id: String, _ text: String) {
+        store.updatePart(id) { $0.text = String(text.prefix(ReplyLimits.maxReply)) }
+        saveQuietly()
+    }
+
+    func removePart(_ id: String, from postID: String) {
+        guard let index = store.posts.firstIndex(where: { $0.id == postID }) else { return }
+        files(of: id).forEach(ReplyMedia.remove)
+        store.posts[index].more?.removeAll { $0.id == id }
+        saveQuietly()
+    }
+
     func openPost(_ id: String, as account: ReplyAccount) {
         guard let post = store.posts.first(where: { $0.id == id }) else { return }
-        openComposer(id, isReply: false, url: post.intentURL, files: post.files ?? [], account: account)
+        openComposer(id, isReply: false, url: post.intentURL, files: post.files ?? [],
+            parts: post.parts.filter { !$0.isEmpty }, account: account)
     }
 
     func finishPost(_ id: String, status: OwnPost.Status) {

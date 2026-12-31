@@ -1613,6 +1613,15 @@ button:disabled {
   border-top: 0;
 }
 
+.thread-part {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.thread-part.dropping,
 .reply-card.dropping {
   outline: 2px solid var(--accent);
 }

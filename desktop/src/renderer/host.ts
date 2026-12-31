@@ -1401,7 +1401,7 @@ function setLength(item: Element | null, length: number): void {
 }
 
 /** The pictures and videos of a card, with the button that adds them. */
-function filesRow(card: XDeckIpc.ReplyCard | XDeckIpc.PostCard, maxFiles: number): HTMLElement {
+function filesRow(card: Pick<XDeckIpc.PostCard, 'id' | 'files' | 'clip'>, maxFiles: number): HTMLElement {
   const { id, files } = card;
   const row = document.createElement('div');
   row.className = 'replies-row reply-files';
@@ -1453,7 +1453,9 @@ function takeDrops(item: HTMLElement, id: string): void {
   item.addEventListener('drop', (event) => {
     if (!isFiles(event)) return;
     event.preventDefault();
-    item.classList.remove('dropping');
+    // A thread's post takes it, not the card around it.
+    event.stopPropagation();
+    for (const box of [item, item.closest('.reply-card')]) box?.classList.remove('dropping');
     window.xdeckHost.dropFiles(id, [...(event.dataTransfer?.files ?? [])]);
   });
 }
@@ -1606,6 +1608,30 @@ function replyCard(card: XDeckIpc.ReplyCard, sheet: XDeckIpc.RepliesSheet): HTML
 /** How long Publish waits for its second press. */
 const CONFIRM_MS = 6000;
 
+/** Another post of a thread, with its own files. */
+function partSection(part: XDeckIpc.PartCard, title: string, maxFiles: number, isDisabled: boolean): HTMLElement {
+  const { id } = part;
+  const section = document.createElement('div');
+  section.className = 'thread-part';
+  section.dataset.part = id;
+  const head = document.createElement('div');
+  head.className = 'replies-row';
+  const remove = replyButton('bordered', '×', 'Takes this post out of the thread', { type: 'post-remove-part', id });
+  remove.setAttribute('aria-label', `Remove ${title}`);
+  remove.disabled = isDisabled;
+  head.append(textSpan('reply-label', title), textSpan('spacer', ''), remove);
+  const field = document.createElement('textarea');
+  field.rows = 6;
+  field.setAttribute('aria-label', title);
+  field.disabled = isDisabled;
+  field.addEventListener('change', () => {
+    window.xdeckHost.send({ type: 'post-edit-part', id, text: field.value });
+  });
+  section.append(head, field, textSpan('reply-length', ''), filesRow({ id, files: part.files, clip: '' }, maxFiles));
+  if (!isDisabled) takeDrops(section, id);
+  return section;
+}
+
 function ownPostCard(card: XDeckIpc.PostCard, sheet: XDeckIpc.RepliesSheet): HTMLLIElement {
   const { id } = card;
   const { maxFiles } = sheet;
@@ -1655,7 +1681,7 @@ function ownPostCard(card: XDeckIpc.PostCard, sheet: XDeckIpc.RepliesSheet): HTM
       });
       buttons.append(publish);
     }
-    const open = continueButton(account, '𝕏’s own page, here, with this text and its files. You press Post, for free.', {
+    const open = continueButton(account, '𝕏’s own page, here, with everything in place. You press Post, for free.', {
       type: 'post-open',
       id,
     });
@@ -1667,9 +1693,26 @@ function ownPostCard(card: XDeckIpc.PostCard, sheet: XDeckIpc.RepliesSheet): HTM
     buttons.append(replyButton('bordered', 'Yes, I Posted It', 'Moves it to Finished', { type: 'post-done', id, result: 'posted' }));
   }
   buttons.append(replyButton('bordered', 'Remove', REMOVE_TITLE, { type: 'post-done', id, result: 'skipped' }));
-  item.append(why, field, textSpan('reply-length', ''));
+  const count = card.parts.length + 1;
+  item.append(why);
+  if (count > 1) item.append(textSpan('reply-label', `Post 1 of ${count}`));
+  item.append(field, textSpan('reply-length', ''));
   if (!card.isUnknown) {
     item.append(filesRow(card, maxFiles));
+    item.append(
+      ...card.parts.map((part, index) => partSection(part, `Post ${index + 2} of ${count}`, maxFiles, card.isPublishing)),
+    );
+    if (card.canAddPart) {
+      const add = replyButton('bordered', '+ Add Another Post', 'Makes it a thread. 𝕏 posts them all together.', {
+        type: 'post-add-part',
+        id,
+      });
+      add.disabled = card.isPublishing;
+      const row = document.createElement('div');
+      row.className = 'replies-row';
+      row.append(add);
+      item.append(row);
+    }
     if (!card.isPublishing) takeDrops(item, id);
     item.append(draftAccountRow(sheet, card.account, id, 'Posting as'));
   }
@@ -1710,7 +1753,7 @@ function renderOwnPosts(sheet: XDeckIpc.RepliesSheet): void {
     sheet.mainAccount,
     // A message means Publish answered, so its button starts over.
     sheet.message?.text,
-    ...sheet.posts.map((card) => [card.id, card.why, card.clip, card.files, card.account, card.isOpened, card.price, card.isUnknown, card.isPublishing]),
+    ...sheet.posts.map((card) => [card.id, card.why, card.clip, card.files, card.parts.map(({ id, files }) => [id, files]), card.canAddPart, card.account, card.isOpened, card.price, card.isUnknown, card.isPublishing]),
   ]);
   syncChildren(ownPosts, key, () => sheet.posts.map((card) => ownPostCard(card, sheet)));
   for (const card of sheet.posts) {
@@ -1718,6 +1761,12 @@ function renderOwnPosts(sheet: XDeckIpc.RepliesSheet): void {
     setLength(item, card.length);
     const field = item?.querySelector('textarea');
     if (field) setField(field, card.text);
+    for (const part of card.parts) {
+      const section = item?.querySelector(`[data-part="${part.id}"]`) ?? null;
+      setLength(section, part.length);
+      const partField = section?.querySelector('textarea');
+      if (partField) setField(partField, part.text);
+    }
   }
   byId('own-posts-title').hidden = sheet.posts.length === 0;
   ownPosts.hidden = sheet.posts.length === 0;
@@ -1778,14 +1827,20 @@ function composerNotice(composer: XDeckIpc.ReplyComposer): { text: string; isErr
   }
   if (composer.files === 'adding') {
     return {
-      text: `Adding your files… Press ${composer.isReply ? 'Reply' : 'Post'} once you see them here.`,
+      text:
+        composer.postCount > 1
+          ? `Adding the ${composer.postCount} posts of your thread… Wait until they’re all here.`
+          : `Adding your files… Press ${composer.isReply ? 'Reply' : 'Post'} once you see them here.`,
       isError: false,
       buttons: [],
     };
   }
   if (composer.files === 'failed') {
     return {
-      text: 'Your files weren’t added. Try again, or use 𝕏’s picture button.',
+      text:
+        composer.postCount > 1
+          ? 'The thread isn’t complete. Don’t post it yet: try again.'
+          : 'Your files weren’t added. Try again, or use 𝕏’s picture button.',
       isError: true,
       buttons: [
         replyButton('bordered', 'Show Files', '', { type: 'composer-show-files' }),

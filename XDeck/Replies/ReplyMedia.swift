@@ -67,9 +67,9 @@ enum ReplyAttacher {
     private static let chunkBytes = 3 * 1024 * 1024
     private static let patience: Duration = .seconds(180)
 
-    /// The composer's file field: the dialog's one, never the one of the timeline behind it.
+    /// The composer's file field: the one of its last post, never the one of the timeline behind it.
     private static let field = """
-        const field = document.querySelector('[role="dialog"] input[type="file"]');
+        const field = [...document.querySelectorAll('[role="dialog"] form')].at(-1)?.querySelector('input[type="file"]') ?? null;
         """
 
     /// Waits for the composer, which can take a while when the account has to sign in first.
@@ -85,6 +85,24 @@ enum ReplyAttacher {
             guard await run("\(field) return field !== null;", in: webView) == true else { continue }
             if await send(files, to: webView) { return true }
             try? await Task.sleep(for: .seconds(1))
+        }
+        return false
+    }
+
+    /// The next post of a thread, after the one just filled in.
+    static func addPost(_ text: String, afterFiles hasFiles: Bool, to webView: WKWebView) async -> Bool {
+        await run(
+            "return await \(WebViewConfigurations.addThreadPost)(text, hasFiles);",
+            ["text": text, "hasFiles": hasFiles], in: webView) == true
+    }
+
+    /// 𝕏's page is ready to write in. It can take a while when the account has to sign in first.
+    static func waitForComposer(_ webView: WKWebView) async -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now + patience
+        while clock.now < deadline, !Task.isCancelled {
+            if await run("\(field) return field !== null;", in: webView) == true { return true }
+            try? await Task.sleep(for: .milliseconds(400))
         }
         return false
     }

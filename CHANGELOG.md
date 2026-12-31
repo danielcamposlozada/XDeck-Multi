@@ -2,6 +2,14 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.20.0
+
+### Added
+- **Threads in Drafts**: **Add Another Post** adds the next post, with its own pictures and videos. **Continue** puts the whole thread in 𝕏's page, and you press **Post All** there.
+
+### Fixed
+- **Going back to Drafts no longer loses what you wrote on 𝕏's page**: the texts, and the posts added there with **+**, return to the draft. Pictures added there don't: add those in Drafts.
+
 ## 1.19.2
 
 ### Changed

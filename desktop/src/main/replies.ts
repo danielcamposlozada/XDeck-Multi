@@ -11,6 +11,8 @@
 // user edits it and presses Reply. The user's own posts can go out by the API, one press each
 // (xpost.ts).
 
+import { randomUUID } from 'node:crypto';
+
 export const MICROS_PER_DOLLAR = 1_000_000;
 /** The most searches and posts together can cost in any SPEND_WINDOW_DAYS days, until changed. */
 export const DEFAULT_CAP_DOLLARS = 5;
@@ -106,6 +108,13 @@ export interface ReplyThread {
 }
 
 /** A post of the user's own, not a reply. */
+/** A post that follows the first one, in a thread of the user's own. */
+export interface ThreadPart {
+  id: string;
+  text: string;
+  files: string[];
+}
+
 export interface OwnPost {
   id: string;
   text: string;
@@ -120,6 +129,8 @@ export interface OwnPost {
   postedAs: string | null;
   /** It went to the API and may be up: put back, it can't be published again from here. */
   wasSent: boolean;
+  /** The posts after this one, when it's a thread. Those only go out from 𝕏's page. */
+  more: ThreadPart[];
   /** unknown: it was sent and 𝕏's answer never came, so it may be up. */
   status: 'open' | 'unknown' | 'posted' | 'skipped';
 }
@@ -282,6 +293,7 @@ export function parseStore(json: string | null): ReplyStore {
           account: stringOrNull(item.account),
           postedAs: stringOrNull(item.postedAs),
           wasSent: item.wasSent === true,
+          more: parseParts(item.more),
           status: status === 'unknown' || status === 'posted' || status === 'skipped' ? status : 'open',
         },
       ];
@@ -342,6 +354,8 @@ function parseThread(item: unknown): ReplyThread | null {
 
 /** What 𝕏 takes in one post. */
 export const MAX_FILES = 4;
+/** The posts a thread can have after the first one. */
+export const MAX_PARTS = 24;
 export const MAX_FILE_BYTES = 200_000_000;
 const MIME_TYPES: Record<string, string> = {
   jpg: 'image/jpeg',
@@ -372,6 +386,17 @@ export function storedFileName(original: string, prefix: string): string {
   const base = original.replace(/\.[^.]+$/, '').normalize('NFC');
   const safe = Array.from(base.replace(/[^\p{L}\p{N} _.-]/gu, '-')).slice(0, 60).join('');
   return `${prefix}-${safe}.${extension(original)}`;
+}
+
+function parseParts(value: unknown): ThreadPart[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .flatMap((item: unknown) =>
+      isRecord(item) && typeof item.id === 'string'
+        ? [{ id: item.id, text: text(item.text, MAX_REPLY), files: sanitizeFiles(item.files) }]
+        : [],
+    )
+    .slice(0, MAX_PARTS);
 }
 
 /** Names only: a path in replies.json must not reach other files. */
@@ -659,6 +684,51 @@ export function addThread(store: ReplyStore, url: string, reply: string, now: nu
   return true;
 }
 
+/** Another post at the end of a thread of the user's own. */
+export function addPart(post: OwnPost, body = ''): void {
+  if (post.more.length < MAX_PARTS) post.more.push({ id: `part-${randomUUID()}`, text: body, files: [] });
+}
+
+export function isEmptyPart(part: ThreadPart): boolean {
+  return part.text.trim() === '' && part.files.length === 0;
+}
+
+/** Every file of a post, its thread's included. */
+export function allFiles(post: OwnPost): string[] {
+  return [...post.files, ...post.more.flatMap(({ files }) => files)];
+}
+
+/** The API here takes one post with text only. */
+export function canPublish(post: OwnPost): boolean {
+  return post.clip === '' && allFiles(post).length === 0 && post.more.length === 0;
+}
+
+/**
+ * What the user wrote on 𝕏's page goes back to the draft. `ids` are the draft and the parts that were
+ * put there, in order; posts added there go to the end. With fewer posts than were put there, it isn't
+ * clear which is which, so the draft stays as it was.
+ */
+export function takeBack(store: ReplyStore, values: string[], ids: string[]): void {
+  if (values.length < ids.length) return;
+  const texts = values.map((value) => text(value, MAX_REPLY));
+  for (const [index, id] of ids.entries()) {
+    const body = texts[index] ?? '';
+    if (body === '') continue;
+    const thread = store.threads.find((item) => item.id === id);
+    if (thread !== undefined) {
+      if (text(thread.reply, MAX_REPLY) === body) continue;
+      thread.reply = body;
+      thread.isEdited = true;
+      continue;
+    }
+    const part = [...store.posts, ...store.posts.flatMap(({ more }) => more)].find((item) => item.id === id);
+    if (part !== undefined) part.text = body;
+  }
+  const post = store.posts.find((item) => item.id === ids[0]);
+  if (post === undefined) return;
+  for (const body of texts.slice(ids.length)) if (body !== '') addPart(post, body);
+}
+
 /** A post the user wrote here. False when it's empty or already waiting. */
 export function addPost(store: ReplyStore, value: string, now: number): boolean {
   const body = text(value, MAX_REPLY);
@@ -674,6 +744,7 @@ export function addPost(store: ReplyStore, value: string, now: number): boolean 
     account: null,
     postedAs: null,
     wasSent: false,
+    more: [],
     status: 'open',
   });
   return true;
@@ -868,6 +939,7 @@ export function importThreads(store: ReplyStore, source: string, now: number): I
       account: null,
       postedAs: null,
       wasSent: false,
+      more: [],
       status: 'open',
     });
     result.added += 1;
@@ -991,6 +1063,8 @@ export interface ComposerReading {
   /** "@name" of the account 𝕏 shows on the reply, and its photo. */
   account: string;
   photo: string;
+  /** What each post being written says: several in a thread. */
+  texts: string[];
   /** The posts linked on the page. */
   posts: string[];
 }

@@ -213,6 +213,7 @@ struct RepliesSheet: View {
             let account = ReplyAccounts.account(of: post.account, main: tray.store.mainAccount, in: accounts)
             VStack(alignment: .leading, spacing: 8) {
                 if !post.why.isEmpty { Text(post.why).fixedSize(horizontal: false, vertical: true) }
+                if !post.parts.isEmpty { Text("Post 1 of \(post.parts.count + 1)").fontWeight(.semibold) }
                 ReplyEditor(label: "Post", text: post.text) { tray.editPost(post.id, $0) }
                     .disabled(isUnknown || isPublishing)
                 if isUnknown {
@@ -224,6 +225,15 @@ struct RepliesSheet: View {
                         onAdd: { tray.addFiles($0, to: post.id) },
                         onRemove: { tray.removeFile($0, from: post.id) })
                         .disabled(isPublishing)
+                    ForEach(Array(post.parts.enumerated()), id: \.element.id) { index, part in
+                        threadPart(part, title: "Post \(index + 2) of \(post.parts.count + 1)", postID: post.id)
+                    }
+                    if post.parts.count < ThreadPart.maxPerPost {
+                        Button { tray.addPart(to: post.id) } label: { Label("Add Another Post", systemImage: "plus") }
+                            .help("Makes it a thread. 𝕏 posts them all together.")
+                            .skinButton(.secondary)
+                            .disabled(isPublishing)
+                    }
                 }
                 if !isUnknown {
                     Divider()
@@ -234,7 +244,7 @@ struct RepliesSheet: View {
                 }
                 HStack(spacing: 8) {
                     if !isUnknown, let account {
-                        if let connectedAs = tray.secrets.accounts[account.key]?.handle, post.clip.isEmpty, post.files?.isEmpty != false {
+                        if let connectedAs = tray.secrets.accounts[account.key]?.handle, post.canPublish {
                             PublishButton(
                                 account: connectedAs, micros: post.costMicros, isPublishing: isPublishing
                             ) {
@@ -243,7 +253,7 @@ struct RepliesSheet: View {
                             .disabled(tray.publishingID != nil)
                         }
                         ContinueButton(account: account) { tray.openPost(post.id, as: account) }
-                            .help("𝕏’s own page, here, with this text and its files. You press Post, for free.")
+                            .help("𝕏’s own page, here, with everything in place. You press Post, for free.")
                             .disabled(isPublishing)
                     }
                     Spacer()
@@ -257,6 +267,27 @@ struct RepliesSheet: View {
             .replyFileDrop { tray.addFiles($0, to: post.id) }
             .modifier(ReplyCardFrame())
         }
+    }
+
+    /// Another post of the thread, with its own files.
+    private func threadPart(_ part: ThreadPart, title: String, postID: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            HStack {
+                Text(title).fontWeight(.semibold)
+                Spacer()
+                Button { tray.removePart(part.id, from: postID) } label: { Image(systemName: "xmark") }
+                    .help("Takes this post out of the thread")
+                    .accessibilityLabel("Remove \(title)")
+                    .skinButton(.secondary)
+            }
+            ReplyEditor(label: title, text: part.text) { tray.editPart(part.id, $0) }
+            ReplyFilesRow(
+                files: part.files ?? [], suggestion: "",
+                onAdd: { tray.addFiles($0, to: part.id) },
+                onRemove: { tray.removeFile($0, from: part.id) })
+        }
+        .replyFileDrop { tray.addFiles($0, to: part.id) }
     }
 
     // MARK: Finished
@@ -273,7 +304,7 @@ struct RepliesSheet: View {
                             thread.id, title: thread.handle.isEmpty ? "Reply" : "To @\(thread.handle)", text: thread.reply,
                             postedAs: thread.postedAs)
                     }
-                    ForEach(posts) { finishedRow($0.id, title: "Post", text: $0.text, postedAs: $0.postedAs) }
+                    ForEach(posts) { finishedRow($0.id, title: $0.parts.isEmpty ? "Post" : "Thread", text: $0.text, postedAs: $0.postedAs) }
                 }
                 .padding(.top, 8)
             }

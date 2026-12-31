@@ -11,6 +11,7 @@ export const SCRIPT_FILES = [
   'findUserName',
   'findAvatar',
   'readComposer',
+  'addThreadPost',
   'findPost',
   'findThemeColor',
   'clickForYouTab',

@@ -60,8 +60,8 @@ export class ReplyMedia {
   }
 }
 
-/** The composer's file field: the dialog's one, never the one of the timeline behind it. */
-const FIELD = `document.querySelector('[role="dialog"] input[type="file"]')`;
+/** The composer's file field: the one of its last post, never the one of the timeline behind it. */
+const FIELD = `[...document.querySelectorAll('[role="dialog"] form')].at(-1)?.querySelector('input[type="file"]') ?? null`;
 const PATIENCE_MS = 180_000;
 
 /**
@@ -70,6 +70,7 @@ const PATIENCE_MS = 180_000;
  * take a while when the account has to sign in first. False when it never came or didn't take them.
  */
 export async function attachFiles(contents: WebContents, paths: string[], patience = PATIENCE_MS): Promise<boolean> {
+  // Without files it only waits until there's a post to write in.
   const deadline = Date.now() + patience;
   try {
     contents.debugger.attach('1.3');
@@ -81,7 +82,9 @@ export async function attachFiles(contents: WebContents, paths: string[], patien
           result: { objectId?: string };
         };
         if (result.objectId === undefined) continue;
-        await contents.debugger.sendCommand('DOM.setFileInputFiles', { files: paths, objectId: result.objectId });
+        if (paths.length > 0) {
+          await contents.debugger.sendCommand('DOM.setFileInputFiles', { files: paths, objectId: result.objectId });
+        }
         return true;
       } catch {
         // The page moved on meanwhile: look again.
