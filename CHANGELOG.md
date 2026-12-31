@@ -2,6 +2,11 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.19.1
+
+### Fixed
+- **Reply Later keeps what a post says** when 𝕏 shows it translated. It used to keep only the link.
+
 ## 1.19.0
 
 ### Added
