@@ -2,7 +2,7 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
-## Unreleased
+## 1.16.0
 
 ### Added
 - **Replies.** A new toolbar button opens a place for drafts: 𝕏 threads you want to answer and posts you're working on, until you post them. **Open Reply** opens 𝕏's own reply window with your text in it, signed in as the account you pick: you edit it there, attach a file if you like, and post it. XDeck Multi never replies, likes or follows, and it needs no account or key for this.
