@@ -1830,7 +1830,7 @@ struct ContentView: View {
                             .applyTheme, .setTheme(theme: pageTheme, accent: themeAccent, accentText: themeAccentText),
                             .applySkin, .setSkin(treatment: skinTreatment, flags: skinFlags),
                             .applyPostFont, .setPostFont(id: pageFont),
-                            .findThemeColor, .findAvatar, .hideBottomBar, .videoDownload, .contextLink,
+                            .findThemeColor, .findAvatar, .hideBottomBar, .videoDownload, .replyLaterMenu, .contextLink,
                         ])
                         if !showsSideHeader {
                             scripts.append(contentsOf: [.hideSideHeader, .hidePostArea])
@@ -2197,7 +2197,7 @@ struct ContentView: View {
                                 }
                             case .themeColor:
                                 pageThemeDidChange(message.body)
-                            case .avatar, .mediaOverlay, .downloadVideo:
+                            case .avatar, .mediaOverlay, .downloadVideo, .replyLater:
                                 break
                             }
                             // Clear it so the next account's messages register even if they repeat this one.
@@ -2209,8 +2209,8 @@ struct ContentView: View {
                            let messageData = messageText.data(using: .utf8),
                            let message = try? JSONDecoder().decode(WebViewMessage.self, from: messageData) {
                             switch message.type {
-                            case .userName, .avatar:
-                                // Usernames come from the login screen, one per account; photos go to AccountPhotos.
+                            case .userName, .avatar, .replyLater:
+                                // Usernames come from the login screen, one per account; WebView takes the others.
                                 break
                             case .themeColor:
                                 pageThemeDidChange(message.body)

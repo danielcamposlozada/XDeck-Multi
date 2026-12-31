@@ -663,6 +663,13 @@ class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessage
             AccountPhotos.shared.receive(name: photo.name, source: photo.source)
             return
         }
+        if let post = ReplyLaterPost.parse(body) {
+            // Only from 𝕏's own pages.
+            if message.frameInfo.isMainFrame, message.frameInfo.request.url.flatMap(Self.xLink) != nil {
+                (message.webView as? DeckWebView)?.onAddReply?(post.url, post.text)
+            }
+            return
+        }
         owner.messageFromWebView = body
     }
 }

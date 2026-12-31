@@ -14,6 +14,7 @@ const squash = (text: string): string => text.replace(/\s+/g, ' ').trim();
 const swiftSource = squash(
   read('XDeck', 'WebViewConfigurations.swift')
     .replaceAll('\\(Self.handlerName)', 'handler')
+    .replaceAll('\\(Self.findPost)', '__FIND_POST__')
     .replaceAll('\\(columnID)', '__COLUMN_ID__')
     .replaceAll('\\\\', '\\'),
 );

@@ -10,6 +10,21 @@ struct WebViewMessage: Decodable {
         case themeColor
         case mediaOverlay
         case downloadVideo
+        case replyLater
+    }
+}
+
+/// What Reply Later in a post's menu sends: the post's address and what it says.
+struct ReplyLaterPost: Decodable {
+    var url: String
+    var text: String
+
+    static func parse(_ message: String) -> (url: URL, text: String)? {
+        guard message.hasPrefix(#"{"type":"replyLater""#),
+              let body = try? JSONDecoder().decode(WebViewMessage.self, from: Data(message.utf8)).body,
+              let post = try? JSONDecoder().decode(ReplyLaterPost.self, from: Data(body.utf8)),
+              ReplyText.parsePostURL(post.url) != nil, let url = URL(string: post.url) else { return nil }
+        return (url, post.text)
     }
 }
 

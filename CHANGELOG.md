@@ -2,6 +2,11 @@
 
 All notable changes to XDeck Multi are documented here. XDeck Multi is a fork of [XDeck](https://github.com/morishin/XDeck) 3.3.
 
+## 1.19.0
+
+### Added
+- **Reply Later in a post's three-dots menu**, at the top, next to 𝕏's own options. The right click still has it.
+
 ## 1.18.0
 
 ### Added

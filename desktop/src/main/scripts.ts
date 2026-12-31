@@ -22,6 +22,7 @@ export const SCRIPT_FILES = [
   'showAds',
   'detectMediaOverlay',
   'videoDownload',
+  'replyLaterMenu',
   'applyTheme',
   'applySkin',
   'applyPostFont',
@@ -51,6 +52,7 @@ export type OnLoadScript =
   | { name: 'hideBottomBar' }
   | { name: 'hideAds' }
   | { name: 'videoDownload' }
+  | { name: 'replyLaterMenu' }
   /** `call` comes from lookThemeCallScript (skins.ts), which checks every value. */
   | { name: 'applyTheme'; call: string }
   /** `call` comes from skinCallScript (skins.ts), which only lets skins.json's treatments and flags through. */
@@ -67,6 +69,7 @@ function runsAfterLoad(script: OnLoadScript): boolean {
     script.name !== 'global' &&
     script.name !== 'detectMediaOverlay' &&
     script.name !== 'videoDownload' &&
+    script.name !== 'replyLaterMenu' &&
     script.name !== 'applyTheme' &&
     script.name !== 'applySkin' &&
     script.name !== 'skeleton' &&
@@ -81,6 +84,8 @@ function contentOf(library: ScriptLibrary, script: OnLoadScript): string {
     case 'detectMediaOverlay':
       // Columns are identified by an id that stays the same when they move, like on macOS.
       return library.detectMediaOverlay.replaceAll('__COLUMN_ID__', String(script.columnId));
+    case 'replyLaterMenu':
+      return library.replyLaterMenu.replace('__FIND_POST__', () => library.findPost.trim());
     case 'applyTheme':
       // Then the theme itself, so a reload keeps it. The preload can run before the page has its
       // <html> element (WebKit's document start always has it), which applyTheme.js observes.
@@ -164,6 +169,7 @@ export function columnScripts(options: ColumnScriptOptions): OnLoadScript[] {
       { name: 'findAvatar' },
       { name: 'hideBottomBar' },
       { name: 'videoDownload' },
+      { name: 'replyLaterMenu' },
       { name: 'applyTheme', call: options.themeCall },
       { name: 'applySkin', call: options.skinCall },
       { name: 'applyPostFont', call: options.postFontCall },

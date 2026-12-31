@@ -1132,6 +1132,17 @@ export class Deck {
     if (template.length > 0) Menu.buildFromTemplate(template).popup();
   }
 
+  /** Reply Later in a post's three-dots menu (shared/scripts/replyLaterMenu.js). */
+  private addReplyLater(body: string): void {
+    try {
+      const post: unknown = JSON.parse(body);
+      if (!isRecord(post) || typeof post.url !== 'string' || typeof post.text !== 'string') return;
+      this.replyTray.addThread(post.url, post.text);
+    } catch {
+      // Not from our script.
+    }
+  }
+
   /** The post under a right click (shared/scripts/findPost.js), or the one its link goes to. */
   private async postAt(contents: WebContents, params: ContextMenuParams): Promise<{ url: string; text: string } | null> {
     const linked = isXLink(params.linkURL) && parsePostUrl(params.linkURL) !== null ? params.linkURL : null;
@@ -2604,6 +2615,9 @@ export class Deck {
         this.layoutViews();
         break;
       }
+      case 'replyLater':
+        if (info.kind === 'column' && isXLink(event.sender.getURL())) this.addReplyLater(message.body);
+        break;
       case 'downloadVideo':
         if (info.kind === 'column') void this.downloadVideo(message.body);
         break;
